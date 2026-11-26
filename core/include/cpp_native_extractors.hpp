@@ -385,7 +385,17 @@ struct CppNativeExtractor<NativeExtractionStrategy::FUNCTION_WITH_PARAMS> {
 				return ExtractCppParametersDirect(node, content);
 			}
 			if (strcmp(node_type, "function_declarator") == 0) {
-				TSNode list = ts_node_child_by_field_name(node, "parameters", 10);
+				// #324. A function returning a function pointer nests a
+				// function_declarator inside this one, through its `declarator`
+				// field: `int (*fp_ret(int a))(char)`. This node's own
+				// `parameters` are then the RETURNED type's `(char)`. The
+				// declared function's are on the declarator nearest the name,
+				// the one function_definition already reads (#360). With no
+				// nested one -- a plain function, or a function-pointer variable
+				// such as `int (*fp)(char)` -- this node's own list is right.
+				TSNode nearest = FindFunctionDeclaratorNode(node);
+				TSNode owner = ts_node_is_null(nearest) ? node : nearest;
+				TSNode list = ts_node_child_by_field_name(owner, "parameters", 10);
 				if (!ts_node_is_null(list)) {
 					return ExtractCppParametersDirect(list, content);
 				}

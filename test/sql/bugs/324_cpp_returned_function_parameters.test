@@ -1,0 +1,94 @@
+# name: test/sql/bugs/324_cpp_returned_function_parameters.test
+# description: #324 -- a C++ function returning a function pointer reports its own parameters
+# group: [bugs]
+
+# A function that returns a function pointer has nested function_declarator
+# nodes, each with its own `parameters` field:
+#
+#     int (*fp_ret(int a))(char);
+#
+#     declaration
+#       function_declarator            parameters: (char)   <- the RETURNED type's
+#         declarator: parenthesized_declarator
+#           pointer_declarator
+#             function_declarator      parameters: (int a)  <- fp_ret's own
+#               declarator: identifier(fp_ret)
+#
+# The FUNCTION_WITH_PARAMS extractor read the `parameters` field of whichever
+# function_declarator it was given, so the outer row reported `char`.
+# function_definition already walks to the declarator nearest the name (#360,
+# FindFunctionDeclaratorNode); the function_declarator branch did not.
+#
+# Measured on build c4a5dc69bf (the same tree as main 89820bd9ab):
+#
+#     int (*fp_ret(int a))(char);   outer function_declarator  [{'name': '', 'type': char}]
+#                                   inner function_declarator  [{'name': a, 'type': int}]
+#     int (*fp_def(int a))(char) {} function_definition        [{'name': a, 'type': int}]  (the oracle)
+#
+# The outer row's empty name is #318's, not this issue's.
+
+require sitting_duck
+
+# Every function_declarator on the path of a declared function reports that
+# function's parameters, as the function_definition does.
+query II
+SELECT type, parameters
+FROM parse_ast('int (*fp_ret(int a))(char);', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+function_declarator	[{'name': a, 'type': int}]
+function_declarator	[{'name': a, 'type': int}]
+
+# Two levels of returned function pointer: the parameters of neither returned
+# type (`short`, `char`) are the function's.
+query II
+SELECT type, parameters
+FROM parse_ast('int (*(*ff(int a))(short))(char);', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+function_declarator	[{'name': a, 'type': int}]
+function_declarator	[{'name': a, 'type': int}]
+function_declarator	[{'name': a, 'type': int}]
+
+# The intent, without the expected spelling: no function_declarator of these
+# declarations reports a parameter of a returned type.
+query I
+SELECT count(*) FROM (
+    SELECT unnest(parameters) AS p
+    FROM parse_ast(E'int (*fp_ret(int a))(char);\nint (*(*ff(int a))(short))(char);\n', 'cpp', context := 'native')
+    WHERE type = 'function_declarator'
+) WHERE p.type IN ('char', 'short');
+----
+0
+
+# Controls: these must not move.
+# A function-pointer VARIABLE has one function_declarator, and its parameters
+# are the pointed-to type's: there is no declared function to walk to.
+query II
+SELECT type, parameters
+FROM parse_ast('int (*fp)(char);', 'cpp', context := 'native')
+WHERE type = 'function_declarator';
+----
+function_declarator	[{'name': '', 'type': char}]
+
+# A function-pointer PARAMETER: g's declarator reports g's parameter, and the
+# parameter's own declarator reports the pointed-to type's.
+query II
+SELECT type, parameters
+FROM parse_ast('void g(int (*cb)(char)) {}', 'cpp', context := 'native')
+WHERE type IN ('function_definition', 'function_declarator')
+ORDER BY node_id;
+----
+function_definition	[{'name': cb, 'type': 'int (*)(char)'}]
+function_declarator	[{'name': cb, 'type': 'int (*)(char)'}]
+function_declarator	[{'name': '', 'type': char}]
+
+# The definition was already right (#360).
+query II
+SELECT type, parameters
+FROM parse_ast('int (*fp_def(int a))(char) { return 0; }', 'cpp', context := 'native')
+WHERE type = 'function_definition';
+----
+function_definition	[{'name': a, 'type': int}]
