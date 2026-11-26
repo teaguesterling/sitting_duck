@@ -1,0 +1,118 @@
+# name: test/sql/ast_grammar_node_types.test
+# description: ast_grammar_node_types(language) lists every node type a grammar can emit (tracker/features/060)
+# group: [sql]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# Why: the selector linter (tracker/features/060) warns about a node type that
+# the target language does not define. ast_type_map cannot be that list: it
+# holds only the types a .def file configures, and lacks real types in 20 of
+# 28 builtin languages (java switch_block, php match). This function reads the
+# grammar's own symbol table, so it must hold every type read_ast emits.
+# ---------------------------------------------------------------------------
+
+# --- contents --------------------------------------------------------------
+
+query I
+SELECT list_contains(ast_grammar_node_types('python'), 'function_definition');
+----
+true
+
+query I
+SELECT list_contains(ast_grammar_node_types('python'), 'zzz_not_a_type');
+----
+false
+
+# A real type that ast_type_map lacks.
+query II
+SELECT list_contains(ast_grammar_node_types('java'), 'switch_block'),
+       (SELECT count(*) FROM ast_type_map('java') WHERE node_type = 'switch_block');
+----
+true	0
+
+# An anonymous node's type is its text, and read_ast emits it.
+query I
+SELECT list_contains(ast_grammar_node_types('python'), 'def');
+----
+true
+
+# A parse error's node is selectable, so ERROR is a type of every grammar.
+query I
+SELECT list_contains(ast_grammar_node_types('python'), 'ERROR');
+----
+true
+
+# Sorted, no duplicates.
+query I
+SELECT ast_grammar_node_types('python') = list_sort(list_distinct(ast_grammar_node_types('python')));
+----
+true
+
+# Aliases resolve as they do for read_ast.
+query I
+SELECT ast_grammar_node_types('py') = ast_grammar_node_types('python');
+----
+true
+
+# --- sql and duckdb are two languages ------------------------------------------
+
+# sql is the tree-sitter-sql grammar: it has a list.
+query I
+SELECT list_contains(ast_grammar_node_types('sql'), 'ERROR') AND len(ast_grammar_node_types('sql')) > 1;
+----
+true
+
+# duckdb parses with DuckDB's own parser and has no symbol table: NULL, not an
+# error, so a caller can exempt it.
+query I
+SELECT ast_grammar_node_types('duckdb') IS NULL;
+----
+true
+
+# --- no grammar --------------------------------------------------------------
+
+query I
+SELECT ast_grammar_node_types('no_such_language') IS NULL;
+----
+true
+
+query I
+SELECT ast_grammar_node_types(NULL) IS NULL;
+----
+true
+
+# Per row, with several languages in one chunk.
+query II
+SELECT language, list_contains(ast_grammar_node_types(language), 'ERROR')
+FROM (VALUES ('python'), ('java'), ('duckdb'), ('python')) t(language)
+ORDER BY ALL;
+----
+duckdb	NULL
+java	true
+python	true
+python	true
+
+# --- the premise: complete over the corpus ---------------------------------------
+
+# Every type read_ast emits for test/data is in its language's list. duckdb
+# (NULL) is left out.
+statement ok
+CREATE TABLE corpus_types AS
+SELECT DISTINCT language, type FROM read_ast('test/data/**/*.*', ignore_errors := true);
+
+query I
+SELECT count(*) FROM corpus_types
+WHERE ast_grammar_node_types(language) IS NOT NULL
+  AND NOT list_contains(ast_grammar_node_types(language), type);
+----
+0
+
+# The corpus check above is not vacuous.
+query I
+SELECT count(DISTINCT language) >= 20 FROM corpus_types WHERE ast_grammar_node_types(language) IS NOT NULL;
+----
+true
