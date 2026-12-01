@@ -152,6 +152,8 @@ retains per-node source *text* — `'full'` means "all position information", no
 | `'lines'` | same as `'lines_only'` |
 | `'full'` | the above plus `start_column`, `end_column`, `start_byte`, `end_byte` |
 
+Column and byte positions need `source := 'full'`; at the default `'lines'` they are not in the result, for `parse_ast` as for `read_ast`.
+
 Columns not listed for a level are absent from the result schema entirely, not
 NULL-filled. `'lines_only'` and `'lines'` yield identical flat output.
 
