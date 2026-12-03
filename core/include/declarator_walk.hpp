@@ -108,6 +108,68 @@ inline TSNode FindFunctionDeclaratorNode(TSNode definition) {
 	return found;
 }
 
+// #324. The function_declarator whose `parameters` a function_declarator row
+// should report: the declarator nearest the name, but reached only THROUGH a
+// pointer_declarator or reference_declarator.
+//
+//   int (*fp(int a))(char)       outer -> ( -> * -> fp(int a)    walk: `a`
+//   static void FN(Init)(int n)  outer -> FN(Init)               no walk: `n`
+//
+// A function_declarator directly inside another one, with only parentheses
+// between them, would declare a function returning a function, which C and
+// C++ forbid. So that shape is always a macro-named declarator, `NAME(x)`, and
+// the outer list is the declared function's own. FindFunctionDeclaratorNode
+// does not make this distinction; it serves function_definition (#360).
+//
+// Known gap: a macro-named declarator behind a pointer,
+// `int (*PRIVATE(modp))(mbedtls_mpi *)`, looks like a returned function
+// pointer, and the walk takes it.
+//
+// Returns `declarator` itself when no nested function_declarator qualifies.
+inline TSNode FindReturnedPointerOwnerDeclarator(TSNode declarator) {
+	TSNode found = declarator;
+	bool through_pointer = false;
+	TSNode current = ts_node_child_by_field_name(declarator, "declarator", 10);
+	for (uint32_t guard = 0; guard < 32; guard++) {
+		if (ts_node_is_null(current)) {
+			break;
+		}
+		const char *node_type = ts_node_type(current);
+		if (!node_type) {
+			break;
+		}
+		if (std::strcmp(node_type, "function_declarator") == 0) {
+			if (!through_pointer) {
+				break;
+			}
+			found = current;
+			through_pointer = false;
+			current = ts_node_child_by_field_name(current, "declarator", 10);
+			continue;
+		}
+		if (std::strcmp(node_type, "pointer_declarator") == 0) {
+			through_pointer = true;
+			current = ts_node_child_by_field_name(current, "declarator", 10);
+			continue;
+		}
+		if (std::strcmp(node_type, "array_declarator") == 0) {
+			current = ts_node_child_by_field_name(current, "declarator", 10);
+			continue;
+		}
+		if (std::strcmp(node_type, "reference_declarator") == 0) {
+			through_pointer = true;
+			current = ts_node_named_child(current, 0);
+			continue;
+		}
+		if (std::strcmp(node_type, "parenthesized_declarator") == 0) {
+			current = ts_node_named_child(current, 0);
+			continue;
+		}
+		break;
+	}
+	return found;
+}
+
 // #318. The node types whose name IS the declarator-id, so that an ABSENT
 // declarator means the node has no name rather than "look somewhere else".
 //

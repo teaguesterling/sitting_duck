@@ -362,24 +362,19 @@ int a	a
 # =============================================================================
 
 # =============================================================================
-# 10. #324 — pinned at its measured WRONG value
+# 10. #324 — fixed; both rows report the declared function's parameters
 #     Giving function_declarator its parameters (section 4) exposed a defect
 #     that an empty list had been hiding. A function returning a FUNCTION
 #     POINTER has two nested function_declarator nodes, each with its own
 #     `parameters` field, and the OUTER one's field belongs to the returned
 #     function type rather than to the declared function.
 #
-#     So the outer row below reports `<e> : char` -- the parameter of the
-#     returned `int(char)` -- where the function's own parameter is `a : int`.
-#     The inner row is correct, and is the control that makes this a nesting
-#     defect rather than a parameters defect.
-#
-#     This is NOT an argument against section 4. Before #315 both rows read
-#     `[]`, so a wrong answer was hidden behind a missing one; the node
-#     declares FUNCTION_WITH_PARAMS at languages/cpp/cpp_types.def:78 and
-#     delivered nothing. Fixing #324 means walking the `declarator` field chain
-#     to the innermost function_declarator, which is the walk FindDeclaratorId
-#     already performs.
+#     This section pinned the outer row at its wrong value, `<e> : char` (the
+#     parameter of the returned `int(char)`). The #324 fix walks to the
+#     function_declarator nearest the name (FindFunctionDeclaratorNode, #360),
+#     so the outer row now reports `a : int`, as the inner row always did.
+#     The full #324 coverage, with its controls, is in
+#     test/sql/bugs/324_cpp_returned_function_parameters.test.
 #
 #     The outer row's empty `name` is #318's, not #324's.
 # =============================================================================
@@ -391,5 +386,5 @@ FROM parse_ast('int (*fp_ret(int a))(char);', 'cpp', context := 'native')
 WHERE type = 'function_declarator'
 ORDER BY node_id;
 ----
-(*fp_ret(int a))(char)	<e>	['<e> : char']
+(*fp_ret(int a))(char)	<e>	['a : int']
 fp_ret(int a)	fp_ret	['a : int']
