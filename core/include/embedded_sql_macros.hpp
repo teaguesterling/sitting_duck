@@ -1034,6 +1034,12 @@ CREATE OR REPLACE MACRO ast_resolve_entity(path, entity_name, kind := NULL, lang
 -- Analysis Macros
 -- =============================================================================
 
+-- node_id restarts at 0 in each file, so a node id names a node only together
+-- with its file_path. Every join below that pairs two nodes also matches
+-- file_path, and every CTE that carries a node id to a later join carries
+-- file_path with it (#380). ast_dead_code's name lookup is the one deliberate
+-- cross-file match: a name used in another file is a reference.
+
 -- Compute metrics for all functions in the AST
 -- Returns one row per function with complexity metrics.
 -- Uses function scope (excludes nested function internals) for accurate counts.
@@ -1069,10 +1075,12 @@ CREATE OR REPLACE MACRO ast_function_metrics(source, language := NULL) AS TABLE
             SELECT
                 nf.node_id AS nested_id,
                 nf.descendant_count AS nested_count,
-                f.func_id AS parent_func_id
+                f.func_id AS parent_func_id,
+                f.file_path AS parent_file_path
             FROM functions f
             JOIN ast nf
-              ON nf.node_id > f.func_id
+              ON nf.file_path = f.file_path
+             AND nf.node_id > f.func_id
              AND nf.node_id <= f.func_id + f.descendant_count
              AND is_function_definition(nf.semantic_type)
              -- #360: a constituent is not nested; its subtree (a C++
@@ -1116,13 +1124,15 @@ CREATE OR REPLACE MACRO ast_function_metrics(source, language := NULL) AS TABLE
                 MAX(n.depth) AS max_node_depth
             FROM functions f
             LEFT JOIN ast n
-              ON n.node_id > f.func_id
+              ON n.file_path = f.file_path
+             AND n.node_id > f.func_id
              AND n.node_id <= f.func_id + f.descendant_count
             WHERE
                 -- Exclude nodes inside nested functions
                 NOT EXISTS (
                     SELECT 1 FROM nested_funcs nf
                     WHERE nf.parent_func_id = f.func_id
+                      AND nf.parent_file_path = f.file_path
                       AND n.node_id > nf.nested_id
                       AND n.node_id <= nf.nested_id + nf.nested_count
                 )
@@ -1179,10 +1189,12 @@ CREATE OR REPLACE MACRO ast_functions_containing(source, target_type, language :
             SELECT
                 nf.node_id AS nested_id,
                 nf.descendant_count AS nested_count,
-                f.func_id AS parent_func_id
+                f.func_id AS parent_func_id,
+                f.file_path AS parent_file_path
             FROM functions f
             JOIN ast nf
-              ON nf.node_id > f.func_id
+              ON nf.file_path = f.file_path
+             AND nf.node_id > f.func_id
              AND nf.node_id <= f.func_id + f.descendant_count
              AND is_function_definition(nf.semantic_type)
              -- #360: a constituent is not nested; its subtree (a C++
@@ -1205,7 +1217,8 @@ CREATE OR REPLACE MACRO ast_functions_containing(source, target_type, language :
                 n.peek AS match_peek
             FROM functions f
             JOIN ast n
-              ON n.node_id > f.func_id
+              ON n.file_path = f.file_path
+             AND n.node_id > f.func_id
              AND n.node_id <= f.func_id + f.descendant_count
              AND n.type = target_type
             WHERE
@@ -1213,6 +1226,7 @@ CREATE OR REPLACE MACRO ast_functions_containing(source, target_type, language :
                 NOT EXISTS (
                     SELECT 1 FROM nested_funcs nf
                     WHERE nf.parent_func_id = f.func_id
+                      AND nf.parent_file_path = f.file_path
                       AND n.node_id > nf.nested_id
                       AND n.node_id <= nf.nested_id + nf.nested_count
                 )
@@ -1264,10 +1278,12 @@ CREATE OR REPLACE MACRO ast_nesting_analysis(source, language := NULL) AS TABLE
             SELECT
                 nf.node_id AS nested_id,
                 nf.descendant_count AS nested_count,
-                f.func_id AS parent_func_id
+                f.func_id AS parent_func_id,
+                f.file_path AS parent_file_path
             FROM functions f
             JOIN ast nf
-              ON nf.node_id > f.func_id
+              ON nf.file_path = f.file_path
+             AND nf.node_id > f.func_id
              AND nf.node_id <= f.func_id + f.descendant_count
              AND is_function_definition(nf.semantic_type)
              -- #360: a constituent is not nested; its subtree (a C++
@@ -1276,6 +1292,9 @@ CREATE OR REPLACE MACRO ast_nesting_analysis(source, language := NULL) AS TABLE
         ),
         -- Compute depth statistics for each function
         depth_stats AS (
+
+)SQLMACRO"
+        R"SQLMACRO(
             SELECT
                 f.func_id,
                 f.file_path,
@@ -1294,16 +1313,15 @@ CREATE OR REPLACE MACRO ast_nesting_analysis(source, language := NULL) AS TABLE
                 COUNT(*) AS total_nodes
             FROM functions f
             LEFT JOIN ast n
-              ON n.node_id > f.func_id
-
-)SQLMACRO"
-        R"SQLMACRO(
+              ON n.file_path = f.file_path
+             AND n.node_id > f.func_id
              AND n.node_id <= f.func_id + f.descendant_count
             WHERE
                 -- Exclude nodes inside nested functions
                 NOT EXISTS (
                     SELECT 1 FROM nested_funcs nf
                     WHERE nf.parent_func_id = f.func_id
+                      AND nf.parent_file_path = f.file_path
                       AND n.node_id > nf.nested_id
                       AND n.node_id <= nf.nested_id + nf.nested_count
                 )
@@ -1397,14 +1415,16 @@ CREATE OR REPLACE MACRO ast_security_audit(source, language := NULL) AS TABLE
         containing_funcs AS (
             SELECT
                 c.node_id AS call_node_id,
+                c.file_path AS call_file_path,
                 f.name AS function_name
             FROM calls c
             LEFT JOIN ast f
-              ON f.node_id < c.node_id
+              ON f.file_path = c.file_path
+             AND f.node_id < c.node_id
              AND c.node_id <= f.node_id + f.descendant_count
              AND is_function_definition(f.semantic_type)
              AND f.name IS NOT NULL AND f.name != ''
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY c.node_id ORDER BY f.node_id DESC) = 1
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY c.file_path, c.node_id ORDER BY f.node_id DESC) = 1
         ),
         -- Match calls against security patterns
         -- Checks call name and peek (context) for qualified names like pickle.load
@@ -1425,7 +1445,9 @@ CREATE OR REPLACE MACRO ast_security_audit(source, language := NULL) AS TABLE
               OR c.name LIKE '%.' || p.pattern_name
               OR c.name LIKE p.pattern_name || '.%'
               OR c.peek LIKE '%' || p.pattern_name || '%'
-            LEFT JOIN containing_funcs cf ON cf.call_node_id = c.node_id
+            LEFT JOIN containing_funcs cf
+              ON cf.call_node_id = c.node_id
+             AND cf.call_file_path = c.file_path
         )
     SELECT
         fi.file_path,
@@ -1509,7 +1531,9 @@ CREATE OR REPLACE MACRO ast_dead_code(source, language := NULL) AS TABLE
         identifier_refs AS (
             SELECT DISTINCT a.name
             FROM ast a
-            LEFT JOIN ast parent ON parent.node_id = a.parent_id
+            LEFT JOIN ast parent
+              ON parent.node_id = a.parent_id
+             AND parent.file_path = a.file_path
             WHERE is_identifier(a.semantic_type)
               AND a.name IS NOT NULL AND a.name != ''
               -- Exclude identifiers that are names within definitions
@@ -1588,10 +1612,15 @@ CREATE OR REPLACE MACRO ast_get_calls(source, language := NULL) AS TABLE
         call_targets AS (
             SELECT
                 c.node_id AS call_id,
+                c.file_path AS call_file_path,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 child.type AS target_type
             FROM calls c
             JOIN ast child
-              ON child.parent_id = c.node_id
+              ON child.file_path = c.file_path
+             AND child.parent_id = c.node_id
              AND child.sibling_index = 0
         ),
         calls_with_caller AS (
@@ -1607,7 +1636,9 @@ CREATE OR REPLACE MACRO ast_get_calls(source, language := NULL) AS TABLE
                 f.node_id AS caller_node_id,
                 f.name AS caller_name
             FROM calls c
-            LEFT JOIN call_targets ct ON ct.call_id = c.node_id
+            LEFT JOIN call_targets ct
+              ON ct.call_id = c.node_id
+             AND ct.call_file_path = c.file_path
             LEFT JOIN ast f
               ON f.node_id = c.scope_function
              AND f.file_path = c.file_path
@@ -1622,9 +1653,6 @@ CREATE OR REPLACE MACRO ast_get_calls(source, language := NULL) AS TABLE
                                          'constructor_invocation', 'init_expression',
                                          'composite_literal', 'struct_expression')
                 THEN 'constructor'
-
-)SQLMACRO"
-        R"SQLMACRO(
             WHEN cwc.call_node_type IN ('macro_invocation')
                 THEN 'macro'
             WHEN cwc.target_type IN ('attribute', 'member_expression',
