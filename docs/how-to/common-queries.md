@@ -126,11 +126,11 @@ FROM read_ast('test/data/python/sample_app.py')
 WHERE semantic_type = 'DEFINITION_FUNCTION';
 ```
 
-Increase `peek_size` for full function bodies, or use `peek_mode := 'smart'` for the most informative portion.
+Use `peek := 'full'` for full function bodies, `peek := '500'` for a fixed size, or `peek := 'smart'` for the most informative portion. (`peek_size` alone has no effect, but beside a numeric `peek` it wins.)
 
 ```sql
 SELECT name, peek
-FROM read_ast('test/data/python/sample_app.py', peek_size := 500)
+FROM read_ast('test/data/python/sample_app.py', peek := '500')
 WHERE semantic_type = 'DEFINITION_FUNCTION';
 
 SELECT name, peek

@@ -12,11 +12,11 @@ Quick-reference table for common code analysis tasks. Each links to a focused ho
 | Find imports | [Common Queries](common-queries.md) | `WHERE semantic_type = 'EXTERNAL_IMPORT'` |
 | Find by name | [Common Queries](common-queries.md) | `WHERE name LIKE '%pattern%'` |
 | Build a call graph | [Call Graphs](../tutorials/call-graphs.md) | `JOIN ... ON scope.function = node_id` |
-| Find unused functions | [Find Dead Code](find-dead-code.md) | `ast_dead_code('table')` or `.func:not(:is-called)` |
-| Measure complexity | [Complexity Analysis](complexity-analysis.md) | `ast_function_metrics('table')` |
+| Find unused functions | [Find Dead Code](find-dead-code.md) | `ast_dead_code('src/**/*.py')` or `.func:not(:is-called)` |
+| Measure complexity | [Complexity Analysis](complexity-analysis.md) | `ast_function_metrics('src/**/*.py')` |
 | Find long functions | [Complexity Analysis](complexity-analysis.md) | `WHERE end_line - start_line > 50` |
-| Analyze nesting depth | [Complexity Analysis](complexity-analysis.md) | `ast_nesting_analysis('table')` |
-| Find security issues | [Security Audit](security-audit.md) | `ast_security_audit('table')` |
+| Analyze nesting depth | [Complexity Analysis](complexity-analysis.md) | `ast_nesting_analysis('src/**/*.py')` |
+| Find security issues | [Security Audit](security-audit.md) | `ast_security_audit('src/**/*.py')` |
 | Find hardcoded secrets | [Security Audit](security-audit.md) | `string_contains_any_i(peek, [...])` |
 | Parse once, query many | [Parse Once, Query Many](parse-once-query-many.md) | `CREATE TABLE ... AS SELECT * FROM read_ast(...)` |
 | Export to Parquet | [Parse Once, Query Many](parse-once-query-many.md) | `COPY (...) TO 'file.parquet'` |
