@@ -1,0 +1,62 @@
+# name: test/sql/bugs/issue_381_duckdb_edit_guard.test
+# description: #381 — ast_replace and ast_node_edit refuse a duckdb-parse node
+# group: [bugs]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# The duckdb adapter reports line 1, column 1 for every node
+# (tracker/bugs/043). An edit built from such a node lands before the first
+# byte of the file, and the node it was built from is unchanged. ast_patch
+# cannot see this: an edit row carries no language, and an edit at 1:1 is a
+# legal insertion. So the guard sits where the language is still known, as
+# __sof_guard does for ast_source_of_from.
+#
+# Intent: an edit built from a duckdb-parse node is refused with an error that
+# names tracker/bugs/043. It is never applied at the wrong place.
+# Remove these guards (and this test's error expectations) when 043 lands.
+# ---------------------------------------------------------------------------
+
+# ast_replace: the matched node is a duckdb-parse node.
+statement error
+SELECT patched_source
+FROM ast_replace('test/data/sql/edit_guard/s.sql', '[name=customers]', 'Q', language := 'duckdb');
+----
+tracker/bugs/043
+
+# ast_node_edit: the node row is a duckdb-parse node.
+statement error
+SELECT unnest(ast_node_edit(r, 'replace', 'clients'))
+FROM read_ast('test/data/sql/edit_guard/s.sql', 'duckdb', source := 'full') r
+WHERE name = 'customers';
+----
+tracker/bugs/043
+
+# A selector that matches nothing still returns 0 rows: no match, no edit,
+# nothing to refuse.
+query I
+SELECT count(*)
+FROM ast_replace('test/data/sql/edit_guard/s.sql', '[name=no_such_table]', 'Q', language := 'duckdb');
+----
+0
+
+# Control: a tree-sitter parse is not refused, by either guard. The full
+# patch behaviour is pinned in test/sql/ast_patch.test.
+query I
+SELECT count(*)
+FROM ast_replace('test/data/python/macros/patch_demo.py', 'identifier[name=greet]', 'hello');
+----
+1
+
+query II
+SELECT start_line, edit_kind
+FROM (
+    SELECT unnest(ast_node_edit(r, 'replace', 'hello'))
+    FROM read_ast('test/data/python/macros/patch_demo.py', source := 'full') r
+    WHERE type = 'identifier' AND name = 'greet'
+);
+----
+1	replace
