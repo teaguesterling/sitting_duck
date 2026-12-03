@@ -92,3 +92,71 @@ FROM parse_ast('int (*fp_def(int a))(char) { return 0; }', 'cpp', context := 'na
 WHERE type = 'function_definition';
 ----
 function_definition	[{'name': a, 'type': int}]
+
+# Macro-shaped names. `NAME(x)(params)` -- what `FN(Init)` or `CALLCONV *`
+# wrappers expand from -- parses as a function_declarator DIRECTLY inside a
+# function_declarator, with no pointer between them. That is not a function
+# returning a function pointer: a function returning a function is ill-formed,
+# so a direct nesting is always this macro shape, and the outer row's own list
+# is the declared function's. Only a nesting reached through a pointer or
+# reference declarator is a returned function pointer.
+#
+# Values measured on 89820bd (before #324) and kept; 3fa881a moved every one of
+# these outer rows to the macro argument (review finding 1: brotli, OpenCL,
+# libepoxy, catch.hpp).
+query III
+SELECT c, node_id, parameters FROM (
+    SELECT 'a-macro-def' c, * FROM parse_ast('static void FN(Init)(const int* data, int n) {}', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'b-macro-proto' c, * FROM parse_ast('static void FN(Cmp)(const H* out, H* tmp, int n);', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'c-cl-typedef' c, * FROM parse_ast('typedef CL_API_ENTRY cl_int (CL_API_CALL *PFN_get)(cl_platform_id platform, int n);', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'd-epoxy' c, * FROM parse_ast('EPOXY_PUBLIC void (EPOXY_CALLSPEC *epoxy_glAccum)(GLenum op, GLfloat value);', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'e-paren-name' c, * FROM parse_ast('struct S { static constexpr result_type (min)() { return 0; } };', 'cpp', context := 'native')
+) WHERE type = 'function_declarator' ORDER BY c, node_id;
+----
+a-macro-def	5	[{'name': data, 'type': const int*}, {'name': n, 'type': int}]
+a-macro-def	6	[{'name': '', 'type': Init}]
+b-macro-proto	5	[{'name': out, 'type': const H*}, {'name': tmp, 'type': H*}, {'name': n, 'type': int}]
+b-macro-proto	6	[{'name': '', 'type': Cmp}]
+c-cl-typedef	4	[{'name': platform, 'type': cl_platform_id}, {'name': n, 'type': int}]
+c-cl-typedef	5	[{'name': PFN_get, 'type': CL_API_CALL *}]
+d-epoxy	3	[{'name': op, 'type': GLenum}, {'name': value, 'type': GLfloat}]
+d-epoxy	4	[{'name': epoxy_glAccum, 'type': EPOXY_CALLSPEC *}]
+e-paren-name	11	[]
+e-paren-name	12	[{'name': '', 'type': min}]
+
+# The user-visible form of the same regression: the macro-named prototype has
+# three parameters (finding 1b; css_selectors.sql reads `parameters`).
+statement ok
+CREATE TABLE brotli_proto AS
+SELECT * FROM parse_ast('static void FN(BrotliCompareAndPushToQueue)(const HistogramType* out, HistogramType* tmp, int n);', 'cpp', context := 'native');
+
+query I
+SELECT count(*) FROM ast_select_from('brotli_proto', '.func[params=3]');
+----
+1
+
+# Both shapes at once: a macro-named function returning a function pointer.
+# The walk crosses the pointer to `FN(get)(int a)` and stops at the direct
+# nesting under it, so the outer row reports `a`, and the macro row keeps `get`.
+query II
+SELECT node_id, parameters
+FROM parse_ast('void (*FN(get)(int a))(char);', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+3	[{'name': a, 'type': int}]
+8	[{'name': a, 'type': int}]
+9	[{'name': '', 'type': get}]
+
+# A nested function-pointer VARIABLE: fpp points to a function taking `int`
+# that returns a pointer to a function taking `char`. Through the pointer, the
+# outer row reports the nearest list, `int`, like the declared-function case
+# (before #324 it read `char`). Real case: sqlite3.h:1479.
+query II
+SELECT node_id, parameters
+FROM parse_ast('int (*(*fpp)(int))(char);', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+3	[{'name': '', 'type': int}]
+8	[{'name': '', 'type': int}]
