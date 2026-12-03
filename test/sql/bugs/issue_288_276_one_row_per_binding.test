@@ -155,10 +155,15 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # 3,723 -> 3,731 with fix/php-property-name: a php property_declaration now has
 # a name, so 8 php properties in test/data are definitions (diffed per row: 8
 # added, all property_declaration, none removed).
+#
+# 3,731 -> 3,737 with feat/ast-to-blocks-source-style: the new fixture
+# test/data/python/macros/source_no_newline.py has 6 definitions (A, m, self,
+# y, f, x; measured with ast_definitions on that file alone). No macro or
+# parser change on that branch touches definitions.
 query I
 SELECT count(*) FROM corpus_defs WHERE lower(file_path) NOT LIKE '%simple.r';
 ----
-3731
+3737
 
 # No surviving row has a same-name parent that also survived.
 query I

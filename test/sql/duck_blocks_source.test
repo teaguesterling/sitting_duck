@@ -260,9 +260,9 @@ FROM ast_to_blocks('test/data/python/macros/blocks_empty.py', style := 'source')
 # last tile ends without the newline the file does not have.
 query II
 SELECT md5(string_agg(block.content, '' ORDER BY element_order))
-           = (SELECT md5(content) FROM read_text('test/data/python/macros/blocks_no_newline.py')),
+           = (SELECT md5(content) FROM read_text('test/data/python/macros/source_no_newline.py')),
        suffix(arg_max(block.content, element_order), 'x = f()')
-FROM ast_to_blocks('test/data/python/macros/blocks_no_newline.py', style := 'source')
+FROM ast_to_blocks('test/data/python/macros/source_no_newline.py', style := 'source')
 WHERE block.element_type = 'code';
 ----
 true	true
@@ -272,8 +272,8 @@ true	true
 query I
 SELECT md5(array_to_string(list_transform(list_filter(blocks, lambda b: b.element_type = 'code'),
                                           lambda b: b.content), ''))
-       = (SELECT md5(content) FROM read_text('test/data/python/macros/blocks_no_newline.py'))
-FROM ast_to_blocks_list('test/data/python/macros/blocks_no_newline.py', style := 'source');
+       = (SELECT md5(content) FROM read_text('test/data/python/macros/source_no_newline.py'))
+FROM ast_to_blocks_list('test/data/python/macros/source_no_newline.py', style := 'source');
 ----
 true
 
