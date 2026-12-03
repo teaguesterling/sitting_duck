@@ -239,14 +239,21 @@ no-type-list
 unknown-class-alias
 
 # class-alias-empty: a .class alias that maps to no type of the language.
-# css (the stylesheet language) defines no CALL type, so .call matches nothing.
+# css (the stylesheet language) defines no function type, so .fn matches nothing.
 query TTTII
 SELECT severity, code, text, start_column, end_column
-FROM ast_select_lint('.call', language := 'css');
+FROM ast_select_lint('.fn', language := 'css');
 ----
-warning	class-alias-empty	call	2	6
+warning	class-alias-empty	fn	2	4
 
 query I
-SELECT count(*) FROM ast_select_lint('.call', language := 'python');
+SELECT count(*) FROM ast_select_lint('.fn', language := 'python');
 ----
 0
+
+# The type map is read for the language an alias names (py is python, which
+# maps no type to EXPORT).
+query T
+SELECT code FROM ast_select_lint('.export', language := 'py');
+----
+class-alias-empty
