@@ -103,10 +103,23 @@
 --
 --   SELECT unnest(ast_node_edit(r, 'replace', 'new_text'))
 --   FROM read_ast('f.py', source := 'full') r WHERE <predicate>;
+--
+-- `node` must also carry `language` (#381). A node parsed by the duckdb
+-- adapter raises: that adapter reports line 1, column 1 for every node
+-- (tracker/bugs/043), so its edit would land at the top of the file, and
+-- ast_patch cannot tell (an edit row has no language, and 1:1 is a legal
+-- insertion point). DELETE THE GUARD WHEN 043 LANDS.
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_node_edit(node, edit_kind, new_text) AS (
     {
-        file_path: node.file_path,
+        file_path: CASE
+            WHEN node.language = 'duckdb'
+                THEN error('ast_node_edit: the node was parsed by the duckdb adapter, ' ||
+                           'which reports line 1, column 1 for every node ' ||
+                           '(tracker/bugs/043), so the edit would land at the top of ' ||
+                           'the file. Parse with a tree-sitter language.')
+            ELSE node.file_path
+        END,
         start_line: node.start_line,
         start_column: node.start_column,
         end_line: node.end_line,
@@ -409,6 +422,11 @@ CREATE OR REPLACE MACRO ast_patch(edits, files) AS TABLE
 -- Matches that match nothing produce zero output rows (searched correctly,
 -- not there). A selector matching both a node and its descendant produces
 -- overlapping edits → ast_patch errors (refine the selector).
+--
+-- A match parsed by the duckdb adapter raises (#381): that adapter reports
+-- line 1, column 1 for every node (tracker/bugs/043), so the edit would land
+-- at the top of the file. ast_replace builds its edits itself (it does not
+-- call ast_node_edit), so it carries its own guard. DELETE IT WHEN 043 LANDS.
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_replace(source, selector, new_text, language := NULL) AS TABLE
     WITH __ast_replace_src AS (
@@ -420,7 +438,17 @@ CREATE OR REPLACE MACRO ast_replace(source, selector, new_text, language := NULL
                          THEN 'full' ELSE 'none+schema' END)
     ),
     __ast_replace_edits AS (
-        SELECT DISTINCT file_path, start_line, start_column, end_line, end_column,
+        SELECT DISTINCT
+               CASE
+                   WHEN language = 'duckdb'
+                       THEN error('ast_replace: the matched node was parsed by the ' ||
+                                  'duckdb adapter, which reports line 1, column 1 for ' ||
+                                  'every node (tracker/bugs/043), so the edit would ' ||
+                                  'land at the top of the file. Parse with a ' ||
+                                  'tree-sitter language.')
+                   ELSE file_path
+               END AS file_path,
+               start_line, start_column, end_line, end_column,
                'replace' AS edit_kind,
                new_text AS new_text
         FROM ast_select_from('__ast_replace_src', selector)

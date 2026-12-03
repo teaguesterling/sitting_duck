@@ -666,6 +666,10 @@ SELECT file_path, patched_source FROM ast_patch('edits', 'src/**/*.py');
    end_column, edit_kind, new_text)` with `edit_kind` one of `replace`,
    `delete`, `insert_before`, `insert_after`. `ast_node_edit(node, kind,
    new_text)` builds one from an AST row — expand it with `unnest(...)`.
+   The row must also carry `language`. A node parsed with
+   `language := 'duckdb'` is refused by `ast_node_edit` and `ast_replace`:
+   that adapter reports line 1, column 1 for every node (tracker/bugs/043),
+   so the edit would land at the top of the file.
 3. Apply: `ast_patch(edits_table_name, files_glob)` re-reads each file,
    validates, and returns `(file_path, patched_source)`. The `files` glob is
    required because DuckDB's `read_text` cannot take per-row paths — pass the
