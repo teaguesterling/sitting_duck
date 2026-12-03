@@ -1,0 +1,323 @@
+# name: test/sql/duck_blocks_source.test
+# description: ast_to_blocks style 'source' — the file tiled into whole-line code blocks, byte for byte
+# group: [sql]
+
+# The law this style exists for (design "Tile First, Then Tokens", D1):
+#
+#   string_agg(code.content ORDER BY element_order) = the file's bytes
+#
+# Every byte sits in exactly one code block, in order: no gap (outline drops
+# the text between definitions) and no overlap (flat repeats a class body
+# under each method). If the tiling breaks, the md5 below stops matching.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# One fixture per language that read_ast parses in test/data (28). Each is the
+# file with the most definitions for its language, except python, cpp,
+# javascript and go, where the design pack's own files (or the plain
+# simple.* fixture) are used. markdown, json and yaml have no definitions: they
+# tile as file-level code only.
+statement ok
+CREATE TABLE src_files(language VARCHAR, path VARCHAR);
+
+statement ok
+INSERT INTO src_files VALUES
+    ('bash',       'test/data/bash/simple.sh'),
+    ('c',          'test/data/languages/c/test.c'),
+    ('cpp',        'test/data/cpp/simple.cpp'),
+    ('csharp',     'test/data/csharp/simple.cs'),
+    ('css',        'test/data/languages/css/test.css'),
+    ('dart',       'test/data/dart/sample.dart'),
+    ('go',         'test/data/go/simple.go'),
+    ('graphql',    'test/data/unparse_leaf_text/sample.graphql'),
+    ('hcl',        'test/data/hcl/simple.tf'),
+    ('html',       'test/data/languages/html/test.html'),
+    ('java',       'test/data/languages/java/Test.java'),
+    ('javascript', 'test/data/javascript/simple.js'),
+    ('json',       'test/data/json/simple.json'),
+    ('kotlin',     'test/data/kotlin/simple.kt'),
+    ('lua',        'test/data/lua/simple.lua'),
+    ('markdown',   'test/data/languages/markdown/test.md'),
+    ('php',        'test/data/languages/php/Inheritance.php'),
+    ('python',     'test/data/python/sample_app.py'),
+    ('r',          'test/data/r/simple.r'),
+    ('ruby',       'test/data/ruby/visibility.rb'),
+    ('rust',       'test/data/rust/simple.rs'),
+    ('sql',        'test/data/sql/example.sql'),
+    ('swift',      'test/data/swift/simple.swift'),
+    ('toml',       'test/data/toml/sample.toml'),
+    ('tsx',        'test/data/tsx/shapes.tsx'),
+    ('typescript', 'test/data/typescript_test.ts'),
+    ('yaml',       'test/data/yaml/simple.yaml'),
+    ('zig',        'test/data/zig/sample.zig');
+
+# Table functions take only literal arguments, so the list is spelled out
+# again here; it must match src_files (the join below finds any drift: a
+# missing row fails the md5 query's row count).
+statement ok
+CREATE TABLE src_blocks AS
+SELECT * FROM ast_to_blocks([
+    'test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp',
+    'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart',
+    'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf',
+    'test/data/languages/html/test.html', 'test/data/languages/java/Test.java',
+    'test/data/javascript/simple.js', 'test/data/json/simple.json', 'test/data/kotlin/simple.kt',
+    'test/data/lua/simple.lua', 'test/data/languages/markdown/test.md',
+    'test/data/languages/php/Inheritance.php', 'test/data/python/sample_app.py',
+    'test/data/r/simple.r', 'test/data/ruby/visibility.rb', 'test/data/rust/simple.rs',
+    'test/data/sql/example.sql', 'test/data/swift/simple.swift', 'test/data/toml/sample.toml',
+    'test/data/tsx/shapes.tsx', 'test/data/typescript_test.ts', 'test/data/yaml/simple.yaml',
+    'test/data/zig/sample.zig'], style := 'source');
+
+statement ok
+CREATE TABLE src_text AS
+SELECT filename, content FROM read_text([
+    'test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp',
+    'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart',
+    'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf',
+    'test/data/languages/html/test.html', 'test/data/languages/java/Test.java',
+    'test/data/javascript/simple.js', 'test/data/json/simple.json', 'test/data/kotlin/simple.kt',
+    'test/data/lua/simple.lua', 'test/data/languages/markdown/test.md',
+    'test/data/languages/php/Inheritance.php', 'test/data/python/sample_app.py',
+    'test/data/r/simple.r', 'test/data/ruby/visibility.rb', 'test/data/rust/simple.rs',
+    'test/data/sql/example.sql', 'test/data/swift/simple.swift', 'test/data/toml/sample.toml',
+    'test/data/tsx/shapes.tsx', 'test/data/typescript_test.ts', 'test/data/yaml/simple.yaml',
+    'test/data/zig/sample.zig']);
+
+# =============================================================================
+# The round trip: md5 of the concatenated code blocks = md5 of the file
+# =============================================================================
+
+# Per language: the code blocks carry that language, and their concatenation in
+# element_order hashes to the file's own md5.
+query III
+SELECT f.language,
+       b.lang = f.language AS lang_ok,
+       md5(b.src) = md5(t.content) AS md5_ok
+FROM src_files f
+JOIN src_text t ON t.filename = f.path
+LEFT JOIN (
+    SELECT file_path,
+           any_value(block.attributes['language']) AS lang,
+           string_agg(block.content, '' ORDER BY element_order) AS src
+    FROM src_blocks
+    WHERE block.element_type = 'code'
+    GROUP BY file_path
+) b ON b.file_path = f.path
+ORDER BY f.language;
+----
+bash	true	true
+c	true	true
+cpp	true	true
+csharp	true	true
+css	true	true
+dart	true	true
+go	true	true
+graphql	true	true
+hcl	true	true
+html	true	true
+java	true	true
+javascript	true	true
+json	true	true
+kotlin	true	true
+lua	true	true
+markdown	true	true
+php	true	true
+python	true	true
+r	true	true
+ruby	true	true
+rust	true	true
+sql	true	true
+swift	true	true
+toml	true	true
+tsx	true	true
+typescript	true	true
+yaml	true	true
+zig	true	true
+
+# =============================================================================
+# The tiling is by WHOLE lines, with no gaps and no overlaps
+# =============================================================================
+
+# For every file: the first tile starts at line 1; each tile starts on the line
+# after the previous tile ends; only the file's last tile may lack a final
+# newline; no tile is empty. A gap or an overlap shows up as a start_line that
+# is not prev end_line + 1, even where the md5 happens to agree.
+query I
+WITH tiles AS (
+    SELECT file_path, element_order, block.content AS content,
+           block.attributes['start_line']::INTEGER AS s,
+           block.attributes['end_line']::INTEGER AS e,
+           lag(block.attributes['end_line']::INTEGER) OVER w AS prev_e,
+           lead(element_order) OVER w IS NULL AS is_last
+    FROM src_blocks
+    WHERE block.element_type = 'code'
+    WINDOW w AS (PARTITION BY file_path ORDER BY element_order)
+)
+SELECT count(*) FILTER (WHERE s <> coalesce(prev_e + 1, 1)
+                           OR content = ''
+                           OR (NOT is_last AND NOT suffix(content, chr(10))))
+FROM tiles;
+----
+0
+
+# Every file in the list yields tiles (28 files, each at least one tile).
+query I
+SELECT count(DISTINCT file_path) FROM src_blocks WHERE block.element_type = 'code';
+----
+28
+
+# =============================================================================
+# Headings: the same definitions as outline, each just before its first line
+# =============================================================================
+
+# 'source' emits exactly outline's headings (text, rank and extent). Only the
+# code blocks differ between the two styles.
+query I
+SELECT count(*) FROM (
+    (SELECT file_path, block.content, block.attributes
+     FROM ast_to_blocks(['test/data/python/sample_app.py', 'test/data/cpp/simple.cpp'], style := 'source')
+     WHERE block.element_type = 'heading'
+     EXCEPT ALL
+     SELECT file_path, block.content, block.attributes
+     FROM ast_to_blocks(['test/data/python/sample_app.py', 'test/data/cpp/simple.cpp'])
+     WHERE block.element_type = 'heading')
+    UNION ALL
+    (SELECT file_path, block.content, block.attributes
+     FROM ast_to_blocks(['test/data/python/sample_app.py', 'test/data/cpp/simple.cpp'])
+     WHERE block.element_type = 'heading'
+     EXCEPT ALL
+     SELECT file_path, block.content, block.attributes
+     FROM ast_to_blocks(['test/data/python/sample_app.py', 'test/data/cpp/simple.cpp'], style := 'source')
+     WHERE block.element_type = 'heading')
+);
+----
+0
+
+# The whole document for the small fixture. A line belongs to the innermost
+# definition that covers it; a blank line joins the tile above it; a tile is a
+# run of lines with one owner. So a class's header line is its own tile,
+# between the class heading and its first method's heading.
+#   1  CONST = 1                 file level
+#   2  (blank)                   joins line 1
+#   3  class Shape:              Shape
+#   4-6  def area .. (blank)     area
+#   7  class Inner:              Inner
+#   8-10 def deep .. (blank)     deep
+#   11-12 def top ..             top
+query IIIII
+SELECT element_order, block.element_type,
+       CASE WHEN block.element_type = 'heading' THEN block.content END,
+       block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/python/macros/blocks_demo.py', style := 'source')
+ORDER BY element_order;
+----
+0	metadata	NULL	NULL	NULL
+1	code	NULL	1	2
+2	heading	Shape	3	9
+3	code	NULL	3	3
+4	heading	area(self)	4	5
+5	code	NULL	4	6
+6	heading	Inner	7	9
+7	code	NULL	7	7
+8	heading	deep(self)	8	9
+9	code	NULL	8	10
+10	heading	top(x: int, y: int) -> int	11	12
+11	code	NULL	11	12
+
+# Every block conforms to the spec's flat shape, as in outline: kind 'block',
+# level 1, code blocks carry their language.
+query III
+SELECT DISTINCT block.kind, block.level, block.element_type
+FROM ast_to_blocks('test/data/python/macros/blocks_demo.py', style := 'source')
+ORDER BY 3;
+----
+block	1	code
+block	1	heading
+block	1	metadata
+
+# =============================================================================
+# Edge cases
+# =============================================================================
+
+# A file with no definitions: the metadata block and one file-level tile,
+# which is the whole file.
+query III
+SELECT count(*) FILTER (WHERE block.element_type = 'code'),
+       count(*) FILTER (WHERE block.element_type = 'heading'),
+       md5(string_agg(block.content, '' ORDER BY element_order)
+               FILTER (WHERE block.element_type = 'code'))
+           = (SELECT md5(content) FROM read_text('test/data/python/macros/blocks_empty.py'))
+FROM ast_to_blocks('test/data/python/macros/blocks_empty.py', style := 'source');
+----
+1	0	true
+
+# A file whose last line has no newline: the round trip still holds, and the
+# last tile ends without the newline the file does not have.
+query II
+SELECT md5(string_agg(block.content, '' ORDER BY element_order))
+           = (SELECT md5(content) FROM read_text('test/data/python/macros/blocks_no_newline.py')),
+       suffix(arg_max(block.content, element_order), 'x = f()')
+FROM ast_to_blocks('test/data/python/macros/blocks_no_newline.py', style := 'source')
+WHERE block.element_type = 'code';
+----
+true	true
+
+# The same file through the _list wrapper: one row, and its code blocks
+# concatenate to the file.
+query I
+SELECT md5(array_to_string(list_transform(list_filter(blocks, lambda b: b.element_type = 'code'),
+                                          lambda b: b.content), ''))
+       = (SELECT md5(content) FROM read_text('test/data/python/macros/blocks_no_newline.py'))
+FROM ast_to_blocks_list('test/data/python/macros/blocks_no_newline.py', style := 'source');
+----
+true
+
+# =============================================================================
+# Honest failure (issue #89)
+# =============================================================================
+
+# 'source' IS the bodies; asking for none of them contradicts the style.
+statement error
+SELECT * FROM ast_to_blocks('test/data/python/macros/blocks_demo.py', style := 'source', include_bodies := false);
+----
+ast_to_blocks: style 'source' tiles the whole file into code blocks, so include_bodies := false contradicts it.
+
+# A table without the root row (a filtered subset) cannot be tiled: the
+# file's line count comes from the root, and without it the tiles could not
+# be checked against the parse.
+statement ok
+CREATE TABLE src_noroot AS
+SELECT * FROM read_ast('test/data/python/macros/blocks_demo.py') WHERE depth > 0;
+
+statement error
+SELECT * FROM ast_to_blocks_from('src_noroot', style := 'source');
+----
+ast_to_blocks: style 'source' needs each file's root row (depth 0)
+
+# A table whose file has since changed length (here: a parse of a different,
+# longer file under this file's path) is refused, not tiled from stale lines.
+statement ok
+CREATE TABLE src_stale AS
+SELECT * REPLACE ('test/data/python/macros/blocks_empty.py' AS file_path)
+FROM read_ast('test/data/python/macros/blocks_demo.py');
+
+statement error
+SELECT * FROM ast_to_blocks_from('src_stale', style := 'source');
+----
+the file changed since it was parsed
+
+# The positive twin of both: the full, fresh table tiles.
+statement ok
+CREATE TABLE src_full AS SELECT * FROM read_ast('test/data/python/macros/blocks_demo.py');
+
+query I
+SELECT md5(string_agg(block.content, '' ORDER BY element_order))
+       = (SELECT md5(content) FROM read_text('test/data/python/macros/blocks_demo.py'))
+FROM ast_to_blocks_from('src_full', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
