@@ -157,11 +157,12 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # added, all property_declaration, none removed).
 #
 # 3,731 -> 3735 with #381: the corpus gained 4 definitions: the #381 fixture test/data/sql/edit_guard/s.sql.
+# 3735 -> 3746 with #380 merged in: the corpus gained 11 definitions: the #380 fixtures in test/data/python/multi_file_scope/ (e1 1, e2 1, nest 2, plain 4, dc1 1, dc2 2).
 # Measured per file over test/data/** with this branch's build.
 query I
 SELECT count(*) FROM corpus_defs WHERE lower(file_path) NOT LIKE '%simple.r';
 ----
-3735
+3746
 
 # No surviving row has a same-name parent that also survived.
 query I
