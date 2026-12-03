@@ -28,14 +28,14 @@ DEF_TYPE(raw_type, semantic_type, name_extraction, native_extraction, flags)
 | `semantic_type` | Universal classification + optional refinement bits |
 | `name_extraction` | Strategy for extracting the node's name |
 | `native_extraction` | Strategy for rich context extraction |
-| `flags` | Behavioral flags (IS_KEYWORD, IS_SYNTAX_ONLY, etc.) |
+| `flags` | Behavioral flags (IS_SYNTAX_ONLY, NAME_DEFINITION, IS_SCOPE, etc.; IS_KEYWORD is an alias of IS_SYNTAX_ONLY) |
 
 ### 2. Semantic Types (`src/include/semantic_types.hpp`)
 
 Universal 8-bit classification for AST nodes across all languages:
 
 ```
-Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0x04)
+Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0xF0)
 Bits 1-0: Refinement within category (e.g., Function::LAMBDA = 0x01)
 ```
 

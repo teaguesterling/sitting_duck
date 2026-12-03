@@ -65,13 +65,21 @@
 | `end_byte` | UINTEGER | Byte offset one past the node's last byte (**0-based, exclusive**). **Only present when `source := 'full'`** |
 | `parent_id` | BIGINT | Parent node ID (NULL for root) |
 | `depth` | UINTEGER | Tree depth (0 for root) |
-| `sibling_index` | UINTEGER | Position among siblings (0-based) |
+| `sibling_index` | INTEGER | Position among siblings (0-based) |
 | `children_count` | UINTEGER | Number of direct children |
 | `descendant_count` | UINTEGER | Total descendants (complexity metric) |
+| `scope` | STRUCT | Scope info: `{current, function, class, module, stack}` — see [Output Schema](docs/reference/output-schema.md#scope) |
 | `peek` | VARCHAR | Source code snippet for this node |
-| `semantic_type` | UTINYINT | Universal semantic category (0-255) |
-| `flags` | UTINYINT | Universal semantic flags (IS_SYNTAX_ONLY, NAME_ROLE, IS_SCOPE, IS_EXPORTED) — see [Universal Flags](#universal-flags) |
-| `arity_bin` | UTINYINT | Binned arity for analysis |
+| `semantic_type` | SEMANTIC_TYPE | Universal semantic category; displays as a name such as `DEFINITION_FUNCTION`, stored as UTINYINT |
+| `flags` | UTINYINT | Universal semantic flags (IS_SYNTAX_ONLY, NAME_ROLE, IS_SCOPE, IS_EXPORTED, IS_CONSTITUENT) — see [Universal Flags](#universal-flags) |
+| `qualified_name` | STRUCT(semantic_type, name, index)[] | Scope-based path as a segment list, unique within a file |
+| `signature_type` | VARCHAR | Type / return type information |
+| `parameters` | STRUCT(name, type)[] | Function parameters with names and types |
+| `modifiers` | VARCHAR[] | Access modifiers and keywords |
+| `annotations` | VARCHAR | Decorator/annotation text |
+| `receiver` | VARCHAR | Call receiver: the object a method is invoked on (#86) |
+
+The table groups the columns by topic. `SELECT *` returns them in this order: `node_id, type, semantic_type, flags, name, qualified_name, signature_type, parameters, modifiers, annotations, receiver, file_path, language, start_line, end_line`, then the four `source := 'full'` columns, then `parent_id, depth, sibling_index, children_count, descendant_count, scope, peek`. `context` levels below `'native'` omit some of these; see [Column Availability](docs/reference/output-schema.md#column-availability-by-parameter).
 
 > **Column availability.** `source := 'full'` is what adds the four positional
 > columns `start_column`, `end_column`, `start_byte` and `end_byte`; every
@@ -371,24 +379,24 @@ FROM ast_type_map()
 WHERE selector = '.func';
 ```
 
-### `ast_unparse(ast_table, [indent_size := 4, use_tabs := false, newline := '\n'])`
+### `ast_unparse(path, [preset := ''])`
 
-**AST unparsing & code generation** - Reconstructs formatted source code from an AST table or query expression, satisfying $\text{parse}(\text{unparse}(\text{parse}(S))) \equiv \text{parse}(S)$.
+**AST unparsing & code generation** - Parses a file and reconstructs formatted source code from its AST, satisfying $\text{parse}(\text{unparse}(\text{parse}(S))) \equiv \text{parse}(S)$.
 
 **Parameters:**
-- `ast_table` (TABLE / CTE): AST table relation
-- `indent_size` (INTEGER, optional): Number of spaces per indentation level (default: 4)
-- `use_tabs` (BOOLEAN, optional): Use tabs instead of spaces (default: false)
-- `newline` (VARCHAR, optional): Linebreak character (default: `'\n'`)
+- `path` (VARCHAR): File path
+- `preset` (VARCHAR, optional): Formatting preset, such as `'black'` or `'gofmt'`
 
-**Returns:** VARCHAR (reconstructed source code)
+**Returns:** Table with `file_path`, `source` (reconstructed source code)
+
+Siblings: `ast_unparse_code(source_code, lang, [preset])` for a string, `ast_unparse_from(ast_table, [preset])` for a parsed AST table, `ast_unparse_custom(ast_table, rules_table)` for your own rules. See [Unparse](docs/reference/unparse.md).
 
 **Example:**
 ```sql
-WITH ast AS (
-    SELECT * FROM parse_ast('def add(a, b): return a + b', 'python')
-)
-SELECT ast_unparse(ast) AS code;
+SELECT source FROM ast_unparse('src/main.py', 'black');
+
+CREATE TABLE my_ast AS SELECT * FROM parse_ast('def add(a, b): return a + b', 'python');
+SELECT source FROM ast_unparse_from('my_ast');
 ```
 
 ### `ast_unparse_rules([language])`

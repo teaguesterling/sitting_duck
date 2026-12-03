@@ -34,8 +34,8 @@ read_ast(file_patterns LIST(VARCHAR), language VARCHAR) -> TABLE
 | `source` | VARCHAR | `'lines'` | `'none'`, `'path'`, `'lines_only'`, `'lines'`, `'full'` |
 | `structure` | VARCHAR | `'full'` | `'none'`, `'minimal'`, `'full'` |
 | `peek` | ANY | `'smart'` | `'none'`, `'smart'`, `'full'`, or integer size |
-| `peek_size` | INTEGER | `120` | Custom peek size in characters |
-| `peek_mode` | VARCHAR | `'smart'` | Peek extraction mode |
+| `peek_size` | INTEGER | `120` | Legacy. Used only with `peek_mode := 'custom'`; prefer `peek := '<n>'` |
+| `peek_mode` | VARCHAR | `'smart'` | Legacy. `'none'`, `'smart'`, `'full'`, `'custom'`; prefer `peek` |
 | `batch_size` | INTEGER | - | Batch size for streaming |
 
 ### Output Schema
@@ -51,6 +51,7 @@ read_ast(file_patterns LIST(VARCHAR), language VARCHAR) -> TABLE
 | `parameters` | STRUCT[] | Function parameters (name and type) |
 | `modifiers` | VARCHAR[] | Access modifiers and keywords |
 | `annotations` | VARCHAR | Decorator/annotation text |
+| `receiver` | VARCHAR | Call receiver: the object a method is invoked on (#86) |
 | `qualified_name` | LIST&lt;STRUCT&gt; | Scope path as segment list of `{semantic_type, name, index}`. Use `ast_qualified_name_as_string()` to render as `C[User] F[__init__]` for display. See [Output Schema](output-schema.md#qualified_name) for full details. |
 | `scope` | STRUCT | Scope info bundle: `{current, function, class, module, stack}`. `current` is the nearest enclosing scope's node_id; `function`/`class`/`module` are precomputed shortcuts to the nearest ancestor of that kind (so `a.scope.function` gives "what function is this inside?" as a single field read, no range join needed). `stack` is a typed `LIST<STRUCT<id, kind SEMANTIC_TYPE>>` populated only on scope boundary nodes. See [Scope structure](#scope-structure) below. |
 | `file_path` | VARCHAR | Source file path |
@@ -63,7 +64,7 @@ read_ast(file_patterns LIST(VARCHAR), language VARCHAR) -> TABLE
 | `end_byte` | UINTEGER | Byte offset one past the last byte, 0-based exclusive (**only with `source := 'full'`**) |
 | `parent_id` | BIGINT | Parent node ID (NULL for root) |
 | `depth` | UINTEGER | Tree depth (0 for root) |
-| `sibling_index` | UINTEGER | Position among siblings |
+| `sibling_index` | INTEGER | Position among siblings |
 | `children_count` | UINTEGER | Direct children count |
 | `descendant_count` | UINTEGER | Total descendants |
 | `peek` | VARCHAR | Source code snippet |

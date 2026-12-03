@@ -243,6 +243,7 @@ The `read_ast()` function returns a table with one row per AST node. Column set 
 | `parameters` | STRUCT[] | Function parameters with names and types |
 | `modifiers` | VARCHAR[] | Access modifiers and keywords |
 | `annotations` | VARCHAR | Decorator/annotation text |
+| `receiver` | VARCHAR | Call receiver: the object a method is invoked on (#86) |
 | `qualified_name` | LIST&lt;STRUCT&gt; | Scope-based definition path as segment list (`{semantic_type, name, index}`), unique within a file |
 | `scope` | STRUCT | Scope info: `{current, function, class, module, stack}`. `scope.function` answers "what function is this inside?" as a single field read. |
 | `file_path` | VARCHAR | Source file path |
@@ -255,7 +256,7 @@ The `read_ast()` function returns a table with one row per AST node. Column set 
 | `end_byte` | UINTEGER | Byte offset one past the last byte, 0-based exclusive (**only with `source := 'full'`**) |
 | `parent_id` | BIGINT | Parent node ID (NULL for root) |
 | `depth` | UINTEGER | Tree depth (0 for root) |
-| `sibling_index` | UINTEGER | Position among siblings (0-based) |
+| `sibling_index` | INTEGER | Position among siblings (0-based) |
 | `children_count` | UINTEGER | Number of direct children |
 | `descendant_count` | UINTEGER | Total descendants (useful for complexity) |
 | `peek` | VARCHAR | Source code snippet for this node |

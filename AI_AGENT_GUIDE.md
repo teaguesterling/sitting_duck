@@ -58,7 +58,7 @@ SELECT * FROM read_ast('src/**/*.py');
 SELECT * FROM read_ast(['src/**/*.py', 'lib/**/*.js', 'main.cpp']);
 
 -- With options
-SELECT * FROM read_ast('**/*.*', ignore_errors := true, peek_size := 200);
+SELECT * FROM read_ast('**/*.*', ignore_errors := true, peek := '200');
 ```
 
 **Parameters:**
@@ -67,8 +67,11 @@ SELECT * FROM read_ast('**/*.*', ignore_errors := true, peek_size := 200);
 | `file_patterns` | VARCHAR or LIST(VARCHAR) | required | File path(s) or glob pattern(s) |
 | `language` | VARCHAR | auto-detect | Language override |
 | `ignore_errors` | BOOLEAN | false | Skip files with parse errors |
-| `peek_size` | INTEGER | 120 | Characters in peek field |
-| `peek_mode` | VARCHAR | 'auto' | Peek extraction: 'auto', 'chars', 'lines' |
+| `context` | VARCHAR | 'native' | Extraction level: 'none', 'node_types_only', 'normalized', 'native' |
+| `source` | VARCHAR | 'lines' | Location columns: 'none', 'path', 'lines_only', 'lines', 'full' |
+| `peek` | VARCHAR | 'smart' | Peek text: 'none', 'smart', 'full', or a size such as '200' |
+
+The language is positional (`read_ast(path, 'python')`); `language :=` is rejected. Other parameters (`structure`, `batch_size`, `max_depth`, `prune`, `max_source_bytes`, `parse_timeout_ms`, `max_parse_nodes`) are in [docs/reference/parameters.md](docs/reference/parameters.md). `peek_size` and `peek_mode` are legacy; `peek_size` takes effect only with `peek_mode := 'custom'`; on its own it changes nothing. Prefer `peek := '<n>'`.
 
 **Key columns returned:**
 
@@ -77,19 +80,20 @@ SELECT * FROM read_ast('**/*.*', ignore_errors := true, peek_size := 200);
 | `node_id` | BIGINT | Unique node ID (DFS pre-order) |
 | `type` | VARCHAR | Language-specific node type (e.g., `function_definition`) |
 | `name` | VARCHAR | Extracted name/identifier |
-| `semantic_type` | UTINYINT | Universal semantic category (0-255) |
-| `flags` | UTINYINT | Semantic flags (IS_CONSTRUCT, IS_EMBODIED) |
+| `semantic_type` | SEMANTIC_TYPE | Universal semantic category (shows as a name, stored as UTINYINT) |
+| `flags` | UTINYINT | Semantic flags (IS_SYNTAX_ONLY 0x01, NAME_ROLE 0x06, IS_SCOPE 0x08, IS_EXPORTED 0x10, IS_CONSTITUENT 0x20) |
 | `parent_id` | BIGINT | Parent node ID |
 | `depth` | UINTEGER | Tree depth (0 = root) |
-| `sibling_index` | UINTEGER | Position among siblings (0-based) |
+| `sibling_index` | INTEGER | Position among siblings (0-based) |
 | `children_count` | UINTEGER | Number of direct children |
 | `descendant_count` | UINTEGER | Total descendants (subtree size) |
 | `file_path` | VARCHAR | Source file |
 | `language` | VARCHAR | Detected language |
 | `start_line`, `end_line` | UINTEGER | Location (1-based) |
 | `peek` | VARCHAR | Source code snippet |
-| `qualified_name` | VARCHAR | Scope-based definition path (e.g., `C/User F/__init__`) |
-| `parameters` | VARCHAR | Parameter list text (for functions) |
+| `qualified_name` | STRUCT(semantic_type, name, index)[] | Scope-based definition path; `ast_qualified_name_as_string()` renders it as text |
+| `parameters` | STRUCT(name, type)[] | Function parameters (for functions) |
+| `receiver` | VARCHAR | Call receiver: the object a method is invoked on (#86) |
 
 ### `parse_ast(source_code, language)`
 
@@ -322,7 +326,7 @@ Returns nodes ordered by specificity (smallest span first).
 SELECT type, name, depth FROM ast_containing_line('src/main.py', 25);
 ```
 
-#### `ast_in_range(source, start_line, end_line, [language])` — All nodes within a line range
+#### `ast_in_range(source, range_start, range_end, [language])` — All nodes within a line range
 
 ```sql
 SELECT * FROM ast_in_range('src/main.py', 10, 50);
@@ -497,7 +501,7 @@ SELECT ast_get_source_line('src/main.py', 42);
 
 ### Definition Lookup
 
-#### `ast_source_of(file_patterns, name, [language], [kind])` — Find and display a definition's source
+#### `ast_source_of(file_patterns, target_name, [language], [kind])` — Find and display a definition's source
 
 ```sql
 -- Find a function by name across files
