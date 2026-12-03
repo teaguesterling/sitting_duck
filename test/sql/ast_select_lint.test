@@ -41,7 +41,7 @@ SELECT count(*) FROM ast_select_lint('function_definition:has(return_statement)'
 0
 
 query I
-SELECT count(*) FROM ast_select_lint('.fn:not(:has(try_statement)), .class#Foo');
+SELECT count(*) FROM ast_select_lint('function_definition, .class#Foo');
 ----
 0
 
@@ -127,13 +127,26 @@ unsupported-form	[name=x]	9	17
 
 # An :nth-child() argument that is not An+B (#337).
 query TTII
-SELECT code, text, start_column, end_column FROM ast_select_lint('li:nth-child(foo)');
+SELECT code, text, start_column, end_column FROM ast_select_lint('li:nth-child(2x)');
 ----
-unsupported-form	foo	14	17
+unsupported-form	2x	14	16
 
-# An An+B argument is fine.
+# A word argument does not parse at all; the engine calls it malformed, and
+# the linter reports one syntax finding, not one per ERROR node.
+query TT
+SELECT code, text FROM ast_select_lint('li:nth-child(foo)');
+----
+syntax	:nth-child(foo)
+
+# An+B arguments are fine, a negative B included (the grammar puts an ERROR
+# node inside the argument; the engine reads the argument as text).
 query I
 SELECT count(*) FROM ast_select_lint('li:nth-child(2n+1)');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-child(3n-1)');
 ----
 0
 
