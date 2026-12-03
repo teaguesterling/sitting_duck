@@ -7,8 +7,8 @@ Measure function complexity, nesting depth, and code size to find refactoring ca
 ```sql
 CREATE TABLE codebase AS SELECT * FROM read_ast('src/**/*.py');
 
-SELECT name, file_path, lines, cyclomatic, return_count, loop_count
-FROM ast_function_metrics('codebase')
+SELECT name, file_path, lines, cyclomatic, return_count, loops
+FROM ast_function_metrics('src/**/*.py')
 WHERE cyclomatic > 5
 ORDER BY cyclomatic DESC
 LIMIT 20;
@@ -17,7 +17,7 @@ LIMIT 20;
 The macro returns one row per function with:
 - `lines` — line count (end_line - start_line + 1)
 - `cyclomatic` — proxy: count of branches + loops + exception handlers
-- `return_count`, `conditional_count`, `loop_count` — individual control-flow counts
+- `return_count`, `conditionals`, `loops` — individual control-flow counts
 
 ## Long functions
 
@@ -38,7 +38,7 @@ LIMIT 20;
 
 ```sql
 SELECT name, max_depth, deep_nodes
-FROM ast_nesting_analysis('codebase')
+FROM ast_nesting_analysis('src/**/*.py')
 WHERE deep_nodes > 0
 ORDER BY max_depth DESC;
 ```

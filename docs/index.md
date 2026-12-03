@@ -38,13 +38,13 @@ Find code structures using real syntax with named wildcards:
 
 ```sql
 -- Capture function names and their return values
-SELECT captures['F'].name AS func, captures['X'].peek AS returns
+SELECT captures['F'][1].name AS func, captures['X'][1].peek AS returns
 FROM ast_match('src/*.py',
     'def __F__(__):
         return __X__', 'python');
 
 -- Find dangerous function calls and capture what's being passed
-SELECT captures['X'].peek AS dangerous_input, file_path
+SELECT captures['X'][1].peek AS dangerous_input, file_path
 FROM ast_match('src/**/*.py', 'subprocess.call(__X__)', 'python');
 ```
 

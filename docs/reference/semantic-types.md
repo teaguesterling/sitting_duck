@@ -423,8 +423,15 @@ In addition to semantic types, each node has a `flags` field for orthogonal prop
 
 | Flag | Value | Description |
 |------|-------|-------------|
-| `IS_CONSTRUCT` | 0x01 | Semantic language construct (not punctuation) |
-| `IS_EMBODIED` | 0x02 | Has body/implementation (definition vs declaration) |
+| `IS_SYNTAX_ONLY` | 0x01 | Pure syntax token (keyword, punctuation); clear on semantic constructs |
+| `NAME_REFERENCE` | 0x02 | Uses a name (bits 1–2 = 01) |
+| `NAME_DECLARATION` | 0x04 | Introduces a name without a body (bits 1–2 = 10) |
+| `NAME_DEFINITION` | 0x06 | Introduces a name with a body (bits 1–2 = 11) |
+| `IS_SCOPE` | 0x08 | Creates a scope boundary |
+| `IS_EXPORTED` | 0x10 | Visible outside its file/module |
+| `IS_CONSTITUENT` | 0x20 | Sub-part of a larger construct |
+
+Bits 1–2 are one 2-bit field: the three `NAME_*` values exclude each other. Bits 6–7 are reserved. Source: `core/include/node_config.hpp`.
 
 ### Flag Helper Functions
 

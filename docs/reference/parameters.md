@@ -249,10 +249,19 @@ SELECT * FROM read_ast('file.py', context := 'normalized+schema');
 **Type:** `INTEGER`
 **Default:** `120`
 
-Custom peek size in characters.
+Legacy. Peek size in characters. Prefer `peek := '250'`.
+
+`peek_size` takes effect in two cases:
+
+- With `peek_mode := 'custom'`, the peek is `peek_size` characters.
+- With a numeric size in `peek` or `peek_mode`, `peek_size` wins: `peek := '20', peek_size := 50` gives a 50-character peek.
+
+Alone, or beside `'smart'` or `'full'`, it has no effect.
 
 ```sql
-SELECT * FROM read_ast('file.py', peek_size := 250);
+SELECT * FROM read_ast('file.py', peek := '250');
+-- legacy equivalent
+SELECT * FROM read_ast('file.py', peek_mode := 'custom', peek_size := 250);
 ```
 
 ---
@@ -262,7 +271,20 @@ SELECT * FROM read_ast('file.py', peek_size := 250);
 **Type:** `VARCHAR`
 **Default:** `'smart'`
 
-Peek extraction mode.
+Legacy. Peek extraction mode. Prefer `peek`. When both are given, `peek_mode` wins.
+
+Accepted values (case is ignored):
+
+| Value | Effect |
+|-------|--------|
+| `'none'` | No `peek` column |
+| `'smart'` | Default peek text |
+| `'full'` | Full node text |
+| `'custom'` | Peek of `peek_size` characters |
+| a numeric size, such as `'200'` | Peek of that many characters. A `peek_size` given beside it wins |
+| any of the above with `'+schema'` appended, such as `'none+schema'` | Same peek, and the output keeps the full schema columns; with `'none+schema'` the `peek` column stays, all NULL |
+
+Any other value is an Invalid Input Error.
 
 ```sql
 SELECT * FROM read_ast('file.py', peek_mode := 'smart');

@@ -17,6 +17,7 @@ Complete reference for `read_ast()` output columns.
 | `parameters` | STRUCT[] | Function parameters with names and types |
 | `modifiers` | VARCHAR[] | Access modifiers and keywords |
 | `annotations` | VARCHAR | Decorator/annotation text |
+| `receiver` | VARCHAR | Call receiver: the object a method is invoked on (#86) |
 | `qualified_name` | LIST&lt;STRUCT&gt; | Scope-based path as segment list (semantic_type + name + index), unique within a file |
 | `scope` | STRUCT | Scope info: `{current, function, class, module, stack}`. See [scope](#scope) below. |
 | `file_path` | VARCHAR | Source file path |
@@ -25,7 +26,7 @@ Complete reference for `read_ast()` output columns.
 | `end_line` | UINTEGER | Ending line (1-based) |
 | `parent_id` | BIGINT | Parent node ID |
 | `depth` | UINTEGER | Tree depth (0 for root) |
-| `sibling_index` | UINTEGER | Position among siblings |
+| `sibling_index` | INTEGER | Position among siblings |
 | `children_count` | UINTEGER | Direct child count |
 | `descendant_count` | UINTEGER | Total descendant count |
 | `peek` | VARCHAR | Source code snippet |
@@ -126,12 +127,15 @@ ORDER BY COUNT(*) DESC;
 
 Bitfield containing node properties. Use helper predicates to check flags:
 
-| Flag | Predicate | Description |
-|------|-----------|-------------|
-| `IS_CONSTRUCT` | `is_construct(flags)` | Semantic construct (not punctuation) |
-| `IS_EMBODIED` | `is_embodied(flags)` / `has_body(flags)` | Has implementation body |
-| `IS_DECLARATION_ONLY` | `is_declaration_only(flags)` | Forward declaration without body |
-| `IS_SYNTAX_ONLY` | `is_syntax_only(flags)` | Pure syntax token (keyword, punctuation) |
+| Bits | Flag | Value | Predicate | Description |
+|------|------|-------|-----------|-------------|
+| 0 | `IS_SYNTAX_ONLY` | `0x01` | `is_syntax_only(flags)`; `is_construct(flags)` is its inverse | Pure syntax token (keyword, punctuation) |
+| 1–2 | `NAME_ROLE` | `0x02` / `0x04` / `0x06` | `is_name_reference`, `is_name_declaration` (`is_declaration_only`), `is_name_definition` (`is_embodied`, `has_body`) | Reference, declaration without body, definition with body |
+| 3 | `IS_SCOPE` | `0x08` | `is_scope(flags)` | Creates a scope boundary |
+| 4 | `IS_EXPORTED` | `0x10` | `is_exported(flags)` | Visible outside its file/module |
+| 5 | `IS_CONSTITUENT` | `0x20` | `is_constituent(flags)` | Sub-part of a larger construct (string content, import specifier, function declarator) |
+
+Bits 6–7 are reserved. The values come from `core/include/node_config.hpp`; see the Universal Flags section of `API_REFERENCE.md`.
 
 ```sql
 -- Find function definitions with implementations (not just declarations)
@@ -650,6 +654,7 @@ WHERE type = 'function_definition';
 | `parameters` | No | No | No | Yes |
 | `modifiers` | No | No | No | Yes |
 | `annotations` | No | No | No | Yes |
+| `receiver` | No | No | No | Yes |
 | `qualified_name` | No | No | Yes | Yes |
 | `file_path` | Yes | Yes | Yes | Yes |
 | `language` | Yes | Yes | Yes | Yes |
@@ -660,6 +665,7 @@ WHERE type = 'function_definition';
 | `sibling_index` | Yes* | Yes* | Yes* | Yes |
 | `children_count` | Yes* | Yes* | Yes* | Yes |
 | `descendant_count` | Yes* | Yes* | Yes* | Yes |
+| `scope` | Yes | Yes | Yes | Yes |
 | `peek` | Yes** | Yes** | Yes** | Yes** |
 
 \* Depends on `structure` parameter

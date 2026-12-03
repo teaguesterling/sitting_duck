@@ -350,13 +350,14 @@ read_ast('script.js', 'javascript')
 read_ast('src/**/*.py')
 read_ast('**/*.{js,ts,py}')
 
--- DuckDB-style pattern arraysread_ast(['src/**/*.py', 'lib/**/*.js', 'tests/**/*.ts'])
+-- DuckDB-style pattern arrays
+read_ast(['src/**/*.py', 'lib/**/*.js', 'tests/**/*.ts'])
 read_ast(['main.py', 'utils.js'], 'auto')  -- Mixed files with auto-detection
 
 -- With options (works with both single patterns and arrays)
 read_ast('src/**/*.*', ignore_errors := true)
-read_ast(['**/*.py', '**/*.js'], ignore_errors := true, peek_size := 200)
-read_ast(['script.py'], peek_mode := 'lines')
+read_ast(['**/*.py', '**/*.js'], ignore_errors := true, peek := '200')
+read_ast(['script.py'], peek := 'full')
 ```
 
 **Returns columns:**
@@ -394,8 +395,8 @@ SELECT * FROM parse_ast('def hello(): pass', 'python');
 ### Options and Parameters
 
 - **`ignore_errors`**: Continue processing when files have syntax errors
-- **`peek_size`**: Number of characters to include in peek field (default: 120)
-- **`peek_mode`**: How to extract peek text ('auto', 'chars', 'lines')
+- **`peek`**: Peek text: `'none'`, `'smart'` (default), `'full'`, or a size such as `'200'`
+- **`peek_size`** / **`peek_mode`**: legacy. `peek_size` sets the size for `peek_mode := 'custom'` and overrides a numeric `peek` size; alone, it has no effect. Prefer `peek := '<n>'`.
 
 ## AI Agent Scenarios
 

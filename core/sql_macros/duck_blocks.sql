@@ -91,9 +91,12 @@
 -- ast_to_blocks is a presentation feature — this is the sanctioned pairing
 -- (peek remains off-limits for correctness features: patching, unparse,
 -- fidelity claims). No extraction configuration retains per-node source
--- text. source := 'full' adds start_byte/end_byte, and ast_source_bytes plus
--- ast_unparse_exact give exact bytes from the file; style 'source' uses that
--- route. Outline and flat still cut from peek. Consequences:
+-- text: source := 'none'/'path'/'lines'/'full' controls *location* columns
+-- only ('full' adds start_column/end_column/start_byte/end_byte). Exact
+-- source is available by slicing the file with those byte offsets, which is
+-- what ast_unparse_exact / ast_unparse_exact_from do; style 'source' uses
+-- that route through ast_source_bytes. Outline and flat still cut from peek.
+-- Consequences:
 --   * ast_to_blocks parses internally with peek := 'full'.
 --   * ast_to_blocks_from requires the table to carry peek text when bodies
 --     are requested; an all-NULL peek column (peek := 'none') raises a
@@ -102,7 +105,9 @@
 --   * Body fidelity follows the input's extraction config: peek := 'smart'
 --     truncates long definitions, and truncated-vs-full peek is not
 --     detectable per row — parse with peek := 'full' for complete bodies.
---     Style 'source' does not read peek, so none of this applies to it.
+--     (Exact source per node: ast_unparse_exact*, or source := 'full'
+--     byte offsets.) Style 'source' does not read peek, so none of this
+--     applies to it.
 
 -- =============================================================================
 -- ast_to_blocks_from: the converter engine, operates on a pre-parsed AST

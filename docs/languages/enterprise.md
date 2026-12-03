@@ -252,7 +252,7 @@ Dart uses a sibling structure in its grammar where function signatures and bodie
 ```
 
 This means:
-- Function signatures are explicitly marked with `IS_DECLARATION_ONLY`
+- Function signatures are explicitly marked with `NAME_DECLARATION` (`is_declaration_only(flags)`)
 - Body detection accuracy is ⭐⭐ (requires explicit marking rather than runtime detection)
 - Abstract methods and interface methods work correctly
 

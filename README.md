@@ -243,6 +243,7 @@ The `read_ast()` function returns a table with one row per AST node. Column set 
 | `parameters` | STRUCT[] | Function parameters with names and types |
 | `modifiers` | VARCHAR[] | Access modifiers and keywords |
 | `annotations` | VARCHAR | Decorator/annotation text |
+| `receiver` | VARCHAR | Call receiver: the object a method is invoked on (#86) |
 | `qualified_name` | LIST&lt;STRUCT&gt; | Scope-based definition path as segment list (`{semantic_type, name, index}`), unique within a file |
 | `scope` | STRUCT | Scope info: `{current, function, class, module, stack}`. `scope.function` answers "what function is this inside?" as a single field read. |
 | `file_path` | VARCHAR | Source file path |
@@ -255,7 +256,7 @@ The `read_ast()` function returns a table with one row per AST node. Column set 
 | `end_byte` | UINTEGER | Byte offset one past the last byte, 0-based exclusive (**only with `source := 'full'`**) |
 | `parent_id` | BIGINT | Parent node ID (NULL for root) |
 | `depth` | UINTEGER | Tree depth (0 for root) |
-| `sibling_index` | UINTEGER | Position among siblings (0-based) |
+| `sibling_index` | INTEGER | Position among siblings (0-based) |
 | `children_count` | UINTEGER | Number of direct children |
 | `descendant_count` | UINTEGER | Total descendants (useful for complexity) |
 | `peek` | VARCHAR | Source code snippet for this node |
@@ -598,23 +599,19 @@ ORDER BY complexity DESC;
 Find code structures using pattern-by-example matching with wildcards:
 
 ```sql
--- Load pattern matching macros
-.read src/sql_macros/pattern_matching.sql
-
--- Create AST table
-CREATE TABLE code AS SELECT * FROM read_ast('src/**/*.py');
+-- ast_match takes a file path or glob, not a table name
 
 -- Find all eval() calls and capture their arguments
-SELECT file_path, start_line, captures['X'].peek as argument
-FROM ast_match('code', 'eval(__X__)', 'python');
+SELECT file_path, start_line, captures['X'][1].peek as argument
+FROM ast_match('src/**/*.py', 'eval(__X__)', 'python');
 
 -- Find nested calls like len(str(__X__))
-SELECT * FROM ast_match('code', 'len(str(__X__))', 'python');
+SELECT * FROM ast_match('src/**/*.py', 'len(str(__X__))', 'python');
 
 -- Use variadic wildcards for flexible matching
 -- %__BODY<*>__% matches 0+ siblings at that level
-SELECT captures['F'].name as func_name
-FROM ast_match('code',
+SELECT captures['F'][1].name as func_name
+FROM ast_match('src/**/*.py',
     'def __F__(__):
         %__BODY<*>__%
         return __Y__',
@@ -666,6 +663,10 @@ SELECT file_path, patched_source FROM ast_patch('edits', 'src/**/*.py');
    end_column, edit_kind, new_text)` with `edit_kind` one of `replace`,
    `delete`, `insert_before`, `insert_after`. `ast_node_edit(node, kind,
    new_text)` builds one from an AST row — expand it with `unnest(...)`.
+   The row must also carry `language`. A node parsed with
+   `language := 'duckdb'` is refused by `ast_node_edit` and `ast_replace`:
+   that adapter reports line 1, column 1 for every node (tracker/bugs/043),
+   so the edit would land at the top of the file.
 3. Apply: `ast_patch(edits_table_name, files_glob)` re-reads each file,
    validates, and returns `(file_path, patched_source)`. The `files` glob is
    required because DuckDB's `read_text` cannot take per-row paths — pass the

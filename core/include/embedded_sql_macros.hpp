@@ -1034,6 +1034,12 @@ CREATE OR REPLACE MACRO ast_resolve_entity(path, entity_name, kind := NULL, lang
 -- Analysis Macros
 -- =============================================================================
 
+-- node_id restarts at 0 in each file, so a node id names a node only together
+-- with its file_path. Every join below that pairs two nodes also matches
+-- file_path, and every CTE that carries a node id to a later join carries
+-- file_path with it (#380). ast_dead_code's name lookup is the one deliberate
+-- cross-file match: a name used in another file is a reference.
+
 -- Compute metrics for all functions in the AST
 -- Returns one row per function with complexity metrics.
 -- Uses function scope (excludes nested function internals) for accurate counts.
@@ -1069,10 +1075,12 @@ CREATE OR REPLACE MACRO ast_function_metrics(source, language := NULL) AS TABLE
             SELECT
                 nf.node_id AS nested_id,
                 nf.descendant_count AS nested_count,
-                f.func_id AS parent_func_id
+                f.func_id AS parent_func_id,
+                f.file_path AS parent_file_path
             FROM functions f
             JOIN ast nf
-              ON nf.node_id > f.func_id
+              ON nf.file_path = f.file_path
+             AND nf.node_id > f.func_id
              AND nf.node_id <= f.func_id + f.descendant_count
              AND is_function_definition(nf.semantic_type)
              -- #360: a constituent is not nested; its subtree (a C++
@@ -1116,13 +1124,15 @@ CREATE OR REPLACE MACRO ast_function_metrics(source, language := NULL) AS TABLE
                 MAX(n.depth) AS max_node_depth
             FROM functions f
             LEFT JOIN ast n
-              ON n.node_id > f.func_id
+              ON n.file_path = f.file_path
+             AND n.node_id > f.func_id
              AND n.node_id <= f.func_id + f.descendant_count
             WHERE
                 -- Exclude nodes inside nested functions
                 NOT EXISTS (
                     SELECT 1 FROM nested_funcs nf
                     WHERE nf.parent_func_id = f.func_id
+                      AND nf.parent_file_path = f.file_path
                       AND n.node_id > nf.nested_id
                       AND n.node_id <= nf.nested_id + nf.nested_count
                 )
@@ -1179,10 +1189,12 @@ CREATE OR REPLACE MACRO ast_functions_containing(source, target_type, language :
             SELECT
                 nf.node_id AS nested_id,
                 nf.descendant_count AS nested_count,
-                f.func_id AS parent_func_id
+                f.func_id AS parent_func_id,
+                f.file_path AS parent_file_path
             FROM functions f
             JOIN ast nf
-              ON nf.node_id > f.func_id
+              ON nf.file_path = f.file_path
+             AND nf.node_id > f.func_id
              AND nf.node_id <= f.func_id + f.descendant_count
              AND is_function_definition(nf.semantic_type)
              -- #360: a constituent is not nested; its subtree (a C++
@@ -1205,7 +1217,8 @@ CREATE OR REPLACE MACRO ast_functions_containing(source, target_type, language :
                 n.peek AS match_peek
             FROM functions f
             JOIN ast n
-              ON n.node_id > f.func_id
+              ON n.file_path = f.file_path
+             AND n.node_id > f.func_id
              AND n.node_id <= f.func_id + f.descendant_count
              AND n.type = target_type
             WHERE
@@ -1213,6 +1226,7 @@ CREATE OR REPLACE MACRO ast_functions_containing(source, target_type, language :
                 NOT EXISTS (
                     SELECT 1 FROM nested_funcs nf
                     WHERE nf.parent_func_id = f.func_id
+                      AND nf.parent_file_path = f.file_path
                       AND n.node_id > nf.nested_id
                       AND n.node_id <= nf.nested_id + nf.nested_count
                 )
@@ -1264,10 +1278,12 @@ CREATE OR REPLACE MACRO ast_nesting_analysis(source, language := NULL) AS TABLE
             SELECT
                 nf.node_id AS nested_id,
                 nf.descendant_count AS nested_count,
-                f.func_id AS parent_func_id
+                f.func_id AS parent_func_id,
+                f.file_path AS parent_file_path
             FROM functions f
             JOIN ast nf
-              ON nf.node_id > f.func_id
+              ON nf.file_path = f.file_path
+             AND nf.node_id > f.func_id
              AND nf.node_id <= f.func_id + f.descendant_count
              AND is_function_definition(nf.semantic_type)
              -- #360: a constituent is not nested; its subtree (a C++
@@ -1276,6 +1292,9 @@ CREATE OR REPLACE MACRO ast_nesting_analysis(source, language := NULL) AS TABLE
         ),
         -- Compute depth statistics for each function
         depth_stats AS (
+
+)SQLMACRO"
+        R"SQLMACRO(
             SELECT
                 f.func_id,
                 f.file_path,
@@ -1294,16 +1313,15 @@ CREATE OR REPLACE MACRO ast_nesting_analysis(source, language := NULL) AS TABLE
                 COUNT(*) AS total_nodes
             FROM functions f
             LEFT JOIN ast n
-              ON n.node_id > f.func_id
-
-)SQLMACRO"
-        R"SQLMACRO(
+              ON n.file_path = f.file_path
+             AND n.node_id > f.func_id
              AND n.node_id <= f.func_id + f.descendant_count
             WHERE
                 -- Exclude nodes inside nested functions
                 NOT EXISTS (
                     SELECT 1 FROM nested_funcs nf
                     WHERE nf.parent_func_id = f.func_id
+                      AND nf.parent_file_path = f.file_path
                       AND n.node_id > nf.nested_id
                       AND n.node_id <= nf.nested_id + nf.nested_count
                 )
@@ -1397,14 +1415,16 @@ CREATE OR REPLACE MACRO ast_security_audit(source, language := NULL) AS TABLE
         containing_funcs AS (
             SELECT
                 c.node_id AS call_node_id,
+                c.file_path AS call_file_path,
                 f.name AS function_name
             FROM calls c
             LEFT JOIN ast f
-              ON f.node_id < c.node_id
+              ON f.file_path = c.file_path
+             AND f.node_id < c.node_id
              AND c.node_id <= f.node_id + f.descendant_count
              AND is_function_definition(f.semantic_type)
              AND f.name IS NOT NULL AND f.name != ''
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY c.node_id ORDER BY f.node_id DESC) = 1
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY c.file_path, c.node_id ORDER BY f.node_id DESC) = 1
         ),
         -- Match calls against security patterns
         -- Checks call name and peek (context) for qualified names like pickle.load
@@ -1425,7 +1445,9 @@ CREATE OR REPLACE MACRO ast_security_audit(source, language := NULL) AS TABLE
               OR c.name LIKE '%.' || p.pattern_name
               OR c.name LIKE p.pattern_name || '.%'
               OR c.peek LIKE '%' || p.pattern_name || '%'
-            LEFT JOIN containing_funcs cf ON cf.call_node_id = c.node_id
+            LEFT JOIN containing_funcs cf
+              ON cf.call_node_id = c.node_id
+             AND cf.call_file_path = c.file_path
         )
     SELECT
         fi.file_path,
@@ -1509,7 +1531,9 @@ CREATE OR REPLACE MACRO ast_dead_code(source, language := NULL) AS TABLE
         identifier_refs AS (
             SELECT DISTINCT a.name
             FROM ast a
-            LEFT JOIN ast parent ON parent.node_id = a.parent_id
+            LEFT JOIN ast parent
+              ON parent.node_id = a.parent_id
+             AND parent.file_path = a.file_path
             WHERE is_identifier(a.semantic_type)
               AND a.name IS NOT NULL AND a.name != ''
               -- Exclude identifiers that are names within definitions
@@ -1588,10 +1612,15 @@ CREATE OR REPLACE MACRO ast_get_calls(source, language := NULL) AS TABLE
         call_targets AS (
             SELECT
                 c.node_id AS call_id,
+                c.file_path AS call_file_path,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 child.type AS target_type
             FROM calls c
             JOIN ast child
-              ON child.parent_id = c.node_id
+              ON child.file_path = c.file_path
+             AND child.parent_id = c.node_id
              AND child.sibling_index = 0
         ),
         calls_with_caller AS (
@@ -1607,7 +1636,9 @@ CREATE OR REPLACE MACRO ast_get_calls(source, language := NULL) AS TABLE
                 f.node_id AS caller_node_id,
                 f.name AS caller_name
             FROM calls c
-            LEFT JOIN call_targets ct ON ct.call_id = c.node_id
+            LEFT JOIN call_targets ct
+              ON ct.call_id = c.node_id
+             AND ct.call_file_path = c.file_path
             LEFT JOIN ast f
               ON f.node_id = c.scope_function
              AND f.file_path = c.file_path
@@ -1622,9 +1653,6 @@ CREATE OR REPLACE MACRO ast_get_calls(source, language := NULL) AS TABLE
                                          'constructor_invocation', 'init_expression',
                                          'composite_literal', 'struct_expression')
                 THEN 'constructor'
-
-)SQLMACRO"
-        R"SQLMACRO(
             WHEN cwc.call_node_type IN ('macro_invocation')
                 THEN 'macro'
             WHEN cwc.target_type IN ('attribute', 'member_expression',
@@ -6668,9 +6696,12 @@ CREATE OR REPLACE MACRO ast_find_references(
 -- ast_to_blocks is a presentation feature — this is the sanctioned pairing
 -- (peek remains off-limits for correctness features: patching, unparse,
 -- fidelity claims). No extraction configuration retains per-node source
--- text. source := 'full' adds start_byte/end_byte, and ast_source_bytes plus
--- ast_unparse_exact give exact bytes from the file; style 'source' uses that
--- route. Outline and flat still cut from peek. Consequences:
+-- text: source := 'none'/'path'/'lines'/'full' controls *location* columns
+-- only ('full' adds start_column/end_column/start_byte/end_byte). Exact
+-- source is available by slicing the file with those byte offsets, which is
+-- what ast_unparse_exact / ast_unparse_exact_from do; style 'source' uses
+-- that route through ast_source_bytes. Outline and flat still cut from peek.
+-- Consequences:
 --   * ast_to_blocks parses internally with peek := 'full'.
 --   * ast_to_blocks_from requires the table to carry peek text when bodies
 --     are requested; an all-NULL peek column (peek := 'none') raises a
@@ -6679,7 +6710,9 @@ CREATE OR REPLACE MACRO ast_find_references(
 --   * Body fidelity follows the input's extraction config: peek := 'smart'
 --     truncates long definitions, and truncated-vs-full peek is not
 --     detectable per row — parse with peek := 'full' for complete bodies.
---     Style 'source' does not read peek, so none of this applies to it.
+--     (Exact source per node: ast_unparse_exact*, or source := 'full'
+--     byte offsets.) Style 'source' does not read peek, so none of this
+--     applies to it.
 
 -- =============================================================================
 -- ast_to_blocks_from: the converter engine, operates on a pre-parsed AST
@@ -6815,13 +6848,13 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                       AND child.node_id <= d.node_id + d.descendant_count) AS is_leaf,
                 -- Heading text: name + signature when native extraction
                 -- provides one. Functions always show parens; the annotated
+
+)SQLMACRO"
+        R"SQLMACRO(
                 -- type reads ' -> T' for functions, ': T' otherwise. A
                 -- signature_type that merely restates the definition kind
                 -- (e.g. 'class' on a class) adds nothing and is dropped.
                 d.name ||
-
-)SQLMACRO"
-        R"SQLMACRO(
                 CASE WHEN is_function_definition(d.semantic_type)
                      THEN '(' || coalesce(array_to_string(list_transform(d.parameters, lambda p:
                               CASE WHEN p.name IS NULL OR p.name = '' THEN coalesce(p.type, '')
@@ -7093,6 +7126,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
 -- peek := 'full' that complete bodies require) and delegates to the
 -- converter engine. Same CTE-delegation pattern as
 -- ast_select -> ast_select_from.
+
+)SQLMACRO"
+        R"SQLMACRO(
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_to_blocks(
     source,
@@ -7101,9 +7137,6 @@ CREATE OR REPLACE MACRO ast_to_blocks(
     include_bodies := true,
     include_metadata := true,
     base_heading_level := 1,
-
-)SQLMACRO"
-        R"SQLMACRO(
     max_heading_level := 6
 ) AS TABLE
     WITH __ast_blocks_src AS (
@@ -7254,10 +7287,23 @@ CREATE OR REPLACE MACRO ast_to_blocks_list(
 --
 --   SELECT unnest(ast_node_edit(r, 'replace', 'new_text'))
 --   FROM read_ast('f.py', source := 'full') r WHERE <predicate>;
+--
+-- `node` must also carry `language` (#381). A node parsed by the duckdb
+-- adapter raises: that adapter reports line 1, column 1 for every node
+-- (tracker/bugs/043), so its edit would land at the top of the file, and
+-- ast_patch cannot tell (an edit row has no language, and 1:1 is a legal
+-- insertion point). DELETE THE GUARD WHEN 043 LANDS.
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_node_edit(node, edit_kind, new_text) AS (
     {
-        file_path: node.file_path,
+        file_path: CASE
+            WHEN node.language = 'duckdb'
+                THEN error('ast_node_edit: the node was parsed by the duckdb adapter, ' ||
+                           'which reports line 1, column 1 for every node ' ||
+                           '(tracker/bugs/043), so the edit would land at the top of ' ||
+                           'the file. Parse with a tree-sitter language.')
+            ELSE node.file_path
+        END,
         start_line: node.start_line,
         start_column: node.start_column,
         end_line: node.end_line,
@@ -7390,6 +7436,9 @@ CREATE OR REPLACE MACRO ast_patch(edits, files) AS TABLE
         ),
         line_table AS (
             SELECT file_path, t.i AS line_number,
+
+)SQLMACRO"
+        R"SQLMACRO(
                    strlen(lines[t.i]) AS line_bytes
             FROM file_lines, generate_series(1, len(lines)) t(i)
         ),
@@ -7407,9 +7456,6 @@ CREATE OR REPLACE MACRO ast_patch(edits, files) AS TABLE
                    le.line_start AS e_line_start, le.line_bytes AS e_line_bytes
             FROM edit_rows e
             LEFT JOIN line_starts ls
-
-)SQLMACRO"
-        R"SQLMACRO(
                    ON ls.file_path = e.file_path AND ls.line_number = e.start_line
             LEFT JOIN line_starts le
                    ON le.file_path = e.file_path AND le.line_number = e.end_line
@@ -7563,6 +7609,11 @@ CREATE OR REPLACE MACRO ast_patch(edits, files) AS TABLE
 -- Matches that match nothing produce zero output rows (searched correctly,
 -- not there). A selector matching both a node and its descendant produces
 -- overlapping edits → ast_patch errors (refine the selector).
+--
+-- A match parsed by the duckdb adapter raises (#381): that adapter reports
+-- line 1, column 1 for every node (tracker/bugs/043), so the edit would land
+-- at the top of the file. ast_replace builds its edits itself (it does not
+-- call ast_node_edit), so it carries its own guard. DELETE IT WHEN 043 LANDS.
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_replace(source, selector, new_text, language := NULL) AS TABLE
     WITH __ast_replace_src AS (
@@ -7574,7 +7625,17 @@ CREATE OR REPLACE MACRO ast_replace(source, selector, new_text, language := NULL
                          THEN 'full' ELSE 'none+schema' END)
     ),
     __ast_replace_edits AS (
-        SELECT DISTINCT file_path, start_line, start_column, end_line, end_column,
+        SELECT DISTINCT
+               CASE
+                   WHEN language = 'duckdb'
+                       THEN error('ast_replace: the matched node was parsed by the ' ||
+                                  'duckdb adapter, which reports line 1, column 1 for ' ||
+                                  'every node (tracker/bugs/043), so the edit would ' ||
+                                  'land at the top of the file. Parse with a ' ||
+                                  'tree-sitter language.')
+                   ELSE file_path
+               END AS file_path,
+               start_line, start_column, end_line, end_column,
                'replace' AS edit_kind,
                new_text AS new_text
         FROM ast_select_from('__ast_replace_src', selector)

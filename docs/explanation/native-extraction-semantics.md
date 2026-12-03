@@ -279,15 +279,15 @@ The **Body Detection** column rates how well we detect function bodies vs declar
 - ⭐ = Body detection has significant issues
 
 **Implementation Details:**
-- Uses `IS_DECLARATION_ONLY` flag for forward declarations (abstract methods, interface methods, signatures)
+- Uses the `NAME_DECLARATION` role (`is_declaration_only(flags)`) for forward declarations (abstract methods, interface methods, signatures)
 - Uses `IS_SYNTAX_ONLY` flag for pure syntax tokens (keywords, punctuation)
 - Runtime `HasBodyChild()` detection for languages with abstract methods (Java, C#, TypeScript)
 - Body types detected: `block`, `compound_statement`, `statement_block`, `function_body`, `body`, `body_statement`, `braced_expression`, `constructor_body`
 
 **Language-Specific Notes:**
-- **Dart**: Uses sibling structure (signature and body are siblings), requires explicit IS_DECLARATION_ONLY marking
+- **Dart**: Uses sibling structure (signature and body are siblings), requires explicit NAME_DECLARATION marking
 - **R**: Lambda expressions use `braced_expression` bodies; ~84% detection accuracy
-- **TypeScript**: Interface method signatures marked as IS_DECLARATION_ONLY
+- **TypeScript**: Interface method signatures marked as NAME_DECLARATION
 
 ---
 

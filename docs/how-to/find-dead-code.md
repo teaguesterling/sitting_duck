@@ -5,10 +5,8 @@ Identify functions and classes that are defined but never referenced elsewhere i
 ## Quick approach: ast_dead_code macro
 
 ```sql
-CREATE TABLE codebase AS SELECT * FROM read_ast('src/**/*.py');
-
 SELECT name, definition_type, file_path, start_line
-FROM ast_dead_code('codebase')
+FROM ast_dead_code('src/**/*.py')
 ORDER BY file_path, start_line;
 ```
 
@@ -54,7 +52,7 @@ WHERE d.semantic_type IN ('DEFINITION_FUNCTION', 'DEFINITION_CLASS')
 
 ```sql
 SELECT name, file_path
-FROM ast_dead_code('codebase')
+FROM ast_dead_code('src/**/*.py')
 WHERE file_path NOT LIKE '%test%'
   AND file_path NOT LIKE '%spec%';
 ```
@@ -62,13 +60,12 @@ WHERE file_path NOT LIKE '%test%'
 ### Cross-language dead code
 
 ```sql
-CREATE TABLE all_code AS
-SELECT * FROM read_ast(['src/**/*.py', 'src/**/*.js'], ignore_errors := true);
-
 SELECT name, language, file_path
-FROM ast_dead_code('all_code')
+FROM ast_dead_code(['src/**/*.py', 'src/**/*.js'])
 ORDER BY language, name;
 ```
+
+> Multi-file results need sitting_duck v1.20.0 or later. Earlier versions pair nodes across files (#380).
 
 ### Using CSS selectors
 

@@ -1,0 +1,146 @@
+# name: test/sql/bugs/issue_380_tree_analysis_multi_file.test
+# description: #380 — tree_analysis macros must not pair nodes from different files
+# group: [bugs]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# node_id restarts at 0 in each file. The tree_analysis macros paired nodes on
+# node_id alone (range joins, parent_id joins, the containing-function lookup),
+# so a call over several files mixed nodes from different files: a call in
+# e2.py was attributed to `first`, a function in e1.py.
+#
+# Intent: for a per-file analysis, one call over N files gives exactly the
+# union of the N single-file calls. Each query below counts the rows of the
+# symmetric difference (EXCEPT ALL in both directions); the expected count is 0.
+#
+# Fixtures: e1.py / e2.py have the same shape (one function, one eval call);
+# nest.py has a nested function; plain.py has none of the patterns.
+# ---------------------------------------------------------------------------
+
+# ast_function_metrics: a multi-file call equals the union of its single-file calls
+query I
+WITH multi AS (
+    SELECT * FROM ast_function_metrics(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py', 'test/data/python/multi_file_scope/nest.py', 'test/data/python/multi_file_scope/plain.py'])
+), single AS (
+        SELECT * FROM ast_function_metrics('test/data/python/multi_file_scope/e1.py')
+        UNION ALL SELECT * FROM ast_function_metrics('test/data/python/multi_file_scope/e2.py')
+        UNION ALL SELECT * FROM ast_function_metrics('test/data/python/multi_file_scope/nest.py')
+        UNION ALL SELECT * FROM ast_function_metrics('test/data/python/multi_file_scope/plain.py')
+)
+SELECT (SELECT count(*) FROM (FROM multi EXCEPT ALL FROM single))
+     + (SELECT count(*) FROM (FROM single EXCEPT ALL FROM multi));
+----
+0
+
+# ast_functions_containing: a multi-file call equals the union of its single-file calls
+query I
+WITH multi AS (
+    SELECT * FROM ast_functions_containing(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py', 'test/data/python/multi_file_scope/nest.py', 'test/data/python/multi_file_scope/plain.py'], 'call')
+), single AS (
+        SELECT * FROM ast_functions_containing('test/data/python/multi_file_scope/e1.py', 'call')
+        UNION ALL SELECT * FROM ast_functions_containing('test/data/python/multi_file_scope/e2.py', 'call')
+        UNION ALL SELECT * FROM ast_functions_containing('test/data/python/multi_file_scope/nest.py', 'call')
+        UNION ALL SELECT * FROM ast_functions_containing('test/data/python/multi_file_scope/plain.py', 'call')
+)
+SELECT (SELECT count(*) FROM (FROM multi EXCEPT ALL FROM single))
+     + (SELECT count(*) FROM (FROM single EXCEPT ALL FROM multi));
+----
+0
+
+# ast_nesting_analysis: a multi-file call equals the union of its single-file calls
+query I
+WITH multi AS (
+    SELECT * FROM ast_nesting_analysis(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py', 'test/data/python/multi_file_scope/nest.py', 'test/data/python/multi_file_scope/plain.py'])
+), single AS (
+        SELECT * FROM ast_nesting_analysis('test/data/python/multi_file_scope/e1.py')
+        UNION ALL SELECT * FROM ast_nesting_analysis('test/data/python/multi_file_scope/e2.py')
+        UNION ALL SELECT * FROM ast_nesting_analysis('test/data/python/multi_file_scope/nest.py')
+        UNION ALL SELECT * FROM ast_nesting_analysis('test/data/python/multi_file_scope/plain.py')
+)
+SELECT (SELECT count(*) FROM (FROM multi EXCEPT ALL FROM single))
+     + (SELECT count(*) FROM (FROM single EXCEPT ALL FROM multi));
+----
+0
+
+# ast_security_audit: a multi-file call equals the union of its single-file calls
+query I
+WITH multi AS (
+    SELECT * FROM ast_security_audit(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py', 'test/data/python/multi_file_scope/nest.py', 'test/data/python/multi_file_scope/plain.py'])
+), single AS (
+        SELECT * FROM ast_security_audit('test/data/python/multi_file_scope/e1.py')
+        UNION ALL SELECT * FROM ast_security_audit('test/data/python/multi_file_scope/e2.py')
+        UNION ALL SELECT * FROM ast_security_audit('test/data/python/multi_file_scope/nest.py')
+        UNION ALL SELECT * FROM ast_security_audit('test/data/python/multi_file_scope/plain.py')
+)
+SELECT (SELECT count(*) FROM (FROM multi EXCEPT ALL FROM single))
+     + (SELECT count(*) FROM (FROM single EXCEPT ALL FROM multi));
+----
+0
+
+# ast_get_calls: a multi-file call equals the union of its single-file calls
+query I
+WITH multi AS (
+    SELECT * FROM ast_get_calls(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py', 'test/data/python/multi_file_scope/nest.py', 'test/data/python/multi_file_scope/plain.py'])
+), single AS (
+        SELECT * FROM ast_get_calls('test/data/python/multi_file_scope/e1.py')
+        UNION ALL SELECT * FROM ast_get_calls('test/data/python/multi_file_scope/e2.py')
+        UNION ALL SELECT * FROM ast_get_calls('test/data/python/multi_file_scope/nest.py')
+        UNION ALL SELECT * FROM ast_get_calls('test/data/python/multi_file_scope/plain.py')
+)
+SELECT (SELECT count(*) FROM (FROM multi EXCEPT ALL FROM single))
+     + (SELECT count(*) FROM (FROM single EXCEPT ALL FROM multi));
+----
+0
+
+# ast_call_graph: a multi-file call equals the union of its single-file calls
+query I
+WITH multi AS (
+    SELECT * FROM ast_call_graph(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py', 'test/data/python/multi_file_scope/nest.py', 'test/data/python/multi_file_scope/plain.py'])
+), single AS (
+        SELECT * FROM ast_call_graph('test/data/python/multi_file_scope/e1.py')
+        UNION ALL SELECT * FROM ast_call_graph('test/data/python/multi_file_scope/e2.py')
+        UNION ALL SELECT * FROM ast_call_graph('test/data/python/multi_file_scope/nest.py')
+        UNION ALL SELECT * FROM ast_call_graph('test/data/python/multi_file_scope/plain.py')
+)
+SELECT (SELECT count(*) FROM (FROM multi EXCEPT ALL FROM single))
+     + (SELECT count(*) FROM (FROM single EXCEPT ALL FROM multi));
+----
+0
+
+# The issue's repro, row-pinned: each eval is in its own file's function.
+query III
+SELECT file_path, function_name, finding
+FROM ast_security_audit(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py'])
+ORDER BY file_path;
+----
+test/data/python/multi_file_scope/e1.py	first	Dynamic code evaluation
+test/data/python/multi_file_scope/e2.py	second	Dynamic code evaluation
+
+# One row per call site: two files, two eval calls.
+query III
+SELECT file_path, caller_name, called_name
+FROM ast_get_calls(['test/data/python/multi_file_scope/e1.py', 'test/data/python/multi_file_scope/e2.py'])
+ORDER BY file_path;
+----
+test/data/python/multi_file_scope/e1.py	first	eval
+test/data/python/multi_file_scope/e2.py	second	eval
+
+# ast_dead_code resolves names ACROSS files on purpose (a function defined in
+# one file and called in another is not dead). What must not cross files is
+# the parent lookup that drops a definition's own name: the identifier
+# `unused_one` in dc1.py was also paired, by node_id alone, with a node of
+# dc2.py that is not a definition, so its own name counted as a reference.
+# unused_one is referenced nowhere, so it is dead on dc1.py alone and on both.
+query II
+SELECT file_path, name FROM ast_dead_code('test/data/python/multi_file_scope/dc1.py');
+----
+test/data/python/multi_file_scope/dc1.py	unused_one
+
+query II
+SELECT file_path, name FROM ast_dead_code(['test/data/python/multi_file_scope/dc1.py', 'test/data/python/multi_file_scope/dc2.py']);
+----
+test/data/python/multi_file_scope/dc1.py	unused_one
