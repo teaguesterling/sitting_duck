@@ -249,7 +249,14 @@ SELECT * FROM read_ast('file.py', context := 'normalized+schema');
 **Type:** `INTEGER`
 **Default:** `120`
 
-Legacy. Custom peek size in characters, used **only** with `peek_mode := 'custom'`; on its own it changes nothing. Prefer `peek := '250'`.
+Legacy. Peek size in characters. Prefer `peek := '250'`.
+
+`peek_size` takes effect in two cases:
+
+- With `peek_mode := 'custom'`, the peek is `peek_size` characters.
+- With a numeric size in `peek` or `peek_mode`, `peek_size` wins: `peek := '20', peek_size := 50` gives a 50-character peek.
+
+Alone, or beside `'smart'` or `'full'`, it has no effect.
 
 ```sql
 SELECT * FROM read_ast('file.py', peek := '250');

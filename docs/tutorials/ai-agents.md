@@ -396,7 +396,7 @@ SELECT * FROM parse_ast('def hello(): pass', 'python');
 
 - **`ignore_errors`**: Continue processing when files have syntax errors
 - **`peek`**: Peek text: `'none'`, `'smart'` (default), `'full'`, or a size such as `'200'`
-- **`peek_size`** / **`peek_mode`**: legacy. `peek_size` takes effect only with `peek_mode := 'custom'`; on its own it changes nothing. Prefer `peek := '<n>'`.
+- **`peek_size`** / **`peek_mode`**: legacy. `peek_size` sets the size for `peek_mode := 'custom'` and overrides a numeric `peek` size; alone, it has no effect. Prefer `peek := '<n>'`.
 
 ## AI Agent Scenarios
 

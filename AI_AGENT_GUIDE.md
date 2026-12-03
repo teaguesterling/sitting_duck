@@ -71,7 +71,7 @@ SELECT * FROM read_ast('**/*.*', ignore_errors := true, peek := '200');
 | `source` | VARCHAR | 'lines' | Location columns: 'none', 'path', 'lines_only', 'lines', 'full' |
 | `peek` | VARCHAR | 'smart' | Peek text: 'none', 'smart', 'full', or a size such as '200' |
 
-The language is positional (`read_ast(path, 'python')`); `language :=` is rejected. Other parameters (`structure`, `batch_size`, `max_depth`, `prune`, `max_source_bytes`, `parse_timeout_ms`, `max_parse_nodes`) are in [docs/reference/parameters.md](docs/reference/parameters.md). `peek_size` and `peek_mode` are legacy; `peek_size` takes effect only with `peek_mode := 'custom'`; on its own it changes nothing. Prefer `peek := '<n>'`.
+The language is positional (`read_ast(path, 'python')`); `language :=` is rejected. Other parameters (`structure`, `batch_size`, `max_depth`, `prune`, `max_source_bytes`, `parse_timeout_ms`, `max_parse_nodes`) are in [docs/reference/parameters.md](docs/reference/parameters.md). `peek_size` and `peek_mode` are legacy; `peek_size` sets the size for `peek_mode := 'custom'` and overrides a numeric `peek` size; alone, it has no effect. Prefer `peek := '<n>'`.
 
 **Key columns returned:**
 
