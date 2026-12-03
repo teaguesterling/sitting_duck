@@ -88,6 +88,8 @@ FROM ast_security_audit([
 ORDER BY risk_level DESC, risk_category;
 ```
 
+> Multi-file results need sitting_duck v1.20.0 or later. Earlier versions pair nodes across files (#380).
+
 ## Caveats
 
 - **False positives**: `open()` for file I/O is flagged even when used safely. Review results in context.

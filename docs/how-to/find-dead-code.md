@@ -65,6 +65,8 @@ FROM ast_dead_code(['src/**/*.py', 'src/**/*.js'])
 ORDER BY language, name;
 ```
 
+> Multi-file results need sitting_duck v1.20.0 or later. Earlier versions pair nodes across files (#380).
+
 ### Using CSS selectors
 
 ```sql

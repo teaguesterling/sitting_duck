@@ -115,10 +115,10 @@ For flat output, unnest the captures map:
 SELECT
     m.match_id,
     m.peek as match_code,
-    c.key as capture_name,
-    c.value.peek as captured_code
+    e.key as capture_name,
+    e.value[1].peek as captured_code
 FROM ast_match('src/**/*.py', '__F__(__X__, __Y__)', 'python') m,
-     LATERAL (SELECT unnest(map_entries(m.captures))) c;
+     unnest(map_entries(m.captures)) AS t(e);
 ```
 
 ## Variadic Patterns
@@ -327,8 +327,8 @@ FROM ast_match('src/**/*.py',
 
 ```sql
 SELECT file_path, start_line, peek
-FROM ast_match('src/**/*.py', 'assert __X__', 'python')
-WHERE captures['X'][1].type != 'tuple';  -- tuple would indicate message
+FROM ast_match('src/**/*.py', 'assert __X__, __M__', 'python')
+WHERE NOT map_contains(captures, 'M');  -- no M capture: the assert has no message
 ```
 
 ## Inspecting Patterns
