@@ -264,7 +264,20 @@ SELECT * FROM read_ast('file.py', peek_mode := 'custom', peek_size := 250);
 **Type:** `VARCHAR`
 **Default:** `'smart'`
 
-Peek extraction mode.
+Legacy. Peek extraction mode. Prefer `peek`. When both are given, `peek_mode` wins.
+
+Accepted values (case is ignored):
+
+| Value | Effect |
+|-------|--------|
+| `'none'` | No `peek` column |
+| `'smart'` | Default peek text |
+| `'full'` | Full node text |
+| `'custom'` | Peek of `peek_size` characters |
+| a numeric size, such as `'200'` | Peek of that many characters. A `peek_size` given beside it wins |
+| any of the above with `'+schema'` appended, such as `'none+schema'` | Same peek, and the output keeps the full schema columns; with `'none+schema'` the `peek` column stays, all NULL |
+
+Any other value is an Invalid Input Error.
 
 ```sql
 SELECT * FROM read_ast('file.py', peek_mode := 'smart');

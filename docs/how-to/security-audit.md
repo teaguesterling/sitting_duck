@@ -5,10 +5,8 @@ Find security anti-patterns in your codebase: dangerous function calls, hardcode
 ## Quick approach: ast_security_audit macro
 
 ```sql
-CREATE TABLE codebase AS SELECT * FROM read_ast('src/**/*.py');
-
 SELECT function_name, risk_category, risk_level, matched_pattern
-FROM ast_security_audit('codebase')
+FROM ast_security_audit('src/**/*.py')
 WHERE risk_level = 'high'
 ORDER BY risk_category;
 ```
@@ -83,13 +81,10 @@ FROM ast_select_from('codebase',
 ## Cross-language audit
 
 ```sql
-CREATE TABLE all_code AS
-SELECT * FROM read_ast([
-    'src/**/*.py', 'src/**/*.js', 'src/**/*.java', 'src/**/*.go'
-], ignore_errors := true);
-
 SELECT function_name, risk_category, risk_level, language
-FROM ast_security_audit('all_code')
+FROM ast_security_audit([
+    'src/**/*.py', 'src/**/*.js', 'src/**/*.java', 'src/**/*.go'
+])
 ORDER BY risk_level DESC, risk_category;
 ```
 

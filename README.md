@@ -599,23 +599,19 @@ ORDER BY complexity DESC;
 Find code structures using pattern-by-example matching with wildcards:
 
 ```sql
--- Load pattern matching macros
-.read src/sql_macros/pattern_matching.sql
-
--- Create AST table
-CREATE TABLE code AS SELECT * FROM read_ast('src/**/*.py');
+-- ast_match takes a file path or glob, not a table name
 
 -- Find all eval() calls and capture their arguments
-SELECT file_path, start_line, captures['X'].peek as argument
-FROM ast_match('code', 'eval(__X__)', 'python');
+SELECT file_path, start_line, captures['X'][1].peek as argument
+FROM ast_match('src/**/*.py', 'eval(__X__)', 'python');
 
 -- Find nested calls like len(str(__X__))
-SELECT * FROM ast_match('code', 'len(str(__X__))', 'python');
+SELECT * FROM ast_match('src/**/*.py', 'len(str(__X__))', 'python');
 
 -- Use variadic wildcards for flexible matching
 -- %__BODY<*>__% matches 0+ siblings at that level
-SELECT captures['F'].name as func_name
-FROM ast_match('code',
+SELECT captures['F'][1].name as func_name
+FROM ast_match('src/**/*.py',
     'def __F__(__):
         %__BODY<*>__%
         return __Y__',

@@ -8,7 +8,7 @@ Pattern matching lets you write code patterns with wildcards to find matching AS
 
 ```sql
 -- Find all eval() calls and capture their arguments
-SELECT * FROM ast_match('my_table', 'eval(__X__)', 'python');
+SELECT * FROM ast_match('src/**/*.py', 'eval(__X__)', 'python');
 ```
 
 ## Wildcard Syntax
@@ -26,10 +26,10 @@ Wildcards use UPPERCASE letters to distinguish from Python's `__dunder__` method
 
 ```sql
 -- Find print calls with any argument
-SELECT * FROM ast_match('code', 'print(__X__)', 'python');
+SELECT * FROM ast_match('src/**/*.py', 'print(__X__)', 'python');
 
 -- Find 3-arg calls: capture func and last arg, ignore middle
-SELECT * FROM ast_match('code', '__F__(__, 2, __X__)', 'python');
+SELECT * FROM ast_match('src/**/*.py', '__F__(__, 2, __X__)', 'python');
 ```
 
 ### Extended Wildcards
@@ -51,7 +51,7 @@ Extended wildcards add rules for flexible matching:
 
 ```sql
 -- Find functions with ANY body content before a return
-SELECT * FROM ast_match('code',
+SELECT * FROM ast_match('src/**/*.py',
     'def __F__(__):
         %__BODY<*>__%
         return __Y__',
@@ -62,13 +62,13 @@ SELECT * FROM ast_match('code',
 
 ### Setup
 
-First, load the pattern matching macros and create an AST table:
+`ast_match` reads the files itself. Pass it a path or glob:
 
 ```sql
-.read src/sql_macros/pattern_matching.sql
-
-CREATE TABLE code AS
-SELECT * FROM read_ast('src/**/*.py', ignore_errors := true);
+-- The pattern matching macros are built into the extension.
+-- ast_match takes a file path or glob, not a table name:
+-- it calls read_ast itself.
+SELECT count(*) FROM ast_match('src/**/*.py', '__F__(__X__)', 'python');
 ```
 
 ### Finding Patterns
@@ -76,26 +76,26 @@ SELECT * FROM read_ast('src/**/*.py', ignore_errors := true);
 ```sql
 -- Find function calls
 SELECT match_id, file_path, start_line, peek
-FROM ast_match('code', '__F__(__X__)', 'python');
+FROM ast_match('src/**/*.py', '__F__(__X__)', 'python');
 
 -- Find nested calls like len(str(__X__))
-SELECT * FROM ast_match('code', 'len(str(__X__))', 'python');
+SELECT * FROM ast_match('src/**/*.py', 'len(str(__X__))', 'python');
 
 -- Find assert statements with messages
-SELECT * FROM ast_match('code', 'assert __, __MSG__', 'python');
+SELECT * FROM ast_match('src/**/*.py', 'assert __, __MSG__', 'python');
 ```
 
 ### Working with Captures
 
-Captures are returned as a MAP of structs:
+Captures are returned as a MAP from capture name to a list of structs. `captures['F'][1]` is the first node captured as `F`:
 
 ```sql
 SELECT
     match_id,
-    captures['F'].name as func_name,
-    captures['F'].peek as func_code,
-    captures['X'].peek as argument
-FROM ast_match('code', '__F__(__X__)', 'python')
+    captures['F'][1].name as func_name,
+    captures['F'][1].peek as func_code,
+    captures['X'][1].peek as argument
+FROM ast_match('src/**/*.py', '__F__(__X__)', 'python')
 LIMIT 10;
 ```
 
@@ -117,7 +117,7 @@ SELECT
     m.peek as match_code,
     c.key as capture_name,
     c.value.peek as captured_code
-FROM ast_match('code', '__F__(__X__, __Y__)', 'python') m,
+FROM ast_match('src/**/*.py', '__F__(__X__, __Y__)', 'python') m,
      LATERAL (SELECT unnest(map_entries(m.captures))) c;
 ```
 
@@ -133,7 +133,7 @@ Without variadics, patterns require exact structural match:
 -- This matches 0 functions! Real functions have docstrings,
 -- multiple statements, etc.
 SELECT count(*)
-FROM ast_match('code', 'def __F__(__): return __X__', 'python');
+FROM ast_match('src/**/*.py', 'def __F__(__): return __X__', 'python');
 ```
 
 ### The Solution
@@ -143,7 +143,7 @@ Use `%__NAME<*>__%` to match 0+ siblings at that level:
 ```sql
 -- This finds functions with return statements (regardless of body content)
 SELECT count(*)
-FROM ast_match('code',
+FROM ast_match('src/**/*.py',
     'def __F__(__):
         %__BODY<*>__%
         return __X__',
@@ -226,10 +226,10 @@ Include punctuation/delimiters in matching:
 
 ```sql
 -- Default: punctuation is ignored
-SELECT * FROM ast_match('code', '__F__(__X__)', 'python');
+SELECT * FROM ast_match('src/**/*.py', '__F__(__X__)', 'python');
 
 -- With match_syntax: parentheses must match exactly
-SELECT * FROM ast_match('code', '__F__(__X__)', 'python',
+SELECT * FROM ast_match('src/**/*.py', '__F__(__X__)', 'python',
     match_syntax := true);
 ```
 
@@ -239,11 +239,11 @@ Choose matching strategy:
 
 ```sql
 -- Default: match on tree-sitter type names
-SELECT * FROM ast_match('code', '__F__(__X__)', 'python',
+SELECT * FROM ast_match('src/**/*.py', '__F__(__X__)', 'python',
     match_by := 'type');
 
 -- Cross-language: match on semantic types
-SELECT * FROM ast_match('code', '__F__(__X__)', 'python',
+SELECT * FROM ast_match('src/**/*.py', '__F__(__X__)', 'python',
     match_by := 'semantic_type');
 ```
 
@@ -253,21 +253,21 @@ Allow flexibility in depth matching for cross-language patterns:
 
 ```sql
 -- Allow +/- 1 level of depth difference
-SELECT * FROM ast_match('code', '__F__(__X__)', 'python',
+SELECT * FROM ast_match('src/**/*.py', '__F__(__X__)', 'python',
     depth_fuzz := 1);
 ```
 
 ## Cross-Language Matching
 
-Use `match_by := 'semantic_type'` for patterns that work across languages:
+Use `match_by := 'semantic_type'` to match on semantic types instead of tree-sitter type names:
 
 ```sql
--- Python pattern matches function calls in any language
-SELECT * FROM ast_match('js_code', '__F__(__X__)', 'python',
+-- Function calls in JavaScript files, matched by semantic type
+SELECT * FROM ast_match('src/**/*.js', '__F__(__X__)', 'javascript',
     match_by := 'semantic_type');
 ```
 
-Note: The pattern language determines structure, semantic types enable cross-language matching.
+Note: `ast_match` uses its `language` argument both to parse the pattern and to read the files, so it reads only files of that language. A `.js` glob with `'python'` raises `read_ast needs at least one file to read`. To search two languages, write the pattern in each language and call `ast_match` once per language.
 
 ## Examples
 
@@ -277,34 +277,34 @@ Note: The pattern language determines structure, semantic types enable cross-lan
 SELECT
     file_path,
     start_line,
-    captures['X'].peek as dangerous_input
-FROM ast_match('code', 'eval(__X__)', 'python')
+    captures['X'][1].peek as dangerous_input
+FROM ast_match('src/**/*.py', 'eval(__X__)', 'python')
 UNION ALL
 SELECT
     file_path,
     start_line,
-    captures['X'].peek
-FROM ast_match('code', 'exec(__X__)', 'python');
+    captures['X'][1].peek
+FROM ast_match('src/**/*.py', 'exec(__X__)', 'python');
 ```
 
 ### Find Functions Returning Booleans
 
 ```sql
 SELECT
-    captures['F'].name as func_name,
+    captures['F'][1].name as func_name,
     file_path,
     start_line
-FROM ast_match('code',
+FROM ast_match('src/**/*.py',
     'def __F__(__):
         %__<*>__%
         return True',
     'python')
 UNION ALL
 SELECT
-    captures['F'].name,
+    captures['F'][1].name,
     file_path,
     start_line
-FROM ast_match('code',
+FROM ast_match('src/**/*.py',
     'def __F__(__):
         %__<*>__%
         return False',
@@ -315,7 +315,7 @@ FROM ast_match('code',
 
 ```sql
 SELECT file_path, start_line, peek
-FROM ast_match('code',
+FROM ast_match('src/**/*.py',
     'try:
         __
     except:
@@ -327,8 +327,8 @@ FROM ast_match('code',
 
 ```sql
 SELECT file_path, start_line, peek
-FROM ast_match('code', 'assert __X__', 'python')
-WHERE captures['X'].type != 'tuple';  -- tuple would indicate message
+FROM ast_match('src/**/*.py', 'assert __X__', 'python')
+WHERE captures['X'][1].type != 'tuple';  -- tuple would indicate message
 ```
 
 ## Inspecting Patterns

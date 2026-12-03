@@ -35,7 +35,7 @@ read_ast(file_patterns LIST(VARCHAR), language VARCHAR) -> TABLE
 | `structure` | VARCHAR | `'full'` | `'none'`, `'minimal'`, `'full'` |
 | `peek` | ANY | `'smart'` | `'none'`, `'smart'`, `'full'`, or integer size |
 | `peek_size` | INTEGER | `120` | Legacy. Used only with `peek_mode := 'custom'`; prefer `peek := '<n>'` |
-| `peek_mode` | VARCHAR | `'smart'` | Legacy. `'none'`, `'smart'`, `'full'`, `'custom'`; prefer `peek` |
+| `peek_mode` | VARCHAR | `'smart'` | Legacy. `'none'`, `'smart'`, `'full'`, `'custom'`, or a numeric size such as `'200'`; any of these with `'+schema'` appended. Overrides `peek`. Prefer `peek` |
 | `batch_size` | INTEGER | - | Batch size for streaming |
 
 ### Output Schema

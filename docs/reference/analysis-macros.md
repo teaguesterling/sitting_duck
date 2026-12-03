@@ -1,6 +1,6 @@
 # Structural Analysis Macros
 
-SQL table macros for navigating and analyzing AST structure. These macros accept a table name as a string and return table results.
+SQL table macros for navigating and analyzing AST structure. Each macro takes either a table name (`table`) or a file path or glob (`source`) as a string, as its signature shows, and returns a table.
 
 ## Overview
 
@@ -11,8 +11,8 @@ SQL table macros for navigating and analyzing AST structure. These macros accept
 | `ast_descendants(table, node_id)` | Get all descendants of a node |
 | `ast_ancestors(table, node_id)` | Get ancestors from node to root |
 | `ast_siblings(table, node_id)` | Get siblings (same parent) |
-| `ast_containing_line(table, line)` | Find nodes containing a line |
-| `ast_in_range(table, start, end)` | Find nodes in a line range |
+| `ast_containing_line(source, line)` / `ast_containing_line_from(table, line)` | Find nodes containing a line |
+| `ast_in_range(source, start, end)` / `ast_in_range_from(table, start, end)` | Find nodes in a line range |
 | `ast_call_arguments(table, call_node_id)` | Get arguments of a function call |
 | **Relational Operators** | |
 | `ast_has(source, ancestor_type, desc_type, desc_name)` | Ancestors containing a descendant at any depth |
@@ -231,12 +231,12 @@ ORDER BY start_line;
 ```sql
 -- Count definitions by type
 SELECT definition_type, COUNT(*)
-FROM ast_definitions('codebase')
+FROM ast_definitions('src/**/*.py')
 GROUP BY definition_type;
 
 -- Find all functions
 SELECT name, file_path, start_line
-FROM ast_definitions('codebase')
+FROM ast_definitions('src/**/*.py')
 WHERE definition_type = 'function';
 ```
 
@@ -374,7 +374,7 @@ FROM ast_functions_containing('src/**/*.py', 'try_statement');
 
 -- Find functions calling eval
 SELECT func_name, match_name
-FROM ast_functions_containing('my_ast', 'call')
+FROM ast_functions_containing('src/**/*.py', 'call')
 WHERE match_name = 'eval';
 ```
 
@@ -560,17 +560,20 @@ FROM ast_dead_code('src/**/*.py');
 CREATE TABLE codebase AS
 SELECT * FROM read_ast('src/**/*.py', ignore_errors := true);
 
+-- The analysis macros below take a file path or glob, not a table name:
+-- they call read_ast themselves.
+
 -- Get function metrics for all code
-SELECT * FROM ast_function_metrics('codebase')
+SELECT * FROM ast_function_metrics('src/**/*.py')
 WHERE cyclomatic > 10
 ORDER BY cyclomatic DESC;
 
 -- Security scan
-SELECT * FROM ast_security_audit('codebase')
+SELECT * FROM ast_security_audit('src/**/*.py')
 WHERE risk_level = 'high';
 
 -- Find dead code
-SELECT * FROM ast_dead_code('codebase');
+SELECT * FROM ast_dead_code('src/**/*.py');
 ```
 
 ### Investigate a Specific Function
@@ -585,17 +588,17 @@ WHERE is_function_definition(semantic_type) AND name = 'process_data';
 SELECT type, name FROM ast_children('codebase', 42);
 
 -- Get metrics
-SELECT * FROM ast_function_metrics('codebase') WHERE name = 'process_data';
+SELECT * FROM ast_function_metrics('src/**/*.py') WHERE name = 'process_data';
 
 -- Check nesting
-SELECT * FROM ast_nesting_analysis('codebase') WHERE name = 'process_data';
+SELECT * FROM ast_nesting_analysis('src/**/*.py') WHERE name = 'process_data';
 ```
 
 ### Find Complex Nested Code
 
 ```sql
 SELECT name, max_depth, deep_nodes
-FROM ast_nesting_analysis('codebase')
+FROM ast_nesting_analysis('src/**/*.py')
 WHERE deep_nodes > 10
 ORDER BY max_depth DESC;
 ```
