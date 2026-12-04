@@ -205,6 +205,30 @@ ORDER BY code;
 not-of-unknown	zzz	25	28
 unknown-node-type	zzz	25	28
 
+# Every selector position of #313 is checked: a combinator step, and the
+# arguments of :precedes() and :in-scope().
+query TTI
+SELECT code, text, start_column
+FROM ast_select_lint('function_definition:precedes(function_defintion)', language := 'python');
+----
+unknown-node-type	function_defintion	30
+
+query TT
+SELECT code, text FROM ast_select_lint('module > zzz', language := 'python');
+----
+unknown-node-type	zzz
+
+query TT
+SELECT code, text FROM ast_select_lint('identifier:in-scope(zzz)', language := 'python');
+----
+unknown-node-type	zzz
+
+# The keyword argument of :is-scope() is not a type.
+query I
+SELECT count(*) FROM ast_select_lint('.fn:is-scope(function)', language := 'python');
+----
+0
+
 # The item of a selector list that holds the finding.
 query ITTII
 SELECT item_index, item, text, start_column, end_column
