@@ -125,6 +125,7 @@ sql_macros:
   - {file: relational_operators.sql, side: core}
   - {file: parse_ast_list_table.sql, side: core}
   - {file: css_selectors.sql, side: addon}
+  - {file: css_selector_lint.sql, side: addon}
   - {file: selector_for.sql, side: addon}
   - {file: ast_select_rules.sql, side: addon}
   - {file: scope_resolution.sql, side: addon}
