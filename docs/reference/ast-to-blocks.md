@@ -266,9 +266,11 @@ LIMIT 8;
   `parse_ast` output, a changed file, and a file that is not UTF-8.
 - **It is large.** `sample_app.py` (4155 bytes) gives 1568 elements, and
   `simple.cpp` gives 681.
-- **The renderer does not draw it yet.** duck_block_utils renders a `code`
-  block from its `content`, which is NULL here, so the block renders empty.
-  Read the inline elements directly.
+- **Rendering needs duck_block_utils with spec 1.6.** Its ANSI renderer
+  draws the code block from the inline text, without colour by role.
+  Earlier versions read the code block's `content` only, which is NULL here.
+- **A zero-length node is an empty span.** `duck_blocks_lint` reports it at
+  severity `info` (11 in the markdown fixture).
 - **The role rule is measured on Python and C++ only.** It is not checked for
   the other languages. Two known cases: a C++ `reference_declarator` (`& item`)
   has the type `TYPE_REFERENCE`, so it gets `type.ref` around the parameter
