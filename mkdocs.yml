@@ -88,6 +88,7 @@ nav:
   - Reference:
     - Functions: reference/functions.md
     - AST Unparsing: reference/unparse.md
+    - Rendering as Documents: reference/ast-to-blocks.md
     - Output Schema: reference/output-schema.md
     - Parameters: reference/parameters.md
     - Semantic Types: reference/semantic-types.md

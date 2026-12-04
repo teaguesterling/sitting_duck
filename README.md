@@ -744,8 +744,8 @@ parsing variants):
 
 | Parameter | Default | Meaning |
 |-----------|---------|---------|
-| `style` | `'outline'` | `'outline'` = nested headings + code bodies for leaf definitions; `'summary'` = headings + one-line signature paragraphs, no bodies; `'flat'` = every definition at one heading level, each with its body. Unknown values raise an error. |
-| `include_bodies` | `true` | `false` suppresses code blocks in any style |
+| `style` | `'outline'` | `'outline'` = nested headings + code bodies for leaf definitions; `'summary'` = headings + one-line signature paragraphs, no bodies; `'flat'` = every definition at one heading level, each with its body; `'source'` = outline's headings plus every line of the file in whole-line code blocks, which concatenate to the file byte for byte. Unknown values raise an error. |
+| `include_bodies` | `true` | `false` suppresses code blocks (an error with `'source'`) |
 | `include_metadata` | `true` | Leading per-file `metadata` block (yaml: file_path, language, definition counts) |
 | `base_heading_level` | `1` | Heading level of a top-level definition |
 | `max_heading_level` | `6` | Demotion cap: definitions nested deeper render at this level |
@@ -763,7 +763,10 @@ extraction config — `peek := 'smart'` input yields truncated bodies (not
 detectable per row), and an all-NULL peek column (`peek := 'none'`) raises an
 error with a re-parse hint. No extraction configuration retains per-node
 source text (`source :=` controls location columns only); exact-source
-extraction is planned v2 work.
+extraction is planned v2 work. Style `'source'` does not use peek: it re-reads
+the file, so it refuses `parse_ast` output and a file that changed since the
+parse. See [the `ast_to_blocks` reference](docs/reference/ast-to-blocks.md)
+for the round-trip property and the limits.
 
 ## Limitations
 
