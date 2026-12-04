@@ -163,10 +163,15 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # fixture test/data/python/macros/source_no_newline.py has 6 definitions (A, m,
 # self, y, f, x; measured with ast_definitions on that file alone). No macro or
 # parser change in #398 touches definitions. 3752 measured on the merged build.
+# 3752 -> 3763 with feat/ast-blocks-tree: two role fixtures in
+# test/data/python/macros/ add 11 definitions (tree_roles.py 7: LIMIT, greet,
+# name, times, total, i, Greeter; tree_roles_bind.py 4: y, x, x, f; measured
+# with ast_definitions_from on those two files alone). That branch changes no
+# parser and no definition macro.
 query I
 SELECT count(*) FROM corpus_defs WHERE lower(file_path) NOT LIKE '%simple.r';
 ----
-3752
+3763
 
 # No surviving row has a same-name parent that also survived.
 query I
