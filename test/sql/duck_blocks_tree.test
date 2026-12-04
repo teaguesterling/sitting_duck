@@ -459,6 +459,29 @@ FROM role_spans WHERE text = 'greet';
 ----
 2	name.definition	true
 
+# The D4 binding path: among the NAME leaves under a definition whose text is
+# its name, only the FIRST in source order binds. Every leaf here keeps
+# NAME_ROLE 2 (reference) in x-sd-flags.
+#   y = 1          y binds
+#   x = y          x binds; y is a reference
+#   x = x          the left x binds (a second binding: local to its
+#                  statement); the right x is a reference
+#   def f():
+#       return f() the inner f, a recursive call, is a reference
+query III
+SELECT block.content, block.attributes['x-sd-flags'], block.attributes['role']
+FROM ast_to_blocks('test/data/python/macros/blocks_roles_bind.py', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('x', 'y', 'f')
+ORDER BY element_order;
+----
+y	2	name.definition
+x	2	name.definition
+y	2	name
+x	2	name.definition
+x	2	name
+f	2	name.definition
+f	2	name
+
 # Internal elements: a definition carries the outline's kind; a type written
 # in an annotation is type.ref; a string is string as a whole; anything else
 # has no role key at all (spec 1.6: there is no role named 'none').
