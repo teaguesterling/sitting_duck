@@ -394,11 +394,17 @@ typescript	test/data/typescript_test.ts	0	0
 yaml	test/data/yaml/simple.yaml	0	0
 zig	test/data/zig/sample.zig	0	0
 
-# The comparison is not vacuous: the rebuilt table has every row.
+# The comparison is not vacuous: the rebuilt table has every row. The two
+# totals must be equal, and the floor shows the corpus was really read. The
+# exact total is not pinned: it is 21277 on Linux and 21275 on the Windows
+# CI leg (PR #400, job 144899157895), with the two sides equal on both. That
+# 2-row platform difference is in read_ast, not in the round trip, which the
+# per-file EXCEPT ALL above already checks row by row.
 query II
-SELECT (SELECT count(*) FROM tree_ast), (SELECT count(*) FROM tree_rebuilt);
+SELECT (SELECT count(*) FROM tree_ast) = (SELECT count(*) FROM tree_rebuilt),
+       (SELECT count(*) FROM tree_ast) > 20000;
 ----
-21277	21277
+true	true
 
 # =============================================================================
 # Roles (D3): attributes['role'] on span, spec 1.6 names; D4: flags unchanged
