@@ -15,8 +15,8 @@ LOAD sitting_duck;
 # finding as a row. Zero rows means "no finding", not "valid".
 #
 # Columns: severity, code, message, item_index, item, text, start_column,
-# end_column. Columns are 1-based and half-open, as parse_ast gives them, and
-# count in the selector string.
+# end_column. Columns are 1-based and half-open byte offsets in the selector
+# string, as parse_ast gives them.
 # ---------------------------------------------------------------------------
 
 # --- interface ---------------------------------------------------------------
@@ -169,6 +169,54 @@ SELECT code, text FROM ast_select_lint('.frobnicate:zzz') ORDER BY start_column;
 unknown-class-alias	frobnicate
 unknown-pseudo-class	zzz
 
+# --- non-ASCII selectors -----------------------------------------------------
+# Why: parse_ast gives byte offsets, and DuckDB's length() and substr() count
+# characters. A check that mixes the two calls every selector with a
+# multi-byte character "does not parse" (review of #399, F1), and the engine
+# runs that selector without complaint.
+
+# A multi-byte character at the end of the selector.
+query I
+SELECT count(*) FROM ast_select_lint('.fn#café', language := 'python');
+----
+0
+
+# Three-byte characters inside a quoted attribute value, before the closing
+# bracket.
+query I
+SELECT count(*) FROM ast_select_lint('.fn[name="日本"]', language := 'python');
+----
+0
+
+# Unquoted, the same value does not parse: tree-sitter-css takes no CJK in a
+# bare value, and ast_select refuses the selector as malformed. So this
+# syntax finding is true, not a byte-offset error.
+query TT
+SELECT code, text FROM ast_select_lint('.fn[name=日本]');
+----
+syntax	=日本
+
+# A real finding after a multi-byte character is the only row, and its item
+# and text are whole. Columns count bytes: `é` takes two, so `zzz` starts at 13.
+query TTITTII
+SELECT severity, code, item_index, item, text, start_column, end_column
+FROM ast_select_lint('.fn#café > zzz', language := 'python');
+----
+warning	unknown-node-type	1	.fn#café > zzz	zzz	13	16
+
+# The text of a node is cut from the selector by its bytes. Cut by characters,
+# every item and text after `é` starts one character late.
+query TITTII
+SELECT code, item_index, item, text, start_column, end_column
+FROM ast_select_lint('.fn#café, zzz', language := 'python');
+----
+unknown-node-type	2	zzz	zzz	12	15
+
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.fn#café:not(A + B)');
+----
+unsupported-form	A + B	15	20
+
 # --- group B: with a language ------------------------------------------------
 
 # unknown-node-type: a warning, because the engine runs it and returns 0 rows.
@@ -294,3 +342,94 @@ query T
 SELECT code FROM ast_select_lint('.export', language := 'py');
 ----
 class-alias-empty
+
+# --- MIRROR guard (review of #399, F2) ----------------------------------------
+# Why: the linter copies three name lists from the engine
+# (css_selector_lint.sql, MIRROR). If the engine learns a name and the copy
+# does not, the linter calls a valid selector an error. The lists are CTE
+# literals inside the macros, so no query can read them from the macros. This
+# guard reads them from the two source files instead and compares them, name
+# for name, in both directions. A name added to one file only fails here.
+# The tests run from the repository root, as the test/data paths do.
+
+statement ok
+CREATE TEMP MACRO mirror_list(path, list) AS TABLE
+    SELECT unnest(regexp_extract_all(
+               regexp_extract(content, '(?s)' || list || '\(name\) AS \(\s*VALUES(.*?)\n\s*\),', 1),
+               '''([a-z-]+)''', 1)) AS name
+    FROM read_text(path);
+
+statement ok
+CREATE TEMP TABLE mirror_pairs AS
+SELECT l.list,
+       (SELECT list(name ORDER BY name) FROM mirror_list('core/sql_macros/css_selectors.sql', l.list)) AS engine,
+       (SELECT list(name ORDER BY name) FROM mirror_list('core/sql_macros/css_selector_lint.sql', l.list)) AS linter
+FROM (VALUES ('known_pseudo_class_names'), ('known_pseudo_element_names'),
+             ('known_attribute_names')) l(list);
+
+# The extraction found each list in both files: an empty list would make the
+# comparison below pass with nothing compared. The counts are pinned on
+# purpose: a name added to both lists fails here too, so that the selectors
+# below that write out every name get the new name as well.
+query TII
+SELECT list, len(engine), len(linter) FROM mirror_pairs ORDER BY list;
+----
+known_attribute_names	13	13
+known_pseudo_class_names	32	32
+known_pseudo_element_names	9	9
+
+# Name for name, in both directions.
+query TTT
+SELECT list, list_filter(engine, lambda n: NOT list_contains(linter, n)) AS engine_only,
+             list_filter(linter, lambda n: NOT list_contains(engine, n)) AS linter_only
+FROM mirror_pairs
+WHERE engine <> linter;
+----
+
+# The linter uses its copies: a selector that writes every known name gives
+# no unknown-* finding. parse_ast needs a constant selector, so each list is
+# written out here, one selector per list.
+query I
+SELECT count(*) FROM ast_select_lint(
+    '.fn:first-child:last-child:nth-child:empty:root:named:syntax:definition:reference'
+    ':declaration:async:static:abstract:const:public:private:protected:decorated:typed'
+    ':void:variadic:calls:called-by:is-called:is-referenced:exported:match:contains'
+    ':is-scope:in-scope:precedes:follows')
+WHERE code LIKE 'unknown-%';
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint(
+    '.call::parent, .call::parent-definition, .call::scope, .call::next-sibling,'
+    ' .call::prev-sibling, .call::previous-sibling, .call::callers, .call::callees,'
+    ' .call::call-sites')
+WHERE code LIKE 'unknown-%';
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint(
+    '.fn[name][type][language][semantic][modifier][annotation][qualified][signature]'
+    '[params][peek][receiver][file][line]')
+WHERE code LIKE 'unknown-%';
+----
+0
+
+# Controls: the same three shapes with one unknown name give exactly that
+# finding, so the zero counts above come from the name check and not from a
+# shape the check never reaches.
+query T
+SELECT text FROM ast_select_lint('.fn:first-child:zzz:follows') WHERE code LIKE 'unknown-%';
+----
+zzz
+
+query T
+SELECT text FROM ast_select_lint('.call::parent, .call::zzz, .call::call-sites') WHERE code LIKE 'unknown-%';
+----
+zzz
+
+query T
+SELECT text FROM ast_select_lint('.fn[name][zzz][line]') WHERE code LIKE 'unknown-%';
+----
+zzz

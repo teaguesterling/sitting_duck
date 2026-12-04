@@ -39,9 +39,8 @@ SELECT * FROM ast_select_lint('function_defintion:not(zzz)', language := 'python
 | `item_index` | INTEGER | which item of a selector list (`A, B`) holds the finding, from 1 |
 | `item` | VARCHAR | the text of that item |
 | `text` | VARCHAR | the offending text itself, for example `zzz` in `:has(zzz)` |
-
-| `start_column` | INTEGER | 1-based, half-open, as `parse_ast` gives it: where the offending text starts in the selector string |
-| `end_column` | INTEGER | where it ends (exclusive) |
+| `start_column` | INTEGER | a 1-based byte offset, half-open, as `parse_ast` gives it: where the offending text starts in the selector string. It counts bytes, not characters: after a multi-byte character such as `é`, it is larger than the character position |
+| `end_column` | INTEGER | the byte offset where it ends (exclusive) |
 
 **Lead decisions (sitting_duck-product-lead, 2026-12-03):**
 

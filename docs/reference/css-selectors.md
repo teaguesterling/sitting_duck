@@ -315,7 +315,7 @@ FROM ast_select_lint('function_definition:not(function_defintion)', language := 
 | `item_index` | INTEGER | Which item of a selector list (`A, B`) holds the finding, from 1 |
 | `item` | VARCHAR | The text of that item |
 | `text` | VARCHAR | The offending text, for example `zzz` in `:has(zzz)` |
-| `start_column`, `end_column` | INTEGER | Where `text` is in the selector string: 1-based, end exclusive, as `parse_ast(..., source := 'full')` gives them |
+| `start_column`, `end_column` | INTEGER | Where `text` is in the selector string, as byte offsets: 1-based, end exclusive, as `parse_ast(..., source := 'full')` gives them. They count bytes, not characters: in `.fn#café > zzz`, `zzz` starts at 13, not 12 |
 
 | Code | Severity | Needs `language` | Finds |
 |------|----------|:---:|-------|

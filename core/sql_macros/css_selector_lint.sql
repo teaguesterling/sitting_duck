@@ -32,8 +32,8 @@
 --   no-type-list            info     no grammar type list for `language` (duckdb wraps
 --                                    DuckDB's own parser): types were not checked
 --
--- Columns are 1-based and half-open, as parse_ast(..., source := 'full') gives
--- them, and count in the selector string. A finding with no offending text
+-- Columns are 1-based, half-open byte offsets in the selector string, as
+-- parse_ast(..., source := 'full') gives them. A finding with no offending text
 -- (no-type-list) has NULL item and column columns.
 --
 -- MIRROR: the name lists below copy the ones in css_selectors.sql
@@ -53,13 +53,16 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
     WITH
         -- The parse. ` {}` makes the selector a whole css rule: a bare selector
         -- always parses under an ERROR node (design 060, section 8, finding 1).
+        -- Offsets are bytes. DuckDB's substr() and length() count characters,
+        -- so a node's text is its full peek (cut by bytes in the extension),
+        -- not a substr() of the selector.
         sel AS (
             SELECT node_id, type, name, parent_id, descendant_count, sibling_index,
                    start_byte, end_byte,
                    CAST(start_column AS INTEGER) AS start_column,
                    CAST(end_column AS INTEGER) AS end_column,
-                   substr(selector, start_byte + 1, end_byte - start_byte) AS text
-            FROM parse_ast(selector || ' {}', 'css', source := 'full')
+                   peek AS text
+            FROM parse_ast(selector || ' {}', 'css', source := 'full', peek := 'full')
         ),
         sel_parent AS (
             SELECT c.*, p.type AS parent_type
@@ -160,13 +163,14 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             FROM sel n
             WHERE n.start_byte = n.end_byte AND n.descendant_count = 0
             UNION ALL
-            -- Text the selector list does not cover.
+            -- Text the selector list does not cover. strlen() counts bytes, as
+            -- start_byte and end_byte do.
             SELECT NULL, NULL, NULL, NULL
             WHERE NOT EXISTS (
                 SELECT 1 FROM sel s
                 WHERE s.type = 'selectors'
-                  AND s.start_byte = length(selector) - length(ltrim(selector))
-                  AND s.end_byte = length(rtrim(selector)))
+                  AND s.start_byte = strlen(selector) - strlen(ltrim(selector))
+                  AND s.end_byte = strlen(rtrim(selector)))
         ),
         -- One finding per fault: an ERROR inside another ERROR is the same
         -- fault, and the coverage row only adds news when nothing else fired.
