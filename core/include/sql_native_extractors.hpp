@@ -349,6 +349,9 @@ struct SQLNativeExtractor<NativeExtractionStrategy::FUNCTION_WITH_PARAMS> {
 
 	// An invocation holds its arguments as direct children, with no argument-list
 	// node. Skip the punctuation and the object_reference that names the function.
+	// The clauses an aggregate can carry are direct children too, beside the
+	// arguments: DISTINCT (keyword_distinct), ORDER BY (order_by) and a trailing
+	// FILTER (filter_expression). They are not arguments (#404).
 	static vector<ParameterInfo> ExtractInvocationArguments(TSNode node, const string &content) {
 		vector<ParameterInfo> args;
 		bool name_seen = false;
@@ -357,6 +360,9 @@ struct SQLNativeExtractor<NativeExtractionStrategy::FUNCTION_WITH_PARAMS> {
 			TSNode child = ts_node_child(node, i);
 			string child_type = ts_node_type(child);
 			if (child_type == "," || child_type == "(" || child_type == ")") {
+				continue;
+			}
+			if (child_type.rfind("keyword_", 0) == 0 || child_type == "order_by" || child_type == "filter_expression") {
 				continue;
 			}
 			if (!name_seen && child_type == "object_reference") {
@@ -805,15 +811,19 @@ struct SQLNativeExtractor<NativeExtractionStrategy::VARIABLE_WITH_TYPE> {
 		// tree-sitter-sql emits one `literal` node for every kind, so the kind
 		// comes from its content: TRUE / FALSE carry a keyword child, a string
 		// starts with a quote, a number with a digit or a point. NULL (a
-		// keyword_null child) is none of these.
+		// keyword_null child) is none of these. A sign belongs to the number
+		// (-1 is one literal), and E'...' is an escape string (#404).
 		TSNode first = ts_node_child(node, 0);
 		string first_type = ts_node_child_count(node) > 0 ? ts_node_type(first) : "";
 		string text = ExtractNodeText(node, content);
+		bool escape_string = text.size() > 1 && (text[0] == 'E' || text[0] == 'e') && text[1] == '\'';
+		size_t digits_at = (!text.empty() && (text[0] == '-' || text[0] == '+')) ? 1 : 0;
 		if (first_type == "keyword_true" || first_type == "keyword_false") {
 			modifiers.push_back("BOOLEAN");
-		} else if (!text.empty() && text[0] == '\'') {
+		} else if ((!text.empty() && text[0] == '\'') || escape_string) {
 			modifiers.push_back("STRING");
-		} else if (!text.empty() && (isdigit(static_cast<unsigned char>(text[0])) || text[0] == '.')) {
+		} else if (text.size() > digits_at &&
+		           (isdigit(static_cast<unsigned char>(text[digits_at])) || text[digits_at] == '.')) {
 			modifiers.push_back("NUMBER");
 		} else {
 			modifiers.push_back("GENERIC");
