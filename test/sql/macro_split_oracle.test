@@ -63,6 +63,10 @@
 # The counts move by +5, then +3, then +1 table macros and the same in rows: all
 # nine new macros are table macros, so the scalar count must NOT move. A scalar
 # count other than 45 means something else changed.
+#
+# +1 table macro, outside the split: ast_select_lint (design 060,
+# core/sql_macros/css_selector_lint.sql), the selector linter. 61 -> 62 table
+# macros, 106 -> 107 rows; the scalar count stays 45.
 
 require sitting_duck
 
@@ -73,7 +77,7 @@ SELECT
   count(*)
 FROM duckdb_functions() WHERE database_name = 'memory';
 ----
-45	61	106
+45	62	107
 
 # The five `_from` variants are registered, and registered as table macros.
 # The count above moves by five whichever five arrive; this names them.

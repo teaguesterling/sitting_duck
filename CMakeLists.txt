@@ -335,6 +335,7 @@ set(EXTENSION_SOURCES
     core/ast_supported_languages_function.cpp
     core/ast_semantic_aliases_function.cpp
     core/ast_type_map_function.cpp
+    core/ast_grammar_node_types_function.cpp
     core/native_context_extraction.cpp
     core/unparse_rules.cpp
     core/ast_source_bytes_function.cpp
