@@ -318,12 +318,11 @@ SELECT
     s.a['x-sd-semantic-type']::UTINYINT::semantic_type AS semantic_type,
     s.a['x-sd-flags']::UTINYINT AS flags,
     coalesce(s.a['x-sd-name'], '') AS name,
-    list_transform(from_json(s.a['x-sd-qualified-name'],
-                             '[{"semantic_type":"UTINYINT","name":"VARCHAR","index":"INTEGER"}]'),
+    list_transform(s.a['x-sd-qualified-name']::STRUCT(semantic_type UTINYINT, name VARCHAR, "index" INTEGER)[],
                    lambda q: {'semantic_type': q.semantic_type::semantic_type, 'name': q.name, 'index': q.index}) AS qualified_name,
     s.a['x-sd-signature-type'] AS signature_type,
-    coalesce(from_json(s.a['x-sd-parameters'], '[{"name":"VARCHAR","type":"VARCHAR"}]'), []) AS parameters,
-    coalesce(from_json(s.a['x-sd-modifiers'], '["VARCHAR"]'), []) AS modifiers,
+    coalesce(s.a['x-sd-parameters']::STRUCT(name VARCHAR, type VARCHAR)[], []) AS parameters,
+    coalesce(s.a['x-sd-modifiers']::VARCHAR[], []) AS modifiers,
     s.a['x-sd-annotations'] AS annotations,
     s.a['x-sd-receiver'] AS receiver,
     s.file_path,
@@ -408,7 +407,7 @@ SELECT (SELECT count(*) FROM tree_ast), (SELECT count(*) FROM tree_rebuilt);
 statement ok
 CREATE TABLE role_spans AS
 SELECT element_order, block.content AS text, block.attributes AS a
-FROM ast_to_blocks('test/data/python/macros/blocks_roles.py', style := 'source', inlines := 'tree')
+FROM ast_to_blocks('test/data/python/macros/tree_roles.py', style := 'source', inlines := 'tree')
 WHERE block.element_type = 'span';
 
 # Leaf tokens: (text, x-sd-type, x-sd-flags, role). Rule order: comment,
@@ -470,7 +469,7 @@ FROM role_spans WHERE text = 'greet';
 #       return f() the inner f, a recursive call, is a reference
 query III
 SELECT block.content, block.attributes['x-sd-flags'], block.attributes['role']
-FROM ast_to_blocks('test/data/python/macros/blocks_roles_bind.py', style := 'source', inlines := 'tree')
+FROM ast_to_blocks('test/data/python/macros/tree_roles_bind.py', style := 'source', inlines := 'tree')
 WHERE block.element_type = 'span' AND block.content IN ('x', 'y', 'f')
 ORDER BY element_order;
 ----
