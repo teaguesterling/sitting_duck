@@ -256,7 +256,7 @@ GROUP BY 1 ORDER BY 1;
 statement error
 SELECT * FROM ast_to_blocks('test/data/python/macros/blocks_demo.py', style := 'markdown');
 ----
-ast_to_blocks: unknown style 'markdown'. Valid styles: outline, summary, flat.
+ast_to_blocks: unknown style 'markdown'. Valid styles: outline, summary, flat, source.
 
 # Positive twin: the same call with a valid style succeeds
 query I
