@@ -1,0 +1,139 @@
+# name: test/sql/bugs/issue_395_read_ast_peek_size_language.test
+# description: #395 — peek_size alone sets the peek size; language is also a named parameter
+# group: [bugs]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# 1. `peek_size` set only the size, and the peek level stayed 'smart', so
+#    `peek_size` alone did nothing. A `peek_size` of 120 (the default size)
+#    was also ignored beside a numeric `peek`. Decision (product lead,
+#    2026-12-05, option A): a `peek_size` that is given, with no peek level
+#    given, implies the custom level, at any value, 120 included.
+# 2. `language` was positional only, so `language := 'python'` was a Binder
+#    Error. It is now also a named parameter; giving it both ways is an error.
+#
+# Fixture: app.py's smart previews are at most 42 characters; its longest
+# full preview is 468.
+# ---------------------------------------------------------------------------
+
+# peek_size alone caps the previews
+query I
+SELECT max(length(peek)) FROM read_ast('test/data/mixed_dead_code/app.py', peek_size := 10);
+----
+10
+
+# peek_size alone also widens them past the smart cap (120 included: "given", not "not 120")
+query I
+SELECT max(length(peek)) FROM read_ast('test/data/mixed_dead_code/app.py', peek_size := 120);
+----
+120
+
+# The same through the two-argument form and read_ast_flat (same bind functions)
+query I
+SELECT max(length(peek)) FROM read_ast('test/data/mixed_dead_code/app.py', 'python', peek_size := 10);
+----
+10
+
+query I
+SELECT max(length(peek)) FROM read_ast_flat('test/data/mixed_dead_code/app.py', peek_size := 10);
+----
+10
+
+# Precedence (kept): an explicit peek_size beats a numeric peek, 120 included
+query I
+SELECT max(length(peek)) FROM read_ast('test/data/mixed_dead_code/app.py', peek := 20, peek_size := 50);
+----
+50
+
+query I
+SELECT max(length(peek)) FROM read_ast('test/data/mixed_dead_code/app.py', peek := 20, peek_size := 120);
+----
+120
+
+# An explicit level is not overridden: peek_size beside peek := 'smart' changes nothing
+query I
+SELECT max(length(peek)) FROM read_ast('test/data/mixed_dead_code/app.py', peek := 'smart', peek_size := 10);
+----
+42
+
+# ...nor beside peek_mode := 'none' (the level that drops the peek column)
+query I
+SELECT count(*) FROM (DESCRIBE SELECT * FROM read_ast('test/data/mixed_dead_code/app.py', peek_mode := 'none', peek_size := 10)) WHERE column_name = 'peek';
+----
+0
+
+# Default unchanged: no peek parameter gives the smart previews
+query I
+SELECT max(length(peek)) FROM read_ast('test/data/mixed_dead_code/app.py');
+----
+42
+
+# language := gives the same rows as the positional language
+query I
+SELECT (SELECT count(*) FROM read_ast('test/data/mixed_dead_code/app.py', language := 'python'))
+     = (SELECT count(*) FROM read_ast('test/data/mixed_dead_code/app.py', 'python'));
+----
+true
+
+query I
+SELECT (SELECT count(*) FROM read_ast_flat('test/data/mixed_dead_code/app.py', language := 'python'))
+     = (SELECT count(*) FROM read_ast_flat('test/data/mixed_dead_code/app.py', 'python'));
+----
+true
+
+# language := filters by extension like the positional form: python skips the .js file
+query I
+SELECT count(DISTINCT file_path) FROM read_ast(['test/data/mixed_dead_code/app.py', 'test/data/mixed_dead_code/pkg/util.js'], language := 'python');
+----
+1
+
+# language := NULL means auto-detect, as positional NULL does
+query I
+SELECT count(DISTINCT language) FROM read_ast(['test/data/mixed_dead_code/app.py', 'test/data/mixed_dead_code/pkg/util.js'], language := NULL);
+----
+2
+
+# Both positional and named: an error that names both
+statement error
+SELECT count(*) FROM read_ast('test/data/mixed_dead_code/app.py', 'python', language := 'python');
+----
+<REGEX>:.*language.*both.*positional.*named.*
+
+statement error
+SELECT count(*) FROM read_ast_flat('test/data/mixed_dead_code/app.py', 'python', language := 'python');
+----
+<REGEX>:.*language.*both.*positional.*named.*
+
+# ---------------------------------------------------------------------------
+# A negative peek_size is refused, as a negative numeric peek string is
+# (review of #410, finding 3). Before #395 a lone peek_size was dead, so -5
+# was ignored; after it, -5 became a custom level with size -5.
+# ---------------------------------------------------------------------------
+
+# The reference: a negative numeric peek string is an input error
+statement error
+SELECT count(*) FROM read_ast('test/data/mixed_dead_code/app.py', peek := '-5');
+----
+Invalid Input Error: Invalid peek parameter '-5'
+
+# peek_size alone, negative: the same kind of error, naming peek_size
+statement error
+SELECT count(*) FROM read_ast('test/data/mixed_dead_code/app.py', peek_size := -5);
+----
+<REGEX>:Invalid Input Error: .*peek_size.*non-negative.*
+
+# Beside a level the size is applied too, so it is checked too
+statement error
+SELECT count(*) FROM read_ast('test/data/mixed_dead_code/app.py', peek := 20, peek_size := -1);
+----
+<REGEX>:Invalid Input Error: .*peek_size.*non-negative.*
+
+# Zero is not negative: it is accepted (the previews are NULL at size 0)
+query I
+SELECT count(*) > 0 FROM read_ast('test/data/mixed_dead_code/app.py', peek_size := 0);
+----
+true

@@ -5873,13 +5873,17 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             WHERE n.start_byte = n.end_byte AND n.descendant_count = 0
             UNION ALL
             -- Text the selector list does not cover. strlen() counts bytes, as
-            -- start_byte and end_byte do.
+            -- start_byte and end_byte do. The whitespace around the list is
+            -- what tree-sitter-css skips: ASCII tab, LF, VT, FF, CR and space
+            -- (#402). Not ltrim()/rtrim(): they strip U+00A0, which the
+            -- grammar reads as part of a name, and keep a tab.
             SELECT NULL, NULL, NULL, NULL
             WHERE NOT EXISTS (
                 SELECT 1 FROM sel s
                 WHERE s.type = 'selectors'
-                  AND s.start_byte = strlen(selector) - strlen(ltrim(selector))
-                  AND s.end_byte = strlen(rtrim(selector)))
+                  AND s.start_byte = strlen(regexp_extract(selector, '^[\t\n\x0B\f\r ]*'))
+                  AND s.end_byte = strlen(selector)
+                                   - strlen(regexp_extract(selector, '[\t\n\x0B\f\r ]*$')))
         ),
         -- One finding per fault: an ERROR inside another ERROR is the same
         -- fault, and the coverage row only adds news when nothing else fired.
@@ -5963,14 +5967,14 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             SELECT ab.node_id, substr(ab.text, 2, length(ab.text) - 2),
                    ab.start_column + 1, ab.end_column - 1
             FROM arg_blocks ab
+
+)SQLMACRO"
+        R"SQLMACRO(
             WHERE ab.pseudo_name = 'nth-child'
               AND NOT regexp_full_match(
                       lower(regexp_replace(substr(ab.text, 2, length(ab.text) - 2), '\s', '', 'g')),
                       'odd|even|[+-]?[0-9]+|[+-]?[0-9]*n([+-][0-9]+)?')
             UNION ALL
-
-)SQLMACRO"
-        R"SQLMACRO(
             -- A selector, not a bare name, as the argument of :calls() / :called-by().
             SELECT i.node_id, i.text, i.start_column, i.end_column
             FROM arg_items i
@@ -7103,7 +7107,9 @@ CREATE OR REPLACE MACRO ast_find_references(
 --   The bytes come from ast_source_bytes(file_path), not peek. The tiles are
 --   cut by line numbers only, so any read_ast table works (no source := 'full'
 --   needed), but it must hold each file's root row, and the file must still
---   have the parse's line count; otherwise the macro errors (#89). Two
+--   have the parse's line count; otherwise the macro errors (#89). A table
+--   parsed with source := 'full' (ast_to_blocks always does) is also checked
+--   by byte size (#406). Two
 --   definitions that share a line cannot be split by a whole-line cut: the
 --   line goes to the later one. Not served: parse_ast output (no file to
 --   re-read) and non-UTF-8 files (decode() errors).
@@ -7268,11 +7274,11 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     WHERE child.file_path = d.file_path
                       AND child.node_id > d.node_id
                       AND child.node_id <= d.node_id + d.descendant_count) AS is_leaf,
-                -- Heading text: name + signature when native extraction
-                -- provides one. Functions always show parens; the annotated
 
 )SQLMACRO"
         R"SQLMACRO(
+                -- Heading text: name + signature when native extraction
+                -- provides one. Functions always show parens; the annotated
                 -- type reads ' -> T' for functions, ': T' otherwise. A
                 -- signature_type that merely restates the definition kind
                 -- (e.g. 'class' on a class) adds nothing and is dropped.
@@ -7315,15 +7321,27 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- record). root_end_line is the parse's line count: tree-sitter's root
         -- ends at EOF, so its end_line is the file's newline count + 1 (measured
         -- on an empty file, a no-trailing-newline file and simple.cpp).
+        -- root_end_byte is the parse's byte size, for the same reason (#406).
+        -- Only a table parsed with source := 'full' has end_byte; the UNION ALL
+        -- BY NAME gives every other table the column, all NULL, so the check
+        -- below falls back to the line count alone.
+        source_roots AS (
+            SELECT file_path, any_value(end_line) AS root_end_line,
+                   any_value(end_byte)::BIGINT AS root_end_byte
+            FROM (SELECT * FROM ast WHERE depth = 0
+                  UNION ALL BY NAME
+                  SELECT NULL::BIGINT AS end_byte WHERE false)
+            GROUP BY file_path
+        ),
         source_files AS (
-            SELECT f.file_path,
-                   decode(ast_source_bytes(f.file_path)) AS text,
-                   r.root_end_line
-            FROM files f
-            LEFT JOIN (SELECT file_path, any_value(end_line) AS root_end_line
-                       FROM ast WHERE depth = 0
-                       GROUP BY file_path) r ON r.file_path = f.file_path
-            WHERE style = 'source'
+            SELECT file_path, decode(bytes) AS text, octet_length(bytes) AS n_bytes,
+                   root_end_line, root_end_byte
+            FROM (SELECT f.file_path,
+                         ast_source_bytes(f.file_path) AS bytes,
+                         r.root_end_line, r.root_end_byte
+                  FROM files f
+                  LEFT JOIN source_roots r ON r.file_path = f.file_path
+                  WHERE style = 'source')
         ),
         -- Honest failure (#89): no tiles from a partial or stale table. Line
         -- positions are the only link between the definitions and the bytes,
@@ -7346,6 +7364,15 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     (SELECT min(file_path) FROM source_files
                      WHERE len(string_split(text, chr(10))) <> root_end_line) ||
                     ''' does not have the line count of its parse: the file changed since it '
+                    'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
+                    'which parses and reads in one statement.')
+                -- #406: a change that keeps the line count. Checked only when
+                -- the parse recorded its byte size (source := 'full').
+                WHEN EXISTS (SELECT 1 FROM source_files
+                             WHERE n_bytes <> root_end_byte) THEN error(
+                    'ast_to_blocks: ''' ||
+                    (SELECT min(file_path) FROM source_files WHERE n_bytes <> root_end_byte) ||
+                    ''' does not have the byte size of its parse: the file changed since it '
                     'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
                     'which parses and reads in one statement.')
                 ELSE true
@@ -7509,6 +7536,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 2,
                 'code',
                 t.content,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 1,
                 'text',
                 MAP {'language': coalesce(f.language, 'unknown'),
@@ -7548,9 +7578,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
 -- peek := 'full' that complete bodies require) and delegates to the
 -- converter engine. Same CTE-delegation pattern as
 -- ast_select -> ast_select_from.
-
-)SQLMACRO"
-        R"SQLMACRO(
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_to_blocks(
     source,
@@ -7562,7 +7589,9 @@ CREATE OR REPLACE MACRO ast_to_blocks(
     max_heading_level := 6
 ) AS TABLE
     WITH __ast_blocks_src AS (
-        SELECT * FROM read_ast(source, language, peek := 'full')
+        -- source := 'full' gives the root its end_byte, so style 'source'
+        -- checks the re-read by byte size and not by line count only (#406).
+        SELECT * FROM read_ast(source, language, peek := 'full', source := 'full')
     )
     SELECT * FROM ast_to_blocks_from('__ast_blocks_src',
         style := style,
@@ -7715,11 +7744,20 @@ CREATE OR REPLACE MACRO ast_to_blocks_list(
 -- (tracker/bugs/043), so its edit would land at the top of the file, and
 -- ast_patch cannot tell (an edit row has no language, and 1:1 is a legal
 -- insertion point). DELETE THE GUARD WHEN 043 LANDS.
+--
+-- #388: no `language` key (in any case) raises an error naming it. The guard
+-- reads it via a cast by name (missing field -> NULL; file_path is the shared
+-- field the cast needs), not `node.language`, which fails at bind time.
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_node_edit(node, edit_kind, new_text) AS (
     {
         file_path: CASE
-            WHEN node.language = 'duckdb'
+            WHEN NOT list_contains(list_transform(struct_keys(node), lambda k: lower(k)), 'language')
+                THEN error('ast_node_edit: the node has no language field. ' ||
+                           'ast_node_edit reads it to refuse a node parsed by the ' ||
+                           'duckdb adapter (tracker/bugs/043). Pass the whole read_ast ' ||
+                           'row, or add a language field to the STRUCT.')
+            WHEN CAST(node AS STRUCT(file_path VARCHAR, language VARCHAR)).language = 'duckdb'
                 THEN error('ast_node_edit: the node was parsed by the duckdb adapter, ' ||
                            'which reports line 1, column 1 for every node ' ||
                            '(tracker/bugs/043), so the edit would land at the top of ' ||
@@ -7842,6 +7880,9 @@ CREATE OR REPLACE MACRO ast_patch(edits, files) AS TABLE
                               AND er.file_path NOT IN (SELECT file_path FROM file_contents)
                             LIMIT 1) ||
                            ''' has edits but was not readable via the files argument — ' ||
+
+)SQLMACRO"
+        R"SQLMACRO(
                            'pass the same glob/path used for read_ast, covering every ' ||
                            'edited file.')
                 ELSE true
@@ -7858,9 +7899,6 @@ CREATE OR REPLACE MACRO ast_patch(edits, files) AS TABLE
         ),
         line_table AS (
             SELECT file_path, t.i AS line_number,
-
-)SQLMACRO"
-        R"SQLMACRO(
                    strlen(lines[t.i]) AS line_bytes
             FROM file_lines, generate_series(1, len(lines)) t(i)
         ),

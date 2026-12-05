@@ -12,12 +12,75 @@
 #include <unordered_set>
 
 namespace duckdb {
+
+// Peek level and size for the flat read_ast binds, resolved from `peek` and
+// the legacy `peek_size` / `peek_mode` (#395):
+//   - level: `peek_mode` beats `peek`.
+//   - size: a given `peek_size` beats a numeric `peek`, at every value, the
+//     default 120 included ("given", not "not 120").
+//   - a `peek_size` given with no level (no `peek_mode`, no VARCHAR `peek`)
+//     implies the custom level. Before #395 it set a size that the default
+//     'smart' level never read, so `peek_size` alone did nothing.
+struct ReadASTPeekParameters {
+	string mode = "smart";
+	int32_t size = 120;
+	bool size_given = false;
+};
+
+static ReadASTPeekParameters ResolvePeekParameters(const NamedParamMap &named_parameters,
+                                                   const std::unordered_set<std::string> &seen_parameters) {
+	ReadASTPeekParameters peek;
+	bool level_given = false;
+	if (seen_parameters.count("peek")) {
+		auto &peek_value = NamedParamAt(named_parameters, "peek");
+		if (peek_value.type().id() == LogicalTypeId::INTEGER || peek_value.type().id() == LogicalTypeId::BIGINT) {
+			// INTEGER: custom size
+			peek.size = peek_value.GetValue<int32_t>();
+			peek.mode = "custom";
+		} else {
+			// VARCHAR: pass through to ParseExtractionConfig for validation (supports +schema suffix)
+			peek.mode = peek_value.GetValue<string>();
+			level_given = true;
+		}
+	}
+	if (seen_parameters.count("peek_size")) {
+		peek.size = NamedParamAt(named_parameters, "peek_size").GetValue<int32_t>();
+		peek.size_given = true;
+	}
+	if (seen_parameters.count("peek_mode")) {
+		peek.mode = NamedParamAt(named_parameters, "peek_mode").GetValue<string>();
+		level_given = true;
+	}
+	if (peek.size_given && !level_given) {
+		peek.mode = "custom";
+	}
+	return peek;
+}
+
+// ParseExtractionConfig takes 120 as "no size given", so it cannot honour an
+// explicit `peek_size := 120` beside a numeric peek. Apply the given size last.
+// A negative size is refused here, as ParseExtractionConfig refuses a negative
+// numeric peek string: the given size bypasses that check.
+static void ApplyGivenPeekSize(const ReadASTPeekParameters &peek, ExtractionConfig &config) {
+	if (peek.size_given) {
+		if (peek.size < 0) {
+			throw InvalidInputException("Invalid peek_size %d. peek_size must be non-negative", peek.size);
+		}
+		config.peek_size = peek.size;
+	}
+}
+
 // Bind function for flat streaming two-argument version (explicit language)
 static unique_ptr<FunctionData> ReadASTFlatStreamingBindTwoArg(ClientContext &context, TableFunctionBindInput &input,
                                                                vector<LogicalType> &return_types,
                                                                vector<CompatName> &names) {
 	if (input.inputs.size() != 2) {
 		throw BinderException("read_ast requires exactly 2 arguments: file_path and language");
+	}
+	// `language` is also a named parameter (#395); the two-argument form already has it
+	if (HasNamedParam(input.named_parameters, "language")) {
+		throw BinderException("read_ast: language is given both as the second positional argument and as the "
+		                      "named parameter language := ...; give it once");
 	}
 
 	auto file_path_value = input.inputs[0];
@@ -81,29 +144,8 @@ static unique_ptr<FunctionData> ReadASTFlatStreamingBindTwoArg(ClientContext &co
 		structure_str = NamedParamAt(input.named_parameters, "structure").GetValue<string>();
 	}
 
-	// Parse unified peek parameter (can be INTEGER or VARCHAR)
-	// Validation is deferred to ParseExtractionConfig which handles +schema suffix
-	int32_t peek_size = 120;
-	string peek_mode = "smart";
-	if (seen_parameters.find("peek") != seen_parameters.end()) {
-		auto &peek_value = NamedParamAt(input.named_parameters, "peek");
-		if (peek_value.type().id() == LogicalTypeId::INTEGER || peek_value.type().id() == LogicalTypeId::BIGINT) {
-			// INTEGER: custom size
-			peek_size = peek_value.GetValue<int32_t>();
-			peek_mode = "custom";
-		} else {
-			// VARCHAR: pass through to ParseExtractionConfig for validation (supports +schema suffix)
-			peek_mode = peek_value.GetValue<string>();
-		}
-	}
-
-	// Legacy parameter support (override if provided)
-	if (seen_parameters.find("peek_size") != seen_parameters.end()) {
-		peek_size = NamedParamAt(input.named_parameters, "peek_size").GetValue<int32_t>();
-	}
-	if (seen_parameters.find("peek_mode") != seen_parameters.end()) {
-		peek_mode = NamedParamAt(input.named_parameters, "peek_mode").GetValue<string>();
-	}
+	// Peek level and size from `peek`, `peek_size`, `peek_mode` (#395)
+	const auto peek = ResolvePeekParameters(input.named_parameters, seen_parameters);
 
 	int32_t batch_size = 1; // Default = current streaming behavior
 	if (seen_parameters.find("batch_size") != seen_parameters.end()) {
@@ -115,7 +157,8 @@ static unique_ptr<FunctionData> ReadASTFlatStreamingBindTwoArg(ClientContext &co
 
 	// Create ExtractionConfig from parsed parameters
 	ExtractionConfig extraction_config =
-	    ParseExtractionConfig(context_str, source_str, structure_str, peek_mode, peek_size);
+	    ParseExtractionConfig(context_str, source_str, structure_str, peek.mode, peek.size);
+	ApplyGivenPeekSize(peek, extraction_config);
 
 	// Parse max_depth parameter (#014)
 	if (seen_parameters.find("max_depth") != seen_parameters.end()) {
@@ -211,29 +254,8 @@ static unique_ptr<FunctionData> ReadASTFlatStreamingBindOneArg(ClientContext &co
 		structure_str = NamedParamAt(input.named_parameters, "structure").GetValue<string>();
 	}
 
-	// Parse unified peek parameter (can be INTEGER or VARCHAR)
-	// Validation is deferred to ParseExtractionConfig which handles +schema suffix
-	int32_t peek_size = 120;
-	string peek_mode = "smart";
-	if (seen_parameters.find("peek") != seen_parameters.end()) {
-		auto &peek_value = NamedParamAt(input.named_parameters, "peek");
-		if (peek_value.type().id() == LogicalTypeId::INTEGER || peek_value.type().id() == LogicalTypeId::BIGINT) {
-			// INTEGER: custom size
-			peek_size = peek_value.GetValue<int32_t>();
-			peek_mode = "custom";
-		} else {
-			// VARCHAR: pass through to ParseExtractionConfig for validation (supports +schema suffix)
-			peek_mode = peek_value.GetValue<string>();
-		}
-	}
-
-	// Legacy parameter support (override if provided)
-	if (seen_parameters.find("peek_size") != seen_parameters.end()) {
-		peek_size = NamedParamAt(input.named_parameters, "peek_size").GetValue<int32_t>();
-	}
-	if (seen_parameters.find("peek_mode") != seen_parameters.end()) {
-		peek_mode = NamedParamAt(input.named_parameters, "peek_mode").GetValue<string>();
-	}
+	// Peek level and size from `peek`, `peek_size`, `peek_mode` (#395)
+	const auto peek = ResolvePeekParameters(input.named_parameters, seen_parameters);
 
 	int32_t batch_size = 1; // Default = current streaming behavior
 	if (seen_parameters.find("batch_size") != seen_parameters.end()) {
@@ -243,12 +265,20 @@ static unique_ptr<FunctionData> ReadASTFlatStreamingBindOneArg(ClientContext &co
 		}
 	}
 
-	// Use auto-detect for language
+	// Language: the named parameter `language := ...` (#395), else auto-detect.
+	// NULL means auto-detect, as it does for the positional argument.
 	string language = "auto";
+	if (seen_parameters.count("language")) {
+		auto &language_value = NamedParamAt(input.named_parameters, "language");
+		if (!language_value.IsNull()) {
+			language = language_value.GetValue<string>();
+		}
+	}
 
 	// Create ExtractionConfig from parsed parameters
 	ExtractionConfig extraction_config =
-	    ParseExtractionConfig(context_str, source_str, structure_str, peek_mode, peek_size);
+	    ParseExtractionConfig(context_str, source_str, structure_str, peek.mode, peek.size);
+	ApplyGivenPeekSize(peek, extraction_config);
 
 	// Parse max_depth parameter (#014)
 	if (seen_parameters.find("max_depth") != seen_parameters.end()) {
@@ -680,6 +710,8 @@ static TableFunction GetReadASTFlatFunctionTwoArg() {
 	    {"peek_size", LogicalType::INTEGER},
 	    {"peek_mode", LogicalType::VARCHAR},
 	});
+	// Named form of the language argument (#395)
+	ExtendNamedParameters(read_ast, {{"language", LogicalType::VARCHAR}});
 	return read_ast;
 }
 
@@ -707,6 +739,8 @@ static TableFunction GetReadASTFlatFunctionOneArg() {
 	    {"peek_size", LogicalType::INTEGER},
 	    {"peek_mode", LogicalType::VARCHAR},
 	});
+	// Named form of the language argument (#395)
+	ExtendNamedParameters(read_ast, {{"language", LogicalType::VARCHAR}});
 	return read_ast;
 }
 
@@ -1147,6 +1181,8 @@ static TableFunction GetReadASTFlatAliasFunctionOneArg() {
 	    {"peek_size", LogicalType::INTEGER},
 	    {"peek_mode", LogicalType::VARCHAR},
 	});
+	// Named form of the language argument (#395)
+	ExtendNamedParameters(read_ast_flat, {{"language", LogicalType::VARCHAR}});
 	return read_ast_flat;
 }
 
@@ -1173,6 +1209,8 @@ static TableFunction GetReadASTFlatAliasFunctionTwoArg() {
 	    {"peek_size", LogicalType::INTEGER},
 	    {"peek_mode", LogicalType::VARCHAR},
 	});
+	// Named form of the language argument (#395)
+	ExtendNamedParameters(read_ast_flat, {{"language", LogicalType::VARCHAR}});
 	return read_ast_flat;
 }
 

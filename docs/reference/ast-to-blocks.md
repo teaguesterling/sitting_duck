@@ -137,6 +137,13 @@ WHERE block.element_type = 'code';
 - **A changed file is refused.** If the file's line count is not the parse's
   line count, the error says `the file changed since it was parsed`. Parse the
   file again.
+- **The byte size is checked too, when the parse has it.** `ast_to_blocks`
+  parses with `source := 'full'`, so the root row has `end_byte`. A file that
+  keeps its line count but changes its size gives `does not have the byte size
+  of its parse`. A table for `ast_to_blocks_from` has `end_byte` only if you
+  parsed it with `source := 'full'`; without it, only the line count is
+  checked. A change that keeps both the line count and the byte size is not
+  seen by either check.
 - **The table must hold each file's root row** (`depth = 0`). A filtered table
   without it is an error.
 - **`include_bodies := false` is an error.** The tiles are the style.

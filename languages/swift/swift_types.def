@@ -159,8 +159,9 @@ DEF_TYPE("protocol_declaration", DEFINITION_CLASS | SemanticRefinements::Class::
 /// @brief Property declaration - class/struct property
 DEF_TYPE("property_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, CUSTOM, VARIABLE_WITH_TYPE, ASTNodeFlags::NAME_DEFINITION)
 
-/// @brief Function parameter
-DEF_TYPE("parameter", DEFINITION_VARIABLE | SemanticRefinements::Variable::PARAMETER, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
+/// @brief Function parameter. Named after its `name` field, the local name, not the
+/// argument label in `external_name` (#356): see SwiftAdapter::ExtractNodeName.
+DEF_TYPE("parameter", DEFINITION_VARIABLE | SemanticRefinements::Variable::PARAMETER, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
 
 /** @} */ // end swift_variables
 

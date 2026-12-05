@@ -385,18 +385,17 @@ A definition inside a function body does not match, whatever its name (#148).
 Nothing can import a name bound inside a function body, so the language's own
 visibility rule is not sufficient on its own.
 
-**One measured exception: Dart.** Dart's `function_signature` carries the
-function's name and is a *sibling* of its `function_body`, not its parent, so a
-Dart function body is not recognised as being inside a function. A Dart local
-still matches, where the same shape in Python does not:
+Dart needs its own rule, because its `function_signature` carries the
+function's name and is a *sibling* of its `function_body`, not its parent.
+Since v1.22.0 (#314) the walker treats a Dart `function_body`,
+`function_expression_body` or `formal_parameter_list` as being inside a
+function directly, so a Dart local or parameter no longer matches. In earlier
+releases both did.
 
 ```
-dart    local_variable_declaration  localSecret  matches
+dart    local_variable_declaration  localSecret  does not match
 python  assignment                  localSecret  does not match
 ```
-
-This is tracked, and is the behaviour of every release so far rather than a
-change.
 
 ```sql
 -- Public API surface

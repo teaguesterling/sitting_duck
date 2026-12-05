@@ -611,6 +611,26 @@ SELECT ast_source_bytes('test/data/no_such_file.py') IS NULL,
 ----
 true	true	true
 
+# #407: an optional size limit, so a caller can bound the memory one row takes.
+# At or under the limit the bytes are those of the one-argument form; 0 means
+# no limit, as for read_ast's max_source_bytes. A NULL limit gives NULL.
+query IIII
+SELECT ast_source_bytes('test/data/python/macros/blocks_demo.py', 174)
+     = ast_source_bytes('test/data/python/macros/blocks_demo.py'),
+       ast_source_bytes('test/data/python/macros/blocks_demo.py', 0)
+     = ast_source_bytes('test/data/python/macros/blocks_demo.py'),
+       ast_source_bytes('test/data/no_such_file.py', 1) IS NULL,
+       ast_source_bytes('test/data/python/macros/blocks_demo.py', NULL) IS NULL;
+----
+true	true	true	true
+
+# Over the limit is an error that names the file, its size and the limit, and
+# not a NULL: NULL means "no such file", and the splice would report that.
+statement error
+SELECT ast_source_bytes('test/data/python/macros/blocks_demo.py', 173);
+----
+Refusing to read 'test/data/python/macros/blocks_demo.py': file is 174 bytes, which exceeds max_bytes (173)
+
 # Derived from the node table's own file_path column, so the join key on both
 # sides of the splice's blob join is the same string by construction - the
 # spelling disagreement the macro's PATH MATCHING block exists for cannot arise
