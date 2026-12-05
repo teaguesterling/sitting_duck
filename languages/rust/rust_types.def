@@ -21,12 +21,12 @@
  * ## Semantic Type Encoding
  *
  * Semantic types are 8-bit values where:
- * - Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0x04)
+ * - Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0xF0)
  * - Bits 1-0: Refinement within category (e.g., Function::LAMBDA = 0x01)
  *
  * Combined using bitwise OR:
  * ```cpp
- * DEFINITION_FUNCTION | SemanticRefinements::Function::LAMBDA  // = 0x05
+ * DEFINITION_FUNCTION | SemanticRefinements::Function::LAMBDA  // = 0xF1
  * ```
  *
  * ## Rust Language Characteristics
@@ -91,7 +91,7 @@ DEF_TYPE("use_wildcard", EXTERNAL_IMPORT | SemanticRefinements::Import::WILDCARD
  * - LAMBDA: Closures/anonymous functions with `|params|`
  *
  * Note: `function_signature_item` appears in trait definitions without a body,
- * marked with IS_DECLARATION_ONLY flag.
+ * marked with the NAME_DECLARATION flag.
  * @{
  */
 DEF_TYPE("function_item", DEFINITION_FUNCTION | SemanticRefinements::Function::REGULAR, FIND_IDENTIFIER, FUNCTION_WITH_PARAMS, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)

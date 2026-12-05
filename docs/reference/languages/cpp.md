@@ -36,7 +36,7 @@
 
 C++ function and method definitions
 
-C++ has regular functions, member functions (methods), constructors, destructors, and lambda expressions. Definitions have bodies (IS_EMBODIED), declarations do not (IS_DECLARATION_ONLY).
+C++ has regular functions, member functions (methods), constructors, destructors, and lambda expressions. Definitions have bodies (NAME_DEFINITION), declarations do not (NAME_DECLARATION).
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
@@ -53,7 +53,7 @@ C++ has regular functions, member functions (methods), constructors, destructors
 
 C++ class, struct, union, and enum types
 
-C++ classes support inheritance, access control, and polymorphism. All class-like constructs have bodies (IS_EMBODIED).
+C++ classes support inheritance, access control, and polymorphism. All class-like constructs have bodies (NAME_DEFINITION).
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|

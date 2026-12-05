@@ -163,13 +163,33 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # fixture test/data/python/macros/source_no_newline.py has 6 definitions (A, m,
 # self, y, f, x; measured with ast_definitions on that file alone). No macro or
 # parser change in #398 touches definitions. 3752 measured on the merged build.
-# 3752 -> 3768 with fix/v121-P3: the #396 fixture test/data/mixed_dead_code/
-# has 16 definitions (app.py 12, file.py 1, pkg/util.js 3; measured with
-# ast_definitions on those files alone). No parser change in that branch.
+#
+# #389: the count is over a PINNED FILE LIST, not over all of test/data/**.
+# The count is meant to show that the binding rule did not change; a new
+# fixture is not a change in the rule. Over the whole tree, each new fixture
+# moved this number, so every fixture-adding PR edited this line and parallel
+# PRs conflicted on it (#385/#386). issue_288_276_corpus.csv holds every file
+# read_ast parsed under test/data at 3752, minus both case variants of
+# simple.r (see above). New fixtures are outside the list, so they do not move
+# the count; a change to the rule on a pinned file does. The next query makes
+# sure no pinned file left the corpus, so a deleted or renamed fixture fails
+# here instead of shrinking the count quietly. Paths are compared with '/'
+# separators, so the result is the same on Windows.
+statement ok
+CREATE TABLE pinned_files AS
+SELECT path FROM read_csv('test/sql/bugs/issue_288_276_corpus.csv', header = true, columns = {'path': 'VARCHAR'});
+
 query I
-SELECT count(*) FROM corpus_defs WHERE lower(file_path) NOT LIKE '%simple.r';
+SELECT count(*) FROM pinned_files
+WHERE path NOT IN (SELECT DISTINCT replace(file_path, '\', '/') FROM corpus);
 ----
-3768
+0
+
+query I
+SELECT count(*) FROM corpus_defs
+WHERE replace(file_path, '\', '/') IN (SELECT path FROM pinned_files);
+----
+3752
 
 # No surviving row has a same-name parent that also survived.
 query I

@@ -26,6 +26,25 @@ SELECT semantic_type_code('DEFINITION_CLASS');     -- 248
 SELECT semantic_type_code('COMPUTATION_CALL');     -- 208
 ```
 
+#### `semantic_type_base()`
+
+Clear the two refinement bits (bits 1-0) of a semantic type, so that refined codes compare equal to their base type. `ast_match(match_by := 'semantic_type')` compares this way.
+
+```sql
+SELECT semantic_type_base(241);  -- 240 (a lambda, 0xF1, becomes DEFINITION_FUNCTION, 0xF0)
+SELECT semantic_type_base(semantic_type_code('DEFINITION_CLASS') + 3)
+     = semantic_type_code('DEFINITION_CLASS');  -- true
+```
+
+#### `get_searchable_types()`
+
+Return the list of semantic type codes worth searching for: definitions, calls and member access, imports and exports, control flow, error handling, and identifiers. The list holds base codes only. Compare `semantic_type_base(semantic_type)`, or a refined code (a lambda, an async function) does not match.
+
+```sql
+SELECT type, name FROM parse_ast('def f(): return g()', 'python')
+WHERE list_contains(get_searchable_types(), semantic_type_base(semantic_type));
+```
+
 ### Kind Functions
 
 #### `get_super_kind()`
@@ -44,6 +63,16 @@ Get the kind for a semantic type.
 ```sql
 SELECT get_kind(240);  -- 'DEFINITION'
 SELECT get_kind(208);  -- 'COMPUTATION_NODE'
+```
+
+#### `kind_code()`
+
+Convert a kind name to its numeric code. The result is the kind's bits (7-4) with the low four bits clear. An unknown name gives NULL.
+
+```sql
+SELECT kind_code('DEFINITION');        -- 240
+SELECT kind_code('COMPUTATION_NODE');  -- 208
+SELECT kind_code('NOT_A_KIND');        -- NULL
 ```
 
 ---
@@ -95,6 +124,24 @@ Check if semantic type is any literal value.
 ```sql
 SELECT * FROM read_ast('file.py')
 WHERE is_literal(semantic_type);
+```
+
+### `is_parser_specific()`
+
+Check if a semantic type is in the `PARSER_SPECIFIC` kind: a node that the universal taxonomy does not classify.
+
+```sql
+SELECT DISTINCT type FROM parse_ast('x = (1, 2)', 'python')
+WHERE is_parser_specific(semantic_type);
+```
+
+### `is_punctuation()`
+
+Check if a semantic type is `PARSER_PUNCTUATION` or `PARSER_DELIMITER`.
+
+```sql
+SELECT type FROM parse_ast('f(a, b)', 'python')
+WHERE is_punctuation(semantic_type);
 ```
 
 ---
@@ -270,6 +317,15 @@ WHERE is_function_definition(semantic_type)
   AND has_body(flags);
 ```
 
+### `binds_name()`
+
+Check if a node introduces a name in its scope: a name definition or a name declaration (`NAME_ROLE` bit 2). A name reference gives `false`.
+
+```sql
+SELECT type, name FROM parse_ast('def f(a): return a', 'python')
+WHERE binds_name(flags);
+```
+
 ### `is_construct()`
 
 Check if a node is a semantic construct (not pure syntax).
@@ -315,6 +371,29 @@ SELECT ast_get_source_numbered('file.py', 10, 13) AS numbered_source;
 --   12:     y = 2
 --   13:     return x + y
 ```
+
+#### `ast_source_of(file_patterns, target_name, language := NULL, kind := NULL)` / `ast_source_of_from(ast_table, files, target_name, kind := NULL)`
+
+Find definitions by name and return each one's source, with line numbers. These are table macros. `kind` filters to `'function'`, `'class'`, `'variable'`, `'module'` or `'type'`.
+
+`ast_source_of` parses `file_patterns` and reads the source from the same files. `ast_source_of_from` takes the name of a parsed AST table, and `files`, which it reads with `read_text()`. Pass the same path or glob that built the table. If a matched file is not in `files`, the macro raises an error. It does not return 0 rows in that case. A table from `parse_ast()` has no file to read, so it also raises an error.
+
+```sql
+SELECT name, definition_kind, start_line, source
+FROM ast_source_of('test/data/python/qualified_names.py', 'validate');
+
+CREATE TEMP TABLE src_ast AS SELECT * FROM read_ast('test/data/python/qualified_names.py');
+SELECT name, definition_kind, start_line
+FROM ast_source_of_from('src_ast', 'test/data/python/qualified_names.py', 'User', kind := 'class');
+```
+
+| Column | Description |
+|--------|-------------|
+| `file_path` | Source file |
+| `name` | Definition name |
+| `definition_kind` | `function`, `class`, `variable`, `module` or `type` |
+| `start_line`, `end_line` | Location |
+| `source` | The definition's lines, each prefixed with its line number |
 
 #### `ast_get_source_line(file_path, line_num)`
 
