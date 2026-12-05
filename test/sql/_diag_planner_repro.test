@@ -28,10 +28,12 @@ CREATE OR REPLACE MACRO repro_anti_join(q) AS TABLE
   WHERE s.type = 'tag_name'
     AND args.node_id IS NULL;
 
+# #202: was count(*) >= 0. `div` is the only tag_name; there is no argument
+# block to exclude anything.
 query I
-SELECT count(*) >= 0 FROM repro_anti_join('div .foo {}');
+SELECT count(*) FROM repro_anti_join('div .foo {}');
 ----
-true
+1
 
 query II
 WITH inputs(q) AS (VALUES ('div {}'), ('span .foo {}'))

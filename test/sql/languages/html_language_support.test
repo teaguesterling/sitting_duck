@@ -32,19 +32,19 @@ true
 # =====================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/html/test.html')
+SELECT COUNT(*) FROM read_ast('test/data/languages/html/test.html')
 WHERE type = 'element';
 ----
-true
+56
 
 # Test 5: HTML tag names
 # ======================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/html/test.html')
+SELECT COUNT(*) FROM read_ast('test/data/languages/html/test.html')
 WHERE type = 'tag_name';
 ----
-true
+111
 
 # Test 6: HTML tree structure validation
 # ======================================

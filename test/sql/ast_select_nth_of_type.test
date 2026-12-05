@@ -1,0 +1,160 @@
+# name: test/sql/ast_select_nth_of_type.test
+# group: [sql]
+
+# Issue #359: :nth-of-type(N), :first-of-type, :last-of-type, and the short
+# form :Nth(N). duckeye selects document blocks through ast_select_from, and
+# "the second table" is table:nth-of-type(2).
+#
+# Before the fix each of these raised 'unknown pseudo-class'.
+#
+# Contract (CSS Selectors Level 4):
+#   - The position counts only the siblings (same parent_id) with the same
+#     `type` column as the node, from 1, in sibling_index order.
+#   - :nth-of-type(An+B) takes the same argument forms as :nth-child (#337):
+#     an integer, odd, even, or An+B.
+#   - :first-of-type is :nth-of-type(1). :last-of-type has no later sibling of
+#     its type. Both take no argument.
+#   - :Nth(N) is the same as :nth-of-type(N). It counts among siblings, not
+#     over the whole match set in document order.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+statement ok
+CREATE TABLE nt AS SELECT * FROM read_ast('test/data/python/selectors/nth_of_type.py');
+
+# Fixture facts: the module's children alternate types, so a sibling's
+# position among all siblings differs from its position among its own type.
+query I
+SELECT string_agg(type || ':' || COALESCE(name, '') || '@' || (sibling_index + 1), ',' ORDER BY node_id)
+FROM nt WHERE parent_id = 0;
+----
+function_definition:f1@1,class_definition:C1@2,function_definition:f2@3,expression_statement:@4,class_definition:C2@5,function_definition:f3@6
+
+# --- :nth-of-type counts siblings of the same type only ---
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', 'function_definition:nth-of-type(2)');
+----
+f2
+
+# Control: :nth-child(2) counts every sibling, so it is C1, not f2.
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', 'function_definition:nth-child(2)');
+----
+NULL
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:nth-of-type(3)');
+----
+f3
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.class:nth-of-type(2)');
+----
+C2
+
+# --- An+B forms, as for :nth-child ---
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:nth-of-type(odd)');
+----
+f1,f3
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:nth-of-type(even)');
+----
+f2
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:nth-of-type(-n+2)');
+----
+f1,f2
+
+# A negative B: the CSS grammar puts an ERROR node inside the argument.
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:nth-of-type(3n-1)');
+----
+f2
+
+# --- :first-of-type and :last-of-type ---
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:first-of-type');
+----
+f1
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:last-of-type');
+----
+f3
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.class:first-of-type');
+----
+C1
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.class:last-of-type');
+----
+C2
+
+# Control: :first-child is f1 only because f1 is the first sibling of all;
+# C1 is the first class but not the first child.
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.class:first-child');
+----
+NULL
+
+# --- :Nth(N) is :nth-of-type(N) ---
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:Nth(2)');
+----
+f2
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:Nth(odd)');
+----
+f1,f3
+
+# --- Inside :not(), and through the path form ---
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:not(:first-of-type)');
+----
+f2,f3
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:not(:nth-of-type(2))');
+----
+f1,f3
+
+query I
+SELECT count(*) FROM ast_select('test/data/python/selectors/nth_of_type.py', '.class:last-of-type');
+----
+1
+
+# --- Arguments that cannot be read raise, never 0 rows ---
+
+statement error
+SELECT * FROM ast_select_from('nt', '.func:nth-of-type(n+)');
+----
+:nth-of-type(
+
+statement error
+SELECT * FROM ast_select_from('nt', '.func:Nth(n+)');
+----
+:Nth(
+
+statement error
+SELECT * FROM ast_select_from('nt', '.func:first-of-type(2)');
+----
+takes no argument
+
+statement error
+SELECT * FROM ast_select_from('nt', '.func:last-of-type(2)');
+----
+takes no argument
