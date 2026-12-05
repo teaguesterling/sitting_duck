@@ -1,0 +1,9 @@
+# #250: a field with arguments is a resolver call; a field without is an access.
+query GetUser($id: ID!) {
+  user(id: $id) {
+    name
+    posts(first: 10) {
+      title
+    }
+  }
+}

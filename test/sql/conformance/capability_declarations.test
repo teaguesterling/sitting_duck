@@ -181,6 +181,7 @@ kind
 language
 name_role
 name_strategy
+named
 native_strategy
 node_type
 semantic_type

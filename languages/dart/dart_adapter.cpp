@@ -167,6 +167,31 @@ string DartAdapter::ExtractNodeName(TSNode node, const string &content) const {
 			}
 			return "";
 		}
+		// #250: a call is a `selector > argument_part`; its callee is the sibling
+		// before it. A member selector (`.method`) names the method; a callee that
+		// is itself a call result (`foo()(5)`) has no single name.
+		if (strcmp(node_type_str, "selector") == 0) {
+			if (!HasDirectChildOfType(node, "argument_part")) {
+				return "";
+			}
+			TSNode callee = ts_node_prev_named_sibling(node);
+			if (ts_node_is_null(callee)) {
+				return "";
+			}
+			const char *callee_type = ts_node_type(callee);
+			if (strcmp(callee_type, "identifier") == 0) {
+				return ExtractNodeText(callee, content);
+			}
+			if (strcmp(callee_type, "selector") == 0 && !HasDirectChildOfType(callee, "argument_part")) {
+				for (const char *member : {"unconditional_assignable_selector", "conditional_assignable_selector"}) {
+					TSNode member_node = FindChildByTypeNode(callee, member);
+					if (!ts_node_is_null(member_node)) {
+						return FindChildByType(member_node, content, "identifier");
+					}
+				}
+			}
+			return "";
+		}
 		return ExtractByStrategy(node, content, config->name_strategy);
 	}
 

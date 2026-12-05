@@ -657,6 +657,9 @@ void PopulateSemanticFieldsTemplated(ASTNode &node, const AdapterType *adapter, 
 		// STRUCTURED FIELDS: Set semantic info in context
 		node.semantic_type = node_config->semantic_type;
 		node.universal_flags = node_config->flags;
+		// #131 / #250: a declaration keys on the type string; refine by parent/child
+		// where the grammar reuses one string for two roles.
+		RefineSemanticTypeByContext<AdapterType>(ts_node, node_is_named, node.semantic_type, node.universal_flags);
 
 		// Mask off language-specific refinement bits for semantic type comparison
 		uint8_t base_semantic = node.semantic_type & 0xFC;
