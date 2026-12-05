@@ -32,7 +32,7 @@ test/data/r/simple.r	899d4858071b560bf4edeae285b22e00
 test/data/ruby/visibility.rb	da50e52eea8f100e89dd92a4554be620
 test/data/rust/simple.rs	46196878b23b68fd3415f54171afb191
 test/data/sql/example.sql	2df030212c661da80c866e9ac003d2f1
-test/data/swift/simple.swift	9d2e455f07586ca77ade459e270eb2a0
+test/data/swift/simple.swift	a89255320c06d9e840101c3ae889579d
 test/data/toml/sample.toml	48b302d0b7b90986caed7d494030ea59
 test/data/tsx/shapes.tsx	396b26d1f198eb6ba909d73e2e3f308c
 test/data/typescript_test.ts	acf959e7567153897267394d7778ac8a

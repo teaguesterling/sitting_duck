@@ -1,0 +1,227 @@
+# name: test/sql/probe_401_swift.test
+# description: TEMPORARY #401 probe, never merged. simple.swift line 331 is now ASCII
+#   ("[x]" : "[ ]", same byte lengths). If every platform gives 4838, the emoji on that
+#   line caused the 4836 (windows_amd64) and 4840 (osx_arm64) counts. probe_401_orig.swift
+#   is the unchanged original: its per-50-line and per-type counts (Linux values) name
+#   where a platform differs.
+# group: [sql]
+
+require sitting_duck
+
+query I
+SELECT count(*) FROM read_ast('test/data/swift/simple.swift', 'swift');
+----
+4838
+
+query I
+SELECT count(*) FROM read_ast('test/data/swift/probe_401_orig.swift', 'swift');
+----
+4838
+
+query II
+SELECT (start_line - 1) // 50 * 50 + 1 AS b, count(*) FROM read_ast('test/data/swift/probe_401_orig.swift', 'swift') GROUP BY b ORDER BY b;
+----
+1	290
+51	370
+101	355
+151	343
+201	379
+251	450
+301	496
+351	476
+401	423
+451	459
+501	536
+551	261
+
+query TI
+SELECT type, count(*) FROM read_ast('test/data/swift/probe_401_orig.swift', 'swift') GROUP BY type ORDER BY type;
+----
+!	2
+"	156
+%	2
+&	1
+(	175
+)	221
+*	7
++	6
++=	1
+,	74
+-=	1
+->	23
+.	129
+...	5
+..<	2
+/	3
+:	165
+<	10
+=	80
+==	2
+>	14
+?	19
+??	3
+@	5
+@escaping	1
+[	23
+\(	46
+]	23
+actor	1
+additive_expression	5
+array_literal	6
+array_type	11
+as	1
+as?	1
+as_expression	1
+as_operator	1
+assignment	22
+associatedtype	1
+associatedtype_declaration	1
+async	8
+attribute	5
+await	4
+await_expression	4
+bang	4
+boolean_literal	6
+call_expression	130
+call_suffix	130
+case	16
+catch_block	4
+catch_keyword	4
+class	3
+class_body	12
+class_declaration	14
+comment	50
+comparison_expression	4
+computed_getter	5
+computed_property	15
+computed_setter	3
+constructor_expression	1
+constructor_suffix	1
+control_transfer_statement	44
+convenience	1
+custom_operator	1
+deinit	1
+deinit_declaration	1
+dictionary_literal	1
+dictionary_type	1
+didSet	1
+didset_clause	1
+directly_assignable_expression	22
+do	3
+do_statement	3
+else	9
+enum	2
+enum_class_body	2
+enum_entry	8
+enum_type_parameters	2
+equality_expression	2
+extension	2
+false	2
+final	1
+for	4
+for_statement	4
+func	29
+function_body	35
+function_declaration	26
+function_type	6
+get	7
+getter_specifier	7
+guard	8
+guard_statement	8
+identifier	2
+if	4
+if_statement	4
+import	2
+import_declaration	2
+in	7
+infix_expression	1
+inheritance_modifier	1
+inheritance_specifier	8
+init	8
+init_declaration	8
+inout	1
+integer_literal	45
+interpolated_expression	46
+lambda_function_type	3
+lambda_function_type_parameters	3
+lambda_literal	13
+lambda_parameter	5
+lazy	1
+let	46
+line_str_text	97
+line_string_literal	78
+member_modifier	2
+modifiers	26
+multiplicative_expression	12
+mutating	5
+mutation_modifier	5
+navigation_expression	104
+navigation_suffix	104
+nil	5
+nil_coalescing_expression	3
+optional_type	8
+override	1
+parameter	39
+parameter_modifier	2
+parameter_modifiers	2
+pattern	96
+postfix_expression	2
+prefix_expression	20
+private	11
+property_behavior_modifier	1
+property_declaration	75
+property_modifier	2
+protocol	2
+protocol_body	2
+protocol_declaration	2
+protocol_function_declaration	3
+protocol_property_declaration	2
+protocol_property_requirements	2
+range_expression	6
+real_literal	12
+return	41
+self	19
+self_expression	19
+set	5
+setter_specifier	3
+simple_identifier	654
+source_file	1
+statements	99
+static	2
+str_escaped_char	11
+struct	6
+subscript	2
+subscript_declaration	2
+super	2
+super_expression	2
+switch	2
+switch_entry	8
+switch_pattern	8
+switch_statement	2
+ternary_expression	3
+throw_keyword	3
+throws	5
+true	4
+try	6
+try_expression	6
+try_operator	6
+tuple_expression	2
+tuple_type	8
+tuple_type_item	13
+type_annotation	47
+type_arguments	4
+type_identifier	165
+type_parameter	7
+type_parameters	6
+user_type	143
+value_argument	132
+value_argument_label	43
+value_arguments	121
+value_binding_pattern	83
+var	37
+visibility_modifier	11
+willSet	1
+willset_clause	1
+willset_didset_block	1
+{	117
+}	117

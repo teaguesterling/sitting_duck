@@ -328,7 +328,7 @@ class TaskManager {
         }
         
         var description: String {
-            let status = isCompleted ? "✅" : "⭕"
+            let status = isCompleted ? "[x]" : "[ ]"
             let due = dueDate.map { " (due: \($0))" } ?? ""
             return "\(status) \(title) [\(priority.description)]\(due)"
         }
