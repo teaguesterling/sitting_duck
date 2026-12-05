@@ -267,9 +267,14 @@ vector<string> ASTFileUtils::GetGlobFiles(ClientContext &context, const string &
 	return result;
 }
 
-string ASTFileUtils::ReadFileToString(FileSystem &fs, const string &path) {
+string ASTFileUtils::ReadFileToString(FileSystem &fs, const string &path, int64_t max_bytes) {
 	auto handle = fs.OpenFile(path, FileFlags::FILE_FLAGS_READ);
 	auto size = fs.GetFileSize(*handle);
+	// Refuse BEFORE allocating, so an oversized file never reaches memory.
+	if (max_bytes > 0 && size > max_bytes) {
+		throw InvalidInputException("Refusing to read '%s': file is %llu bytes, which exceeds max_bytes (%llu)", path,
+		                            static_cast<uint64_t>(size), static_cast<uint64_t>(max_bytes));
+	}
 	string content;
 	content.resize(size);
 	// FileSystem::Read performs a single read() that may return short; loop
