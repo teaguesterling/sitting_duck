@@ -93,8 +93,7 @@ struct ZigNativeExtractor<NativeExtractionStrategy::FUNCTION_WITH_PARAMS> {
 		NativeContext context;
 		try {
 			context.parameters = zig_native_detail::ExtractParameters(node, content);
-			context.signature_type =
-			    zig_native_detail::NodeText(ts_node_child_by_field_name(node, "type", 4), content);
+			context.signature_type = zig_native_detail::NodeText(ts_node_child_by_field_name(node, "type", 4), content);
 		} catch (...) {
 			context.signature_type = "";
 			context.parameters.clear();
