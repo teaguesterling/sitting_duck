@@ -370,9 +370,12 @@ int a	a
 #     function type rather than to the declared function.
 #
 #     This section pinned the outer row at its wrong value, `<e> : char` (the
-#     parameter of the returned `int(char)`). The #324 fix walks to the
-#     function_declarator nearest the name (FindFunctionDeclaratorNode, #360),
-#     so the outer row now reports `a : int`, as the inner row always did.
+#     parameter of the returned `int(char)`). The #324 fix walks, through the
+#     pointer, to the nested function_declarator that holds the declared
+#     function's own list (FindReturnedPointerOwnerDeclarator in
+#     core/include/declarator_walk.hpp; a direct nesting with no pointer is a
+#     macro-named declarator and keeps its own list). So the outer row now
+#     reports `a : int`, as the inner row always did.
 #     The full #324 coverage, with its controls, is in
 #     test/sql/bugs/324_cpp_returned_function_parameters.test.
 #

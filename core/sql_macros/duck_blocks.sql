@@ -77,7 +77,9 @@
 --   The bytes come from ast_source_bytes(file_path), not peek. The tiles are
 --   cut by line numbers only, so any read_ast table works (no source := 'full'
 --   needed), but it must hold each file's root row, and the file must still
---   have the parse's line count; otherwise the macro errors (#89). Two
+--   have the parse's line count; otherwise the macro errors (#89). A table
+--   parsed with source := 'full' (ast_to_blocks always does) is also checked
+--   by byte size (#406). Two
 --   definitions that share a line cannot be split by a whole-line cut: the
 --   line goes to the later one. Not served: parse_ast output (no file to
 --   re-read) and non-UTF-8 files (decode() errors).
@@ -326,14 +328,29 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- record). root_end_line is the parse's line count: tree-sitter's root
         -- ends at EOF, so its end_line is the file's newline count + 1 (measured
         -- on an empty file, a no-trailing-newline file and simple.cpp).
+        -- root_end_byte is the parse's byte size, for the same reason (#406).
+        -- Only a table parsed with source := 'full' has end_byte; the UNION ALL
+        -- BY NAME gives every other table the column, all NULL, so the check
+        -- below falls back to the line count alone.
+        source_roots AS (
+            SELECT file_path, any_value(end_line) AS root_end_line,
+                   any_value(end_byte)::BIGINT AS root_end_byte
+            FROM (SELECT * FROM ast WHERE depth = 0
+                  UNION ALL BY NAME
+                  SELECT NULL::BIGINT AS end_byte WHERE false)
+            GROUP BY file_path
+        ),
         source_files AS (
-            SELECT file_path, cblob, decode(cblob) AS text, root_end_line
-            FROM (SELECT f.file_path, ast_source_bytes(f.file_path) AS cblob, r.root_end_line
-            FROM files f
-            LEFT JOIN (SELECT file_path, any_value(end_line) AS root_end_line
-                       FROM ast WHERE depth = 0
-                       GROUP BY file_path) r ON r.file_path = f.file_path
-            WHERE style = 'source')
+            -- cblob: the bytes as a BLOB, which inlines := 'tree' cuts by
+            -- byte offset.
+            SELECT file_path, cblob, decode(cblob) AS text, octet_length(cblob) AS n_bytes,
+                   root_end_line, root_end_byte
+            FROM (SELECT f.file_path,
+                         ast_source_bytes(f.file_path) AS cblob,
+                         r.root_end_line, r.root_end_byte
+                  FROM files f
+                  LEFT JOIN source_roots r ON r.file_path = f.file_path
+                  WHERE style = 'source')
         ),
         -- Honest failure (#89): no tiles from a partial or stale table. Line
         -- positions are the only link between the definitions and the bytes,
@@ -356,6 +373,15 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     (SELECT min(file_path) FROM source_files
                      WHERE len(string_split(text, chr(10))) <> root_end_line) ||
                     ''' does not have the line count of its parse: the file changed since it '
+                    'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
+                    'which parses and reads in one statement.')
+                -- #406: a change that keeps the line count. Checked only when
+                -- the parse recorded its byte size (source := 'full').
+                WHEN EXISTS (SELECT 1 FROM source_files
+                             WHERE n_bytes <> root_end_byte) THEN error(
+                    'ast_to_blocks: ''' ||
+                    (SELECT min(file_path) FROM source_files WHERE n_bytes <> root_end_byte) ||
+                    ''' does not have the byte size of its parse: the file changed since it '
                     'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
                     'which parses and reads in one statement.')
                 ELSE true
@@ -828,6 +854,8 @@ CREATE OR REPLACE MACRO ast_to_blocks(
     inlines := 'none'
 ) AS TABLE
     WITH __ast_blocks_src AS (
+        -- source := 'full' gives the root its end_byte, so style 'source'
+        -- checks the re-read by byte size and not by line count only (#406).
         SELECT * FROM read_ast(source, language, peek := 'full', source := 'full')
     )
     SELECT * FROM ast_to_blocks_from('__ast_blocks_src',

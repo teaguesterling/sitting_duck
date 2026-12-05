@@ -160,3 +160,77 @@ ORDER BY node_id;
 ----
 3	[{'name': '', 'type': int}]
 8	[{'name': '', 'type': int}]
+
+# #387 item 2. The same nesting as a function PARAMETER. g's rows report g's
+# one parameter; fpp's own rows move with the variable above (the nearest
+# list, `int`), not the `char` of the type fpp finally returns.
+query II
+SELECT node_id, parameters
+FROM parse_ast('void g(int (*(*fpp)(int))(char));', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+3	[{'name': fpp, 'type': 'int (*(*)(int))(char)'}]
+9	[{'name': '', 'type': int}]
+14	[{'name': '', 'type': int}]
+
+# #387 item 3. A calling-convention modifier and a member pointer sit on the
+# path to the declared function, and the walk must cross them:
+#
+#   int (__cdecl *fp(int a))(char)   parenthesized_declarator holds
+#                                    ms_call_modifier BEFORE the
+#                                    pointer_declarator
+#   int (S::*mp(int a))(char)        parenthesized_declarator ->
+#                                    qualified_identifier -> (name)
+#                                    pointer_type_declarator -> mp(int a)
+#
+# On 491a66f the outer rows of both reported the returned type's `char`.
+query III
+SELECT c, node_id, parameters FROM (
+    SELECT 'a-cdecl-decl' c, * FROM parse_ast('int (__cdecl *fp(int a))(char);', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'b-cdecl-def' c, * FROM parse_ast('int (__cdecl *fp(int a))(char) { return 0; }', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'c-memptr-decl' c, * FROM parse_ast('int (S::*mp(int a))(char);', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'd-memptr-def' c, * FROM parse_ast('int (S::*mp(int a))(char) { return 0; }', 'cpp', context := 'native')
+) WHERE type IN ('function_declarator', 'function_definition') ORDER BY c, node_id;
+----
+a-cdecl-decl	3	[{'name': a, 'type': int}]
+a-cdecl-decl	10	[{'name': a, 'type': int}]
+b-cdecl-def	1	[{'name': a, 'type': int}]
+b-cdecl-def	3	[{'name': a, 'type': int}]
+b-cdecl-def	10	[{'name': a, 'type': int}]
+c-memptr-decl	3	[{'name': a, 'type': int}]
+c-memptr-decl	11	[{'name': a, 'type': int}]
+d-memptr-def	1	[{'name': a, 'type': int}]
+d-memptr-def	3	[{'name': a, 'type': int}]
+d-memptr-def	11	[{'name': a, 'type': int}]
+
+# Controls for item 3: the VARIABLE forms declare no function, so their one
+# function_declarator keeps the pointed-to type's `char`.
+query II
+SELECT c, parameters FROM (
+    SELECT 'a-cdecl-var' c, * FROM parse_ast('int (__cdecl *fp)(char);', 'cpp', context := 'native')
+    UNION ALL BY NAME SELECT 'b-memptr-var' c, * FROM parse_ast('int (S::*mp)(char);', 'cpp', context := 'native')
+) WHERE type = 'function_declarator' ORDER BY c;
+----
+a-cdecl-var	[{'name': '', 'type': char}]
+b-memptr-var	[{'name': '', 'type': char}]
+
+# #387 item 1. A DECIDED regression, pinned so that it cannot move unseen.
+# mbedtls wraps member names in a macro: `int (*MBEDTLS_PRIVATE(modp))(...)`.
+# Read as cpp (a .h header given language 'cpp'), that is the same syntax as a
+# member function returning a function pointer with one unnamed parameter of
+# type `modp`, `int (*f(T))(char)`, which #324 rules must report `T`. No exact
+# rule tells them apart, so both rows report [modp]; before #324 (ad33118) the
+# outer row read [mbedtls_mpi *]. 5 rows in mbedtls headers moved so.
+#
+# C is not affected: the C extractor (core/include/c_native_extractors.hpp)
+# does not walk declarators. Measured on 491a66f, read as 'c', every
+# function_declarator row of this member and of `int (*f(T))(char)` reports [].
+query II
+SELECT node_id, parameters
+FROM parse_ast('struct M { int (*MBEDTLS_PRIVATE(modp))(mbedtls_mpi *); };', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+8	[{'name': '', 'type': modp}]
+13	[{'name': '', 'type': modp}]
