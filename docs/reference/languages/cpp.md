@@ -43,8 +43,8 @@ C++ has regular functions, member functions (methods), constructors, destructors
 | `function_definition` | DEFINITION_FUNCTION \| Function::REGULAR | CUSTOM | Function definition: `ReturnType name(params) { body }` |
 | `function_declarator` | DEFINITION_FUNCTION \| Function::REGULAR | FIND_IDENTIFIER | Function declarator (forward declaration): `ReturnType name(params);` |
 | `lambda_expression` | DEFINITION_FUNCTION \| Function::LAMBDA | FIND_ASSIGNMENT_TARGET | Lambda expression: `[captures](params) { body }` |
-| `template_function` | DEFINITION_FUNCTION | FIND_IDENTIFIER | Template function definition |
-| `template_method` | DEFINITION_FUNCTION | FIND_IDENTIFIER | Template method definition |
+| `template_function` | NAME_IDENTIFIER | FIND_IDENTIFIER | Name with explicit template arguments: `twice<int>`, `static_cast<int>` |
+| `template_method` | NAME_IDENTIFIER | FIND_IDENTIFIER | Member name with explicit template arguments: `obj.get<int>` |
 | `preproc_function_def` | DEFINITION_FUNCTION | FIND_IDENTIFIER | Preprocessor function-like macro |
 | `default_method_clause` | DEFINITION_FUNCTION | NONE | Default method clause: `= default` |
 | `delete_method_clause` | DEFINITION_FUNCTION | NONE | Delete method clause: `= delete` |
