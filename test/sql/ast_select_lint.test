@@ -217,6 +217,44 @@ SELECT code, text, start_column, end_column FROM ast_select_lint('.fn#café:not(
 ----
 unsupported-form	A + B	15	20
 
+# --- whitespace around the selector (#402) -----------------------------------
+# Why: the coverage check compares the selector list's extent with the
+# selector minus its leading and trailing whitespace. tree-sitter-css skips
+# only ASCII tab, LF, VT, FF, CR and space. DuckDB's ltrim() and rtrim() also
+# strip U+00A0 and do not strip tab, so either difference made a selector that
+# parses whole "not parse".
+
+# A leading non-breaking space is not whitespace to the grammar: it is part of
+# the type name. The parse covers it, so there is no syntax finding.
+query I
+SELECT count(*) FROM ast_select_lint(chr(160) || 'function_definition');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('function_definition' || chr(160));
+----
+0
+
+# With a language, that name is reported as what it is: a type the grammar
+# does not have.
+query T
+SELECT code FROM ast_select_lint(chr(160) || 'function_definition', language := 'python');
+----
+unknown-node-type
+
+# Each ASCII whitespace character the grammar skips, before and after.
+query I
+SELECT count(*) FROM ast_select_lint(chr(9) || chr(11) || 'function_definition' || chr(10) || chr(12) || chr(13));
+----
+0
+
+# Control: whitespace does not hide a real syntax finding.
+query I
+SELECT count(*) > 0 FROM ast_select_lint(chr(9) || '[name=foo' || chr(10)) WHERE code = 'syntax';
+----
+true
+
 # --- group B: with a language ------------------------------------------------
 
 # unknown-node-type: a warning, because the engine runs it and returns 0 rows.
@@ -358,6 +396,15 @@ CREATE TEMP MACRO mirror_list(path, list) AS TABLE
                regexp_extract(content, '(?s)' || list || '\(name\) AS \(\s*VALUES(.*?)\n\s*\),', 1),
                '''([a-z-]+)''', 1)) AS name
     FROM read_text(path);
+
+# The extraction reads every quoted name, not only lower-case letters and
+# hyphens (#403). A name it skipped would be missing from both sides, and the
+# comparison below would pass without comparing it.
+query I
+SELECT list(name ORDER BY name)
+FROM mirror_list('test/data/selectors/mirror_list_digits.sql', 'known_pseudo_class_names');
+----
+[Upper, first-child, h1, nth-2, snake_case, x-3d]
 
 statement ok
 CREATE TEMP TABLE mirror_pairs AS
