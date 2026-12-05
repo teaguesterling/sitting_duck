@@ -163,10 +163,13 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # fixture test/data/python/macros/source_no_newline.py has 6 definitions (A, m,
 # self, y, f, x; measured with ast_definitions on that file alone). No macro or
 # parser change in #398 touches definitions. 3752 measured on the merged build.
+# 3752 -> 3768 with fix/v121-P3: the #396 fixture test/data/mixed_dead_code/
+# has 16 definitions (app.py 12, file.py 1, pkg/util.js 3; measured with
+# ast_definitions on those files alone). No parser change in that branch.
 query I
 SELECT count(*) FROM corpus_defs WHERE lower(file_path) NOT LIKE '%simple.r';
 ----
-3752
+3768
 
 # No surviving row has a same-name parent that also survived.
 query I
