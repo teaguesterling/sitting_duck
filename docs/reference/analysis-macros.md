@@ -15,14 +15,15 @@ SQL table macros for navigating and analyzing AST structure. Each macro takes ei
 | `ast_in_range(source, start, end)` / `ast_in_range_from(table, start, end)` | Find nodes in a line range |
 | `ast_call_arguments(table, call_node_id)` | Get arguments of a function call |
 | **Relational Operators** | |
-| `ast_has(source, ancestor_type, desc_type, desc_name)` | Ancestors containing a descendant at any depth |
-| `ast_not_has(source, ancestor_type, desc_type, desc_name)` | Ancestors NOT containing a descendant |
-| `ast_inside(source, desc_type, anc_type, anc_name, desc_name)` | Descendants within an ancestor type |
-| `ast_precedes(source, node_type, before_type, before_name)` | Nodes preceding a sibling of given type |
-| `ast_follows(source, node_type, after_type, after_name)` | Nodes following a sibling of given type |
+| `ast_has(source, ancestor_type, desc_type, desc_name)` / `ast_has_from(table, ...)` | Ancestors containing a descendant at any depth |
+| `ast_not_has(source, ancestor_type, desc_type, desc_name)` / `ast_not_has_from(table, ...)` | Ancestors NOT containing a descendant |
+| `ast_inside(source, desc_type, anc_type, anc_name, desc_name)` / `ast_inside_from(table, ...)` | Descendants within an ancestor type |
+| `ast_precedes(source, node_type, before_type, before_name)` / `ast_precedes_from(table, ...)` | Nodes preceding a sibling of given type |
+| `ast_follows(source, node_type, after_type, after_name)` / `ast_follows_from(table, ...)` | Nodes following a sibling of given type |
 | **Definition Helpers** | |
 | `ast_definitions(source)` / `ast_definitions_from(table)` | Get all definitions with metadata |
 | `ast_definition_parent(table)` | Nearest definition ancestor per definition |
+| `ast_resolve_entity(path, name)` | Current line range and qualified name of a named definition |
 | **Scope Analysis** | |
 | `ast_function_scope(table, node_id)` | Function descendants excluding nested functions |
 | `ast_class_members(table, node_id)` | Direct members of a class |
@@ -138,7 +139,36 @@ Works across languages (Python, C++, Java, etc.) by detecting the appropriate ar
 
 ## Relational Operators
 
-These macros use the `descendant_count` range-check for O(1) subtree membership queries. Unlike tree navigation macros that take a table name, these take a source file path or glob and call `read_ast()` internally.
+These macros use the `descendant_count` range-check for O(1) subtree membership queries. Each one has two forms:
+
+- The path form (`ast_has`, ...) takes a file path or glob and calls `read_ast()` itself. It accepts `language :=`.
+- The `_from` form (`ast_has_from`, ...) takes the **name** of a table that already holds a parsed AST. Parse once, then query many times. It has no `language` parameter, because the table carries its own. The other arguments and the output are the same as the path form.
+
+```sql
+CREATE TEMP TABLE rel_ast AS SELECT * FROM parse_ast('
+def check(x):
+    # guard
+    if x:
+        return 1
+    print(x)
+
+def log(x):
+    print(x)
+', 'python');
+
+SELECT name FROM ast_has_from('rel_ast', 'function_definition', 'return_statement');
+-- check
+SELECT name FROM ast_not_has_from('rel_ast', 'function_definition', 'return_statement');
+-- log
+SELECT name, start_line FROM ast_inside_from('rel_ast', 'call', 'function_definition', 'log');
+-- print, 9
+SELECT type, start_line FROM ast_precedes_from('rel_ast', 'comment', 'if_statement');
+-- comment, 3
+SELECT type, start_line FROM ast_follows_from('rel_ast', 'expression_statement', 'if_statement');
+-- expression_statement, 6
+```
+
+The examples below use the path form.
 
 ### `ast_has(source, ancestor_type, descendant_type, descendant_name, language)`
 
@@ -239,6 +269,25 @@ SELECT name, file_path, start_line
 FROM ast_definitions('src/**/*.py')
 WHERE definition_type = 'function';
 ```
+
+### `ast_resolve_entity(path, entity_name, kind := NULL, language := NULL)`
+
+Find a definition by name in a file, and return its current line range. Use it to keep a stored citation (path and name) pointing at the right lines after the file changes. What counts as a definition, and its kind, is what `ast_definitions` returns. `kind` filters to `'function'`, `'class'`, `'variable'`, `'module'`, `'type'` or `'other'`.
+
+```sql
+SELECT name, entity_kind, start_line, end_line, qualified_name
+FROM ast_resolve_entity('test/data/python/qualified_names.py', '__init__');
+-- three rows: User, Account and Account.Settings each have an __init__;
+-- qualified_name tells them apart
+```
+
+| Column | Description |
+|--------|-------------|
+| `name` | Definition name |
+| `entity_kind` | Same values as `definition_type` in `ast_definitions` |
+| `start_line`, `end_line` | Current location |
+| `qualified_name` | Name with its enclosing scopes, such as `C[User] F[__init__]`. Use it when a name occurs more than once |
+| `language`, `file_path` | Source |
 
 ### `ast_definition_parent(table)`
 
