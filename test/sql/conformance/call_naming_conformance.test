@@ -214,9 +214,9 @@ bash	5	0
 c	9	0
 cpp	1	0
 csharp	3	0
-dart	5	0
+dart	6	0
 go	12	0
-graphql	2	0
+graphql	3	0
 java	16	0
 javascript	20	1
 kotlin	7	0
@@ -232,9 +232,10 @@ tsx	7	1
 typescript	1	0
 zig	2	0
 
-# #250 ADDS dart AND graphql, at `dart 5 0` and `graphql 2 0`. Both were
-# `void` in the kit before: no fixture in reach held a call, and no fixture
-# could have, because neither language classified an ordinary call as one.
+# #250 ADDS dart AND graphql, at `dart 6 0` and `graphql 3 0`. Both were
+# `void` in the kit before: the fixtures in reach held calls (5 + 1 dart, 2 + 1
+# graphql, the +1 from unparse_leaf_text/sample.*), but neither language
+# classified an ordinary call as one.
 # dart's call is the `selector` holding an argument_part, named after the
 # callee sibling before it; graphql's is a `field` with an arguments child.
 #

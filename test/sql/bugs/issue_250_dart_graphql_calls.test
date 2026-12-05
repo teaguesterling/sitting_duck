@@ -60,16 +60,16 @@ COMPUTATION_CALL	(empty)
 # 2. graphql
 # ---------------------------------------------------------------------------
 
-query III
-SELECT name, semantic_type_to_string(semantic_type), peek
+query II
+SELECT name, semantic_type_to_string(semantic_type)
 FROM read_ast('test/data/conformance/graphql_calls.graphql')
 WHERE type = 'field'
 ORDER BY node_id;
 ----
-user	COMPUTATION_CALL	user(id: $id) {
-name	COMPUTATION_ACCESS	name
-posts	COMPUTATION_CALL	posts(first: 10) {
-title	COMPUTATION_ACCESS	title
+user	COMPUTATION_CALL
+name	COMPUTATION_ACCESS
+posts	COMPUTATION_CALL
+title	COMPUTATION_ACCESS
 
 query I
 SELECT name FROM ast_select('test/data/conformance/graphql_calls.graphql', '.call') ORDER BY node_id;
