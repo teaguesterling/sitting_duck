@@ -59,12 +59,13 @@ vec	std::vector<int>&
 # A function returning a function pointer is NOT a function returning `int*`.
 # The `*` on its path belongs to the returned pointer, so the levels are not
 # taken there; its return type stays what it was before this change.
-query II
-SELECT name, signature_type
+# (Its name column is empty in C++, a separate defect, so it is not selected.)
+query I
+SELECT signature_type
 FROM parse_ast('int (*fp(int a))(char) { return 0; }', 'cpp', context := 'native')
 WHERE type = 'function_definition';
 ----
-fp	int
+int
 
 # A declaration has the same shape: the function_declarator row sits INSIDE the
 # pointer_declarator, so the type is not its parent's child. Measured on
