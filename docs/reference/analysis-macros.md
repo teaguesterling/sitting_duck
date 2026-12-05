@@ -162,8 +162,8 @@ SELECT name FROM ast_not_has_from('rel_ast', 'function_definition', 'return_stat
 -- log
 SELECT name, start_line FROM ast_inside_from('rel_ast', 'call', 'function_definition', 'log');
 -- print, 9
-SELECT type, start_line FROM ast_precedes_from('rel_ast', 'comment', 'if_statement');
--- comment, 3
+SELECT type, start_line FROM ast_precedes_from('rel_ast', 'if_statement', 'expression_statement');
+-- if_statement, 4
 SELECT type, start_line FROM ast_follows_from('rel_ast', 'expression_statement', 'if_statement');
 -- expression_statement, 6
 ```
