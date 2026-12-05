@@ -1639,10 +1639,10 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 	auto &native_signature_type_validity = CompatFlatValidityMutable<>(CompatStructEntry(native_entries[0]));
 	auto native_annotations_vec = CompatFlatDataMutable<string_t>(CompatStructEntry(native_entries[3]));
 	auto &native_annotations_validity = CompatFlatValidityMutable<>(CompatStructEntry(native_entries[3]));
-
-	// Get ListVectors for separate processing - TODO: restore when implementing parameter/modifier arrays
-	// auto &parameters_list_vector = CompatStructEntry(native_entries[1]);
-	// auto &modifiers_list_vector = CompatStructEntry(native_entries[2]);
+	// parameters and modifiers are LISTs; written via SetValue, like qualified_name.
+	auto &native_parameters_vec = CompatStructEntry(native_entries[1]);
+	auto &native_modifiers_vec = CompatStructEntry(native_entries[2]);
+	auto parameter_type = ListType::GetChildType(native_parameters_vec.GetType());
 
 	// Process all collected rows - populate basic fields first
 	for (idx_t i = 0; i < collected_rows.size(); i++) {
@@ -1706,9 +1706,34 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 			} else {
 				native_annotations_validity.SetInvalid(row_idx);
 			}
+
+			// Every LIST row must be written: an unwritten list_entry_t holds garbage offset
+			// and length, and hashing it crashed EXCEPT ALL (#416).
+			vector<Value> parameter_values;
+			for (const auto &param : row_data.parameters) {
+				parameter_values.push_back(Value::STRUCT({{"name", Value(param.name)},
+				                                          {"type", Value(param.type)},
+				                                          {"default_value", Value(param.default_value)},
+				                                          {"is_optional", Value::BOOLEAN(param.is_optional)},
+				                                          {"is_variadic", Value::BOOLEAN(param.is_variadic)},
+				                                          {"annotations", Value(param.annotations)}}));
+			}
+			native_parameters_vec.SetValue(row_idx, Value::LIST(parameter_type, std::move(parameter_values)));
+
+			vector<Value> modifier_values;
+			for (const auto &modifier : row_data.modifiers) {
+				modifier_values.push_back(Value(modifier));
+			}
+			native_modifiers_vec.SetValue(row_idx, Value::LIST(LogicalType::VARCHAR, std::move(modifier_values)));
 		} else {
-			// No native context extracted - set entire native context to NULL
+			// No native context extracted: the native STRUCT is NULL, and so is each child.
+			// DuckDB reads a child directly (struct_extract, hashing), so a child left
+			// valid under a NULL parent exposes uninitialised data (#416).
 			native_validity.SetInvalid(row_idx);
+			native_signature_type_validity.SetInvalid(row_idx);
+			native_annotations_validity.SetInvalid(row_idx);
+			native_parameters_vec.SetValue(row_idx, Value(native_parameters_vec.GetType()));
+			native_modifiers_vec.SetValue(row_idx, Value(native_modifiers_vec.GetType()));
 		}
 
 		// Peek field
@@ -1719,10 +1744,6 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 			peek_validity.SetInvalid(row_idx);
 		}
 	}
-
-	// PASS 3: ListVector processing for native context (parameters and modifiers)
-	// For now, skip complex ListVector processing - focus on basic native fields first
-	// TODO: Implement proper ListVector handling for parameters and modifiers once basic extraction is working
 
 	output_index += collected_rows.size();
 }
