@@ -1,0 +1,40 @@
+# name: test/sql/bugs/issue_396_dead_code_mixed_languages.test
+# description: #396 — ast_dead_code over a mixed py+js list reports the JS definitions too
+# group: [bugs]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# Before #385 (the #380 fix), identifier_refs joined an identifier to its
+# parent on node_id alone. node_id restarts at 0 in each file, so the name
+# identifier of the JS function `dead` found a Python node with the same id as
+# its "parent". That node is not a definition, so `dead` counted as a reference
+# to itself, and the JS dead function vanished from a mixed-language call.
+# Measured on a pre-#385 build: 0 javascript rows for this fixture.
+#
+# Intent: adding files of another language to the list does not hide a dead
+# definition. A definition is still matched by NAME across files (deliberate,
+# see tree_analysis.sql), so this fixture has no name shared between files.
+# ---------------------------------------------------------------------------
+
+# The JS-only call finds `dead`
+query TT
+SELECT name, language FROM ast_dead_code('test/data/mixed_dead_code/pkg/util.js');
+----
+dead	javascript
+
+# The mixed call finds it too, beside the Python rows
+query TT
+SELECT name, language
+FROM ast_dead_code(['test/data/mixed_dead_code/*.py', 'test/data/mixed_dead_code/pkg/*.js'])
+ORDER BY language, name;
+----
+dead	javascript
+Thing	python
+f	python
+is_ok	python
+method	python
+unused_helper	python

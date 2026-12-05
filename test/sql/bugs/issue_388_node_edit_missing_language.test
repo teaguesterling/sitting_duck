@@ -1,0 +1,41 @@
+# name: test/sql/bugs/issue_388_node_edit_missing_language.test
+# description: #388 — ast_node_edit on a node without `language` names that field and tracker/bugs/043
+# group: [bugs]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# ast_node_edit reads node.language to refuse duckdb-adapter nodes (#381,
+# tracker/bugs/043). A STRUCT without that field failed at bind time with
+# DuckDB's own message, whose "Candidate Entries" hint pointed at another key
+# (end_line). Intent: the caller learns that `language` is missing, and why
+# ast_node_edit needs it.
+# ---------------------------------------------------------------------------
+
+statement error
+SELECT ast_node_edit({file_path: 'f.py', start_line: 1, start_column: 1, end_line: 1, end_column: 2}, 'replace', 'x');
+----
+<REGEX>:.*ast_node_edit: the node has no language field.*tracker/bugs/043.*
+
+# A language field that is present but NULL is not "missing": the edit is built
+query TIIIITT
+SELECT unnest(ast_node_edit({file_path: 'f.py', start_line: 1, start_column: 1, end_line: 1, end_column: 2, language: NULL}, 'replace', 'x'));
+----
+f.py	1	1	1	2	replace	x
+
+# A full read_ast row still works (the documented call shape)
+query I
+SELECT count(*) > 0
+FROM (SELECT ast_node_edit(r, 'replace', 'x') AS e
+      FROM read_ast('test/data/mixed_dead_code/file.py', source := 'full') r);
+----
+true
+
+# The duckdb guard (#381) is unchanged
+statement error
+SELECT ast_node_edit({file_path: 'f.sql', start_line: 1, start_column: 1, end_line: 1, end_column: 2, language: 'duckdb'}, 'replace', 'x');
+----
+ast_node_edit: the node was parsed by the duckdb adapter
