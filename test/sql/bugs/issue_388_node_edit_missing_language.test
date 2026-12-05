@@ -39,3 +39,20 @@ statement error
 SELECT ast_node_edit({file_path: 'f.sql', start_line: 1, start_column: 1, end_line: 1, end_column: 2, language: 'duckdb'}, 'replace', 'x');
 ----
 ast_node_edit: the node was parsed by the duckdb adapter
+
+# ---------------------------------------------------------------------------
+# STRUCT keys match without case in DuckDB, so a "Language" key built the
+# edit before #388. The missing-field check must not refuse it (review of
+# #410, finding 4). read_ast rows use lower case; a hand-built STRUCT may not.
+# ---------------------------------------------------------------------------
+
+query TIIIITT
+SELECT unnest(ast_node_edit({file_path: 'f.py', start_line: 1, start_column: 1, end_line: 1, end_column: 2, "Language": 'python'}, 'replace', 'x'));
+----
+f.py	1	1	1	2	replace	x
+
+# The duckdb guard still reads a key in other case
+statement error
+SELECT ast_node_edit({file_path: 'f.sql', start_line: 1, start_column: 1, end_line: 1, end_column: 2, "LANGUAGE": 'duckdb'}, 'replace', 'x');
+----
+ast_node_edit: the node was parsed by the duckdb adapter
