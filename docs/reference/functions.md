@@ -127,6 +127,14 @@ SELECT * FROM read_ast(
 );
 ```
 
+### `read_ast_flat()`
+
+`read_ast_flat` is an alias of `read_ast`. It has the same signatures, parameters and output.
+
+```sql
+SELECT count(*) FROM read_ast_flat('test/data/python/qualified_names.py');
+```
+
 ---
 
 ## `parse_ast()`
@@ -169,6 +177,14 @@ class MyClass:
         pass
 ', 'python')
 WHERE type = 'function_definition';
+```
+
+### `parse_ast_flat()`
+
+`parse_ast_flat` is an alias of `parse_ast`. It has the same signature, parameters and output.
+
+```sql
+SELECT type, name FROM parse_ast_flat('def hello(): pass', 'python') WHERE name = 'hello';
 ```
 
 ---
@@ -479,6 +495,16 @@ so they have no `FunctionDescription` for `duckdb_functions()` to report and the
 `categories` filter cannot see them. They are documented on this page and are
 callable; they are not yet self-describing. That coverage grows as a
 `-- <name>: <summary>` banner is written beside each one (#170).
+
+### Internal functions
+
+These functions are registered and callable, but they are not part of the supported API. They can change or go away in any release. Do not build on them.
+
+| Function | Why it is internal |
+|----------|--------------------|
+| `read_ast_hierarchical`, `read_ast_hierarchical_new`, `parse_ast_hierarchical` | Older nested-STRUCT output schema. Use `read_ast` / `parse_ast`. `read_ast_hierarchical_new` is migration residue (#203). |
+| `ast_pattern_list` | Parses a pattern for `ast_match`. To inspect a pattern, use `ast_pattern` ([Pattern Matching](pattern-matching.md#inspecting-patterns)). |
+| `is_pattern_wildcard`, `wildcard_capture_name`, `parse_html_wildcard`, `pattern_has_variadic`, `pattern_has_recursive` | Wildcard parsing steps inside `ast_match`. |
 
 ---
 

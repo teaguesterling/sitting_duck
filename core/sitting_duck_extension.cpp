@@ -26,6 +26,7 @@ void RegisterASTSQLMacros(ExtensionLoader &loader);
 void RegisterASTSupportedLanguagesFunction(ExtensionLoader &loader);
 void RegisterASTSemanticAliasesFunction(ExtensionLoader &loader);
 void RegisterASTTypeMapFunction(ExtensionLoader &loader);
+void RegisterASTGrammarNodeTypesFunction(ExtensionLoader &loader);
 void RegisterLanguageRegistrationFunction(ExtensionLoader &loader);
 void RegisterUnparseRulesFunction(ExtensionLoader &loader);
 void RegisterASTSourceBytesFunction(ExtensionLoader &loader);
@@ -105,6 +106,10 @@ static void LoadInternal(ExtensionLoader &loader) {
 	// Register ast_source_bytes() -- the per-row byte substrate the byte-exact
 	// unparse splice needs (read_blob() cannot take a per-row path).
 	RegisterASTSourceBytesFunction(loader);
+
+	// Register ast_grammar_node_types() -- the grammar's own type list, for the
+	// selector linter (tracker/features/060).
+	RegisterASTGrammarNodeTypesFunction(loader);
 
 	// Register SQL macros for natural AST querying (depends on functions above)
 	RegisterASTSQLMacros(loader);

@@ -1,0 +1,435 @@
+# name: test/sql/ast_select_lint.test
+# description: ast_select_lint(selector, language) reports what is wrong with a selector before it runs (tracker/features/060)
+# group: [sql]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# Why: ast_select treats a node type that no node has as "no match" (#313).
+# That is right for a true negative and wrong for a typo, and the engine cannot
+# tell them apart at query time. The linter is the separate check: it parses
+# the selector with the same css grammar as the engine and reports each
+# finding as a row. Zero rows means "no finding", not "valid".
+#
+# Columns: severity, code, message, item_index, item, text, start_column,
+# end_column. Columns are 1-based and half-open byte offsets in the selector
+# string, as parse_ast gives them.
+# ---------------------------------------------------------------------------
+
+# --- interface ---------------------------------------------------------------
+
+query II
+SELECT column_name, column_type
+FROM (DESCRIBE SELECT * FROM ast_select_lint('a'))
+----
+severity	VARCHAR
+code	VARCHAR
+message	VARCHAR
+item_index	INTEGER
+item	VARCHAR
+text	VARCHAR
+start_column	INTEGER
+end_column	INTEGER
+
+# A clean selector gives zero rows, with and without a language.
+query I
+SELECT count(*) FROM ast_select_lint('function_definition:has(return_statement)', language := 'python');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('function_definition, .class#Foo');
+----
+0
+
+# --- group A: no language needed ---------------------------------------------
+
+# syntax: an ERROR node, a MISSING token, or text the parse does not cover.
+query I
+SELECT count(*) > 0 FROM ast_select_lint('module > :has(') WHERE code = 'syntax' AND severity = 'error';
+----
+true
+
+query I
+SELECT count(*) > 0 FROM ast_select_lint('[name=foo') WHERE code = 'syntax' AND severity = 'error';
+----
+true
+
+query I
+SELECT count(*) > 0 FROM ast_select_lint('::') WHERE code = 'syntax' AND severity = 'error';
+----
+true
+
+# unknown-pseudo-class: the finding carries the name and its columns.
+query TTITTII
+SELECT severity, code, item_index, item, text, start_column, end_column
+FROM ast_select_lint('function_definition:zzz');
+----
+error	unknown-pseudo-class	1	function_definition:zzz	zzz	21	24
+
+# The message quotes the offending text.
+query I
+SELECT message LIKE '%":zzz"%' FROM ast_select_lint('function_definition:zzz');
+----
+true
+
+# :scope is retired (#184): the engine refuses it, so the linter does too.
+query TT
+SELECT code, text FROM ast_select_lint('.fn:scope');
+----
+unknown-pseudo-class	scope
+
+# unknown-pseudo-element
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.call::zzz');
+----
+unknown-pseudo-element	zzz	8	11
+
+# unknown-attribute
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.func[zzz=1]');
+----
+unknown-attribute	zzz	7	10
+
+# unknown-class-alias
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.frobnicate');
+----
+unknown-class-alias	frobnicate	2	12
+
+# A full semantic type name is a valid class (the engine accepts it).
+query I
+SELECT count(*) FROM ast_select_lint('.DEFINITION_FUNCTION');
+----
+0
+
+# unsupported-form: each form the engine refuses today.
+# A combinator chain of more than two steps (#127).
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('a b c');
+----
+unsupported-form	a b c	1	6
+
+# A combinator inside :not() (#330).
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.fn:not(A + B)');
+----
+unsupported-form	A + B	9	14
+
+# An attribute filter inside :has() (#89).
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.fn:has([name=x])');
+----
+unsupported-form	[name=x]	9	17
+
+# An :nth-child() argument that is not An+B (#337).
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('li:nth-child(2x)');
+----
+unsupported-form	2x	14	16
+
+# A word argument does not parse at all; the engine calls it malformed, and
+# the linter reports one syntax finding, not one per ERROR node.
+query TT
+SELECT code, text FROM ast_select_lint('li:nth-child(foo)');
+----
+syntax	:nth-child(foo)
+
+# An+B arguments are fine, a negative B included (the grammar puts an ERROR
+# node inside the argument; the engine reads the argument as text).
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-child(2n+1)');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-child(3n-1)');
+----
+0
+
+# A selector argument to :calls() (#191).
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.fn:calls(.fn#execute)');
+----
+unsupported-form	.fn#execute	11	22
+
+# A selector-list item that is not a type, .class or #id (#330).
+query TITTII
+SELECT code, item_index, item, text, start_column, end_column FROM ast_select_lint('a, b:has(c)');
+----
+unsupported-form	2	b:has(c)	b:has(c)	4	12
+
+# All findings come at once, not only the first.
+query TT
+SELECT code, text FROM ast_select_lint('.frobnicate:zzz') ORDER BY start_column;
+----
+unknown-class-alias	frobnicate
+unknown-pseudo-class	zzz
+
+# --- non-ASCII selectors -----------------------------------------------------
+# Why: parse_ast gives byte offsets, and DuckDB's length() and substr() count
+# characters. A check that mixes the two calls every selector with a
+# multi-byte character "does not parse" (review of #399, F1), and the engine
+# runs that selector without complaint.
+
+# A multi-byte character at the end of the selector.
+query I
+SELECT count(*) FROM ast_select_lint('.fn#café', language := 'python');
+----
+0
+
+# Three-byte characters inside a quoted attribute value, before the closing
+# bracket.
+query I
+SELECT count(*) FROM ast_select_lint('.fn[name="日本"]', language := 'python');
+----
+0
+
+# Unquoted, the same value does not parse: tree-sitter-css takes no CJK in a
+# bare value, and ast_select refuses the selector as malformed. So this
+# syntax finding is true, not a byte-offset error.
+query TT
+SELECT code, text FROM ast_select_lint('.fn[name=日本]');
+----
+syntax	=日本
+
+# A real finding after a multi-byte character is the only row, and its item
+# and text are whole. Columns count bytes: `é` takes two, so `zzz` starts at 13.
+query TTITTII
+SELECT severity, code, item_index, item, text, start_column, end_column
+FROM ast_select_lint('.fn#café > zzz', language := 'python');
+----
+warning	unknown-node-type	1	.fn#café > zzz	zzz	13	16
+
+# The text of a node is cut from the selector by its bytes. Cut by characters,
+# every item and text after `é` starts one character late.
+query TITTII
+SELECT code, item_index, item, text, start_column, end_column
+FROM ast_select_lint('.fn#café, zzz', language := 'python');
+----
+unknown-node-type	2	zzz	zzz	12	15
+
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('.fn#café:not(A + B)');
+----
+unsupported-form	A + B	15	20
+
+# --- group B: with a language ------------------------------------------------
+
+# unknown-node-type: a warning, because the engine runs it and returns 0 rows.
+query TTITTII
+SELECT severity, code, item_index, item, text, start_column, end_column
+FROM ast_select_lint('function_defintion', language := 'python');
+----
+warning	unknown-node-type	1	function_defintion	function_defintion	1	19
+
+# language := NULL skips group B: the same selector has no finding.
+query I
+SELECT count(*) FROM ast_select_lint('function_defintion');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('function_defintion', language := NULL);
+----
+0
+
+# A type inside :has() is a type too.
+query TTII
+SELECT code, text, start_column, end_column
+FROM ast_select_lint('function_definition:has(zzz)', language := 'python');
+----
+unknown-node-type	zzz	25	28
+
+# not-of-unknown: an unknown type under :not() excludes nothing.
+query TTII
+SELECT code, text, start_column, end_column
+FROM ast_select_lint('function_definition:not(zzz)', language := 'python')
+ORDER BY code;
+----
+not-of-unknown	zzz	25	28
+unknown-node-type	zzz	25	28
+
+# Every selector position of #313 is checked: a combinator step, and the
+# arguments of :precedes() and :in-scope().
+query TTI
+SELECT code, text, start_column
+FROM ast_select_lint('function_definition:precedes(function_defintion)', language := 'python');
+----
+unknown-node-type	function_defintion	30
+
+query TT
+SELECT code, text FROM ast_select_lint('module > zzz', language := 'python');
+----
+unknown-node-type	zzz
+
+query TT
+SELECT code, text FROM ast_select_lint('identifier:in-scope(zzz)', language := 'python');
+----
+unknown-node-type	zzz
+
+# The keyword argument of :is-scope() is not a type.
+query I
+SELECT count(*) FROM ast_select_lint('.fn:is-scope(function)', language := 'python');
+----
+0
+
+# The item of a selector list that holds the finding.
+query ITTII
+SELECT item_index, item, text, start_column, end_column
+FROM ast_select_lint('function_definition, zzz', language := 'python');
+----
+2	zzz	zzz	22	25
+
+# Aliases resolve as in read_ast.
+query I
+SELECT count(*) FROM ast_select_lint('function_defintion', language := 'py');
+----
+1
+
+# Names are not types: the argument of :calls() and a ::pseudo-element.
+query I
+SELECT count(*) FROM ast_select_lint('.fn:calls(execute)', language := 'python');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('.call::parent', language := 'python');
+----
+0
+
+# HTML: an element matches by its tag, and a tag is not a grammar symbol.
+query I
+SELECT count(*) FROM ast_select_lint('section#w', language := 'html');
+----
+0
+
+# duckdb has no tree-sitter grammar: one info row says the types were not
+# checked. This finding kind has no offending text, so its item and column
+# columns are NULL.
+query TTITTII
+SELECT severity, code, item_index, item, text, start_column, end_column
+FROM ast_select_lint('select_nod', language := 'duckdb');
+----
+info	no-type-list	NULL	NULL	NULL	NULL	NULL
+
+# Group A still runs for duckdb.
+query T
+SELECT code FROM ast_select_lint('.frobnicate', language := 'duckdb') ORDER BY code;
+----
+no-type-list
+unknown-class-alias
+
+# class-alias-empty: a .class alias that maps to no type of the language.
+# css (the stylesheet language) defines no function type, so .fn matches nothing.
+query TTTII
+SELECT severity, code, text, start_column, end_column
+FROM ast_select_lint('.fn', language := 'css');
+----
+warning	class-alias-empty	fn	2	4
+
+query I
+SELECT count(*) FROM ast_select_lint('.fn', language := 'python');
+----
+0
+
+# The type map is read for the language an alias names (py is python, which
+# maps no type to EXPORT).
+query T
+SELECT code FROM ast_select_lint('.export', language := 'py');
+----
+class-alias-empty
+
+# --- MIRROR guard (review of #399, F2) ----------------------------------------
+# Why: the linter copies three name lists from the engine
+# (css_selector_lint.sql, MIRROR). If the engine learns a name and the copy
+# does not, the linter calls a valid selector an error. The lists are CTE
+# literals inside the macros, so no query can read them from the macros. This
+# guard reads them from the two source files instead and compares them, name
+# for name, in both directions. A name added to one file only fails here.
+# The tests run from the repository root, as the test/data paths do.
+
+statement ok
+CREATE TEMP MACRO mirror_list(path, list) AS TABLE
+    SELECT unnest(regexp_extract_all(
+               regexp_extract(content, '(?s)' || list || '\(name\) AS \(\s*VALUES(.*?)\n\s*\),', 1),
+               '''([a-z-]+)''', 1)) AS name
+    FROM read_text(path);
+
+statement ok
+CREATE TEMP TABLE mirror_pairs AS
+SELECT l.list,
+       (SELECT list(name ORDER BY name) FROM mirror_list('core/sql_macros/css_selectors.sql', l.list)) AS engine,
+       (SELECT list(name ORDER BY name) FROM mirror_list('core/sql_macros/css_selector_lint.sql', l.list)) AS linter
+FROM (VALUES ('known_pseudo_class_names'), ('known_pseudo_element_names'),
+             ('known_attribute_names')) l(list);
+
+# The extraction found each list in both files: an empty list would make the
+# comparison below pass with nothing compared. The counts are pinned on
+# purpose: a name added to both lists fails here too, so that the selectors
+# below that write out every name get the new name as well.
+query TII
+SELECT list, len(engine), len(linter) FROM mirror_pairs ORDER BY list;
+----
+known_attribute_names	13	13
+known_pseudo_class_names	32	32
+known_pseudo_element_names	9	9
+
+# Name for name, in both directions.
+query TTT
+SELECT list, list_filter(engine, lambda n: NOT list_contains(linter, n)) AS engine_only,
+             list_filter(linter, lambda n: NOT list_contains(engine, n)) AS linter_only
+FROM mirror_pairs
+WHERE engine <> linter;
+----
+
+# The linter uses its copies: a selector that writes every known name gives
+# no unknown-* finding. parse_ast needs a constant selector, so each list is
+# written out here, one selector per list.
+query I
+SELECT count(*) FROM ast_select_lint(
+    '.fn:first-child:last-child:nth-child:empty:root:named:syntax:definition:reference'
+    ':declaration:async:static:abstract:const:public:private:protected:decorated:typed'
+    ':void:variadic:calls:called-by:is-called:is-referenced:exported:match:contains'
+    ':is-scope:in-scope:precedes:follows')
+WHERE code LIKE 'unknown-%';
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint(
+    '.call::parent, .call::parent-definition, .call::scope, .call::next-sibling,'
+    ' .call::prev-sibling, .call::previous-sibling, .call::callers, .call::callees,'
+    ' .call::call-sites')
+WHERE code LIKE 'unknown-%';
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint(
+    '.fn[name][type][language][semantic][modifier][annotation][qualified][signature]'
+    '[params][peek][receiver][file][line]')
+WHERE code LIKE 'unknown-%';
+----
+0
+
+# Controls: the same three shapes with one unknown name give exactly that
+# finding, so the zero counts above come from the name check and not from a
+# shape the check never reaches.
+query T
+SELECT text FROM ast_select_lint('.fn:first-child:zzz:follows') WHERE code LIKE 'unknown-%';
+----
+zzz
+
+query T
+SELECT text FROM ast_select_lint('.call::parent, .call::zzz, .call::call-sites') WHERE code LIKE 'unknown-%';
+----
+zzz
+
+query T
+SELECT text FROM ast_select_lint('.fn[name][zzz][line]') WHERE code LIKE 'unknown-%';
+----
+zzz

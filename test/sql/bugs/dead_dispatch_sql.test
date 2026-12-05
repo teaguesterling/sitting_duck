@@ -32,6 +32,21 @@ ORDER BY node_id;
 upper	FUNCTION	[{'name': a, 'type': ''}, {'name': 1, 'type': ''}]
 count	FUNCTION	[{'name': *, 'type': ''}]
 
+# #404: the grammar puts DISTINCT (keyword_distinct), an aggregate's ORDER BY
+# (order_by) and a FILTER clause (filter_expression) beside the arguments, as
+# direct children of the invocation. They are clauses, not arguments. Measured
+# on 37515a0: [DISTINCT, x], [x, ',', ORDER BY i], [x, FILTER (WHERE g)].
+query II
+SELECT name, parameters
+FROM parse_ast($$SELECT count(DISTINCT x), string_agg(x, ',' ORDER BY i), sum(x) FILTER (WHERE g), f(a, 1) FROM t$$, 'sql', context := 'native')
+WHERE type = 'invocation'
+ORDER BY node_id;
+----
+count	[{'name': x, 'type': ''}]
+string_agg	[{'name': x, 'type': ''}, {'name': '\',\'', 'type': ''}]
+sum	[{'name': x, 'type': ''}]
+f	[{'name': a, 'type': ''}, {'name': 1, 'type': ''}]
+
 # AND and OR are LOGICAL, and they are operators, not operands.
 query II
 SELECT parameters, modifiers
@@ -68,6 +83,18 @@ ORDER BY node_id;
 TRUE	[BOOLEAN]
 FALSE	[BOOLEAN]
 NULL	[GENERIC]
+
+# #404: a signed number is a NUMBER and an escape string (E'...') is a STRING.
+# The kind was read from the first character, so all three were GENERIC on 37515a0.
+query II
+SELECT name, modifiers
+FROM parse_ast($$SELECT -1, +3, E'x'$$, 'sql', context := 'native')
+WHERE type = 'literal'
+ORDER BY node_id;
+----
+-1	[NUMBER]
++3	[NUMBER]
+E'x'	[STRING]
 
 # A TEXT column reports its type. ExtractColumnType matched a `text` node, which
 # the grammar never emits: TEXT is a bare keyword_text, where INT and VARCHAR

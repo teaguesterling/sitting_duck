@@ -290,6 +290,50 @@ ast_selector_for(source, target_file, target_node_id)
 
 Candidates use the node's semantic class or type with its name, the call receiver, the nearest named enclosing function or class, and as a fallback its location (`[file$=…][line=…]`). Names that are not plain identifiers cannot be written as `#name` and are left out. A node that is not in the table raises an error.
 
+### `ast_select_lint` — Check a Selector Before It Runs
+
+`ast_select` does not check a node type against the grammar: a type that no node has matches nothing ([node type selectors](node-type-selectors.md#a-node-type-that-does-not-exist-matches-nothing)). So a typo looks like a true negative. `ast_select_lint` checks the selector itself, with no source, and returns one row per finding. It parses the selector with the same css grammar as the engine. It never changes what `ast_select` returns.
+
+```sql
+ast_select_lint(selector, language := NULL)
+```
+
+```sql
+SELECT severity, code, text, start_column, end_column
+FROM ast_select_lint('function_definition:not(function_defintion)', language := 'python');
+-- warning  not-of-unknown     function_defintion  25  43
+-- warning  unknown-node-type  function_defintion  25  43
+```
+
+**Zero rows means "no finding", not "valid".** The linter runs only the checks below.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `severity` | VARCHAR | `error`: `ast_select` refuses the selector. `warning`: it runs, but probably not as meant. `info`: a check did not run, and why |
+| `code` | VARCHAR | A stable id, from the table below |
+| `message` | VARCHAR | One sentence, with the offending text quoted |
+| `item_index` | INTEGER | Which item of a selector list (`A, B`) holds the finding, from 1 |
+| `item` | VARCHAR | The text of that item |
+| `text` | VARCHAR | The offending text, for example `zzz` in `:has(zzz)` |
+| `start_column`, `end_column` | INTEGER | Where `text` is in the selector string, as byte offsets: 1-based, end exclusive, as `parse_ast(..., source := 'full')` gives them. They count bytes, not characters: in `.fn#café > zzz`, `zzz` starts at 13, not 12 |
+
+| Code | Severity | Needs `language` | Finds |
+|------|----------|:---:|-------|
+| `syntax` | error | | The selector does not parse |
+| `unknown-pseudo-class` | error | | A `:name` the engine does not know, and no `ast_selector_predicate_name` macro exists. `:scope` is retired |
+| `unknown-pseudo-element` | error | | A `::name` the engine does not know |
+| `unknown-attribute` | error | | An `[attribute]` the engine does not know |
+| `unknown-class-alias` | error | | A `.class` that is neither an alias in `ast_semantic_aliases()` nor a semantic type name |
+| `unsupported-form` | error | | A form the engine refuses: a combinator chain of more than two steps, an attribute or combinator in `:not()`, an attribute, pseudo-class or combinator in `:has()`, an `:nth-child()` argument that is not An+B, a selector as the argument of `:calls()` or `:called-by()`, a selector-list item that is not a type, `.class` or `#id` |
+| `unknown-node-type` | warning | yes | A type that the language's grammar does not define (`ast_grammar_node_types(language)`) |
+| `not-of-unknown` | warning | yes | That unknown type is a `:not()` argument, so the `:not()` excludes nothing |
+| `class-alias-empty` | warning | yes | A `.class` that maps to no type of the language in `ast_type_map` |
+| `no-type-list` | info | yes | The language has no grammar type list (`duckdb` wraps DuckDB's own parser), so types were not checked. Its item and column columns are NULL |
+
+With `language := NULL`, only the checks with no language run. The language takes the same names and aliases as `read_ast`. For `html`, a type is not checked, because an element matches by its tag. The `:calls()` and `:called-by()` arguments and `::pseudo-element` names are names, not types, and are not checked as types.
+
+`selector` and `language` must be constants: the linter calls `parse_ast`, a table function.
+
 ### Multi-Rule Dispatch (not available yet)
 
 > **Not available.** Both macros raise an error that names the cause. They run `ast_select` once per rule through a `LATERAL` join, and DuckDB cannot bind a column-valued selector there (duckdb/duckdb#21890). Call `ast_select` once per rule instead. For rules whose selectors are plain type, `.class` or `#id` items, one selector list (`'A, B'`) answers them in one call (issue #330). The section below describes the intended shape.

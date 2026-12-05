@@ -582,6 +582,13 @@ ast_not_has(source, ancestor_type, descendant_type, descendant_name := NULL, lan
 ast_inside(source, descendant_type, ancestor_type, ancestor_name := NULL, descendant_name := NULL, language := NULL)
 ast_precedes(source, node_type, before_type, before_name := NULL, language := NULL)
 ast_follows(source, node_type, after_type, after_name := NULL, language := NULL)
+
+-- The same operators over a table you already parsed: pass the table NAME.
+ast_has_from(ast_table, ancestor_type, descendant_type, descendant_name := NULL)
+ast_not_has_from(ast_table, ancestor_type, descendant_type, descendant_name := NULL)
+ast_inside_from(ast_table, descendant_type, ancestor_type, ancestor_name := NULL, descendant_name := NULL)
+ast_precedes_from(ast_table, node_type, before_type, before_name := NULL)
+ast_follows_from(ast_table, node_type, after_type, after_name := NULL)
 ```
 
 ### Wildcard Quick Reference

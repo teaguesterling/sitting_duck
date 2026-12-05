@@ -58,7 +58,12 @@ def test_manifest_matches_tree():
     assert set(named) == on_disk, (
         f"only in manifest: {sorted(set(named) - on_disk)}; "
         f"only on disk: {sorted(on_disk - set(named))}")
-    assert len(named) == 14, f"expected 14 manifest entries, got {len(named)}"
+    # The count is derived from the tree, not pinned. The two asserts above
+    # already make len(named) == len(on_disk); a pinned number (it was 14)
+    # only broke when a macro file was added with its manifest entry
+    # (css_selector_lint.sql, #399). What it still guarded is kept: an empty
+    # glob and an empty manifest would agree, so require positive evidence.
+    assert on_disk, f"no .sql files found under {SQL_DIR}"
 
 
 def test_missing_file_raises():
