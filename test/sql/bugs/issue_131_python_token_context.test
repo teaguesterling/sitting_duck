@@ -1,0 +1,91 @@
+# name: test/sql/bugs/issue_131_python_token_context.test
+# description: Python `@` and `in` are classified by their parent, not by their text alone
+# group: [bugs]
+
+# Issue #131: a .def declaration keys on the node type string alone. tree-sitter
+# -python emits the SAME anonymous token for:
+#
+#   `@`  the decorator sigil (parent: decorator)  and  matrix multiply (parent: binary_operator)
+#   `in` the for-loop / comprehension keyword      and  the membership test
+#        (parent: for_statement, for_in_clause)        (parent: comparison_operator, `not in`)
+#
+# so `.arith` matched every decorator sigil and `.cmp` matched every `for x in`.
+# Measured on test/data/python/*.py before the fix: 5 of 5 `@` were decorators,
+# 12 of 13 `in` were loop syntax.
+#
+# The fix is the one the issue's last comment frames: context-gated, two call
+# sites. A decorator `@` is METADATA_ANNOTATION (as kotlin declares its `@`); a
+# loop `in` is FLOW_LOOP and a keyword (as #231 declared javascript's `of`).
+# The operator uses keep their operator types.
+
+require sitting_duck
+
+# ---------------------------------------------------------------------------
+# 1. Each token, in each context, inline so every context is present.
+# ---------------------------------------------------------------------------
+
+query IIII
+SELECT s.type, p.type AS parent, semantic_type_to_string(s.semantic_type), is_syntax_only(s.flags)
+FROM parse_ast('@dec
+def f(xs, m, n):
+    for x in xs:
+        pass
+    y = [a for a in xs if a in xs]
+    return m @ n, 1 not in xs', 'python') s
+JOIN parse_ast('@dec
+def f(xs, m, n):
+    for x in xs:
+        pass
+    y = [a for a in xs if a in xs]
+    return m @ n, 1 not in xs', 'python') p
+  ON p.node_id = s.parent_id
+WHERE s.type IN ('@', 'in')
+ORDER BY s.node_id;
+----
+@	decorator	METADATA_ANNOTATION	false
+in	for_statement	FLOW_LOOP	true
+in	for_in_clause	FLOW_LOOP	true
+in	comparison_operator	OPERATOR_COMPARISON	false
+@	binary_operator	OPERATOR_ARITHMETIC	false
+in	not in	OPERATOR_COMPARISON	false
+
+# ---------------------------------------------------------------------------
+# 2. The issue's own measurement, over the corpus.
+# ---------------------------------------------------------------------------
+
+# No `@` or `in` token in test/data/python is an arithmetic or comparison
+# operator outside an operator expression.
+query I
+SELECT count(*)
+FROM read_ast('test/data/python/*.py') s
+JOIN read_ast('test/data/python/*.py') p ON p.file_path = s.file_path AND p.node_id = s.parent_id
+WHERE s.type IN ('@', 'in')
+  AND is_semantic_type(s.semantic_type, 'OPERATOR')
+  AND p.type NOT IN ('binary_operator', 'comparison_operator', 'not in');
+----
+0
+
+# And the reclassified tokens are all there: 5 decorator sigils, 12 loop keywords.
+query II
+SELECT s.type, count(*)
+FROM read_ast('test/data/python/*.py') s
+WHERE s.type IN ('@', 'in')
+  AND semantic_type_to_string(s.semantic_type) IN ('METADATA_ANNOTATION', 'FLOW_LOOP')
+GROUP BY 1 ORDER BY 1;
+----
+@	5
+in	12
+
+# ---------------------------------------------------------------------------
+# 3. The selectors the issue was written against.
+# ---------------------------------------------------------------------------
+
+query I
+SELECT count(*) FROM ast_select('test/data/python/*.py', '.arith') WHERE type = '@';
+----
+0
+
+query I
+SELECT count(*) FROM ast_select('test/data/python/*.py', '.cmp') WHERE type = 'in';
+----
+1

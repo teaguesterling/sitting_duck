@@ -197,6 +197,8 @@ calls AS (
                    'test/data/languages/java/*', 'test/data/lua/simple.lua',
                    'test/data/conformance/kotlin_constructors.kt',
                    'test/data/conformance/sql_calls.sql',
+                   'test/data/conformance/dart_calls.dart',
+                   'test/data/conformance/graphql_calls.graphql',
                    'test/data/jsx/shapes.jsx', 'test/data/tsx/shapes.tsx'],
                   ignore_errors := true)
     WHERE is_semantic_type(semantic_type, 'CALL') AND NOT is_syntax_only(flags)
@@ -212,7 +214,9 @@ bash	5	0
 c	9	0
 cpp	1	0
 csharp	3	0
+dart	5	0
 go	12	0
+graphql	2	0
 java	16	0
 javascript	20	1
 kotlin	7	0
@@ -228,6 +232,12 @@ tsx	7	1
 typescript	1	0
 zig	2	0
 
+# #250 ADDS dart AND graphql, at `dart 5 0` and `graphql 2 0`. Both were
+# `void` in the kit before: no fixture in reach held a call, and no fixture
+# could have, because neither language classified an ordinary call as one.
+# dart's call is the `selector` holding an argument_part, named after the
+# callee sibling before it; graphql's is a `field` with an arguments child.
+#
 # 058 ADDS THE TWO JSX FIXTURES TO THIS GLOB, and that is the point of adding
 # them: jsx_element and jsx_self_closing_element are now call-semantic types
 # with a CUSTOM name strategy, and before this edit NO fixture in reach of this
