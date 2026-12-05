@@ -61,7 +61,7 @@ Rust organizes code into modules (`mod`) and external crates. The `source_file` 
 
 Functions, closures, and function signatures
 
-Rust functions use `fn` keyword and always have bodies (except in trait definitions). Closures use `|params|` syntax and can capture their environment. Function refinements: - REGULAR: Named functions defined with `fn` - LAMBDA: Closures/anonymous functions with `|params|` Note: `function_signature_item` appears in trait definitions without a body, marked with IS_DECLARATION_ONLY flag.
+Rust functions use `fn` keyword and always have bodies (except in trait definitions). Closures use `|params|` syntax and can capture their environment. Function refinements: - REGULAR: Named functions defined with `fn` - LAMBDA: Closures/anonymous functions with `|params|` Note: `function_signature_item` appears in trait definitions without a body, marked with the NAME_DECLARATION flag.
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|

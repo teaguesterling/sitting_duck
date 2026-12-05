@@ -61,7 +61,7 @@ Java organizes code into packages. The `program` node represents the entire comp
 
 Classes, interfaces, enums, annotations, and records
 
-Java's type system includes: - `class`: Regular classes (REGULAR refinement) - `interface`: Abstract types (ABSTRACT refinement) - `enum`: Type-safe enumerations (ENUM refinement) - `annotation_type`: Custom annotation definitions (ABSTRACT refinement) - `record`: Immutable data carriers (Java 16+) All Java type definitions have bodies and are marked with IS_EMBODIED.
+Java's type system includes: - `class`: Regular classes (REGULAR refinement) - `interface`: Abstract types (ABSTRACT refinement) - `enum`: Type-safe enumerations (ENUM refinement) - `annotation_type`: Custom annotation definitions (ABSTRACT refinement) - `record`: Immutable data carriers (Java 16+) All Java type definitions have bodies and are marked with NAME_DEFINITION.
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|

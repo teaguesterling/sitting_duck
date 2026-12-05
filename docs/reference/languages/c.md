@@ -18,13 +18,13 @@
 ## Semantic Type Encoding
 
 Semantic types use 8-bit encoding:
-- Bits 7-2: Base category (e.g., `DEFINITION_FUNCTION = 0x04`)
+- Bits 7-2: Base category (e.g., `DEFINITION_FUNCTION = 0xF0`)
 - Bits 1-0: Refinement within category
 
 Example: `DEFINITION_FUNCTION | SemanticRefinements::Function::REGULAR`
-  - Base: 0x04 (function definition)
+  - Base: 0xF0 (function definition)
   - Refinement: 0x00 (regular function)
-  - Combined: 0x04
+  - Combined: 0xF0
 
 ## Node Categories
 
@@ -84,7 +84,7 @@ The C preprocessor performs text substitution before compilation. These nodes re
 
 Function definitions, variable declarations, type definitions
 
-C distinguishes between declarations (prototypes) and definitions (implementations). Function definitions have bodies (IS_EMBODIED).
+C distinguishes between declarations (prototypes) and definitions (implementations). Function definitions have bodies (NAME_DEFINITION).
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|

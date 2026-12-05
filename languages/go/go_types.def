@@ -21,12 +21,12 @@
  * ## Semantic Type Encoding
  *
  * Semantic types are 8-bit values where:
- * - Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0x04)
+ * - Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0xF0)
  * - Bits 1-0: Refinement within category (e.g., Function::LAMBDA = 0x01)
  *
  * Combined using bitwise OR:
  * ```cpp
- * DEFINITION_FUNCTION | SemanticRefinements::Function::LAMBDA  // = 0x05
+ * DEFINITION_FUNCTION | SemanticRefinements::Function::LAMBDA  // = 0xF1
  * ```
  *
  * ## Go Language Characteristics
