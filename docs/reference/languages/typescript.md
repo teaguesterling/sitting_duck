@@ -18,13 +18,13 @@
 ## Semantic Type Encoding
 
 Semantic types use 8-bit encoding:
-- Bits 7-2: Base category (e.g., `DEFINITION_CLASS = 0x0C`)
+- Bits 7-2: Base category (e.g., `DEFINITION_CLASS = 0xF8`)
 - Bits 1-0: Refinement within category
 
 Example: `DEFINITION_CLASS | SemanticRefinements::Class::ABSTRACT`
-  - Base: 0x0C (class definition)
+  - Base: 0xF8 (class definition)
   - Refinement: 0x01 (abstract/interface)
-  - Combined: 0x0D
+  - Combined: 0xF9
 
 ## Node Categories
 

@@ -18,7 +18,7 @@
 ## Semantic Type Encoding
 
 Semantic types use an 8-bit encoding:
-- Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0x04)
+- Bits 7-2: Base semantic category (e.g., DEFINITION_FUNCTION = 0xF0)
 - Bits 1-0: Refinement within category (e.g., Function::REGULAR = 0x00)
 
 ## DEF_TYPE Macro Parameters
@@ -33,7 +33,7 @@ DEF_TYPE(raw_type, semantic_type, name_extraction, native_extraction, flags)
 | semantic_type | Semantic category with optional refinement |
 | name_extraction | Strategy for extracting node name |
 | native_extraction | Strategy for rich context extraction |
-| flags | Behavioral flags (IS_CONSTRUCT, IS_KEYWORD, IS_EMBODIED, etc.) |
+| flags | Behavioral flags (NAME_DEFINITION, IS_SCOPE, IS_KEYWORD, etc.) |
 
 ## Node Categories
 
