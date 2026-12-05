@@ -3,7 +3,8 @@
 #   2026-12-05) and must equal read_ast_hierarchical on the same input, in both
 #   overloads. Strings longer than 12 bytes in the source and context STRUCTs must be
 #   the real text: they were built from a buffer freed before DuckDB read them, so a
-#   file path printed as garbage and a row comparison crashed.
+#   file path printed as garbage and a row comparison crashed (#416). No language name
+#   is over 12 bytes, so source.language cannot be checked here.
 # group: [sql]
 
 require sitting_duck
@@ -23,6 +24,16 @@ SELECT context.name FROM parse_ast_hierarchical('def a_rather_long_function_name
 WHERE type = 'function_definition';
 ----
 a_rather_long_function_name
+
+# A return type and a decorator longer than 12 bytes keep their text in context.native.
+query TT
+SELECT context.native.signature_type, context.native.annotations
+FROM parse_ast_hierarchical('@a_very_long_decorator_name
+def f(x) -> SomeVeryLongReturnType:
+    pass', 'python')
+WHERE type = 'function_definition';
+----
+SomeVeryLongReturnType	@a_very_long_decorator_name
 
 # One-argument overload: the same rows, both ways.
 query III
