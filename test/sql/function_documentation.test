@@ -110,19 +110,38 @@ WHERE function_name = 'ast_unparse_rules'
 ----
 true
 
-# Test 3: (removed) parameter names via duckdb_functions()
-# ========================================================
-# The former assertions here checked `list_contains(parameters, '<argname>')` for
-# the parse_ast / read_ast / ast_unparse_rules TABLE functions. That asserts
-# DuckDB's catalog representation of table-function parameter names — a
-# DuckDB-internal detail, not sitting_duck's documentation — and it differs by
-# DuckDB version: on the v2.0 line `duckdb_functions().parameters` no longer
-# surfaces positional table-function arg names (they show on v1.x), so
-# `list_contains(parameters, 'code')` returns 0 there. It is NOT a sitting_duck
-# doc gap (the functions still declare their args and carry descriptions/examples).
-# Discoverability — the actual intent of this file — is verified by Tests 1, 2,
-# and 4 against sitting_duck-controlled metadata (descriptions, examples, the
-# sitting_duck category), which holds across DuckDB versions.
+# Test 3: positional parameter names reach duckdb_functions() (#176)
+# ==================================================================
+# A reader finds out how to call a function from `parameters`. On the v2.0
+# line, duckdb_functions() takes parameter names from the function's
+# SIGNATURE (FunctionParameter::GetName) and uses FunctionDescription's
+# parameter_names only when the two counts differ. The doc helper gave names
+# to the description only, so every positional parameter showed as col0,
+# col1, ... -- for scalar and table functions alike (measured on v2.0.1:
+# is_syntax_only [col0], parse_ast [col0, col1, context, ...]). The helper now
+# also names the signature's positional parameters. Named (kwarg) parameters
+# had their names already. One check per helper path: scalar, table, table set.
+
+query I
+SELECT parameters FROM duckdb_functions() WHERE function_name = 'is_syntax_only';
+----
+[flags]
+
+query I
+SELECT parameters FROM duckdb_functions() WHERE function_name = 'detect_language';
+----
+[file_path]
+
+query I
+SELECT parameters[1:2] FROM duckdb_functions() WHERE function_name = 'parse_ast';
+----
+[code, language]
+
+query I
+SELECT parameters[1:2] FROM duckdb_functions() WHERE function_name = 'read_ast' ORDER BY len(parameters);
+----
+[file_path, ignore_errors]
+[file_path, language]
 
 # Test 4: All sitting_duck tagged functions have non-empty description
 # ===================================================================

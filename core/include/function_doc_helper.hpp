@@ -63,6 +63,54 @@ auto GetArgumentTypes(const T &fn, long) -> decltype(ArgumentTypesOf(fn, 0)) {
 	return ArgumentTypesOf(fn, 0);
 }
 
+//! Give a function's POSITIONAL parameters their documented names, where the DuckDB line
+//! reads them from the signature (#176).
+//!
+//!   v1.5.x   duckdb_functions() takes positional names from FunctionDescription's
+//!            parameter_names. There is no signature to name, so nothing is done.
+//!   v2.0     duckdb_functions() takes every name from the signature
+//!            (FunctionParameter::GetName) and falls back to the description's names
+//!            only when the two counts differ. They never differ, so a parameter declared
+//!            by type alone kept its auto-name: is_syntax_only showed [col0], parse_ast
+//!            [col0, col1, context, ...] (measured on v2.0.1).
+//!
+//! Only parameters a caller can pass by position are named, in order. "*args", "**kwargs"
+//! and keyword-only parameters keep their names; kwargs (named_parameter_compat.hpp)
+//! were already named. A side effect on v2.0, as for DuckDB's own functions: a named
+//! positional parameter also accepts its name at the call, as in parse_ast(code := ...).
+//! v2.0 refuses to register a function whose positional name equals one of its option
+//! names, so such a clash fails at LOAD, not quietly.
+//!
+//! As with ArgumentTypesOf, there is no catch-all: the v1.5 overload requires the
+//! `arguments` member, so a DuckDB with neither shape fails to compile here.
+template <typename F>
+auto NameSignatureParameters(F &fn, const vector<string> &names, int)
+    -> decltype(fn.GetSignature().GetParameter(0).SetName(Identifier(string())), void()) {
+	auto &signature = fn.GetSignature();
+	idx_t name_idx = 0;
+	for (idx_t i = 0; i < signature.GetParameterCount() && name_idx < names.size(); i++) {
+		auto &parameter = signature.GetParameter(i);
+		if (parameter.IsVariadic() || !parameter.AcceptsPosition()) {
+			continue;
+		}
+		parameter.SetName(Identifier(names[name_idx++]));
+	}
+}
+
+//! `long`, so where a function has both shapes the signature overload (`int`) wins.
+template <typename F>
+auto NameSignatureParameters(F &fn, const vector<string> &, long) -> decltype(fn.arguments, void()) {
+}
+
+//! v2.0 set elements are shared and immutable (FunctionSet::ApplyToFunctions copies to
+//! change one), so name a copy and put it in the element's place.
+template <typename T, bool SAFE>
+void NameSignatureParameters(shared_ptr<const T, SAFE> &fn, const vector<string> &names, long) {
+	auto named = make_shared_ptr<T>(*fn);
+	NameSignatureParameters(*named, names, 0);
+	fn = std::move(named);
+}
+
 inline void RegisterDocumentedScalarFunction(ExtensionLoader &loader, ScalarFunction func, const string &description,
                                              const vector<string> &parameter_names = {},
                                              const vector<string> &examples = {},
@@ -73,6 +121,8 @@ inline void RegisterDocumentedScalarFunction(ExtensionLoader &loader, ScalarFunc
 	desc.parameter_names = parameter_names;
 	desc.examples = examples;
 	desc.categories = categories;
+
+	NameSignatureParameters(func, parameter_names, 0);
 
 	CreateScalarFunctionInfo info(std::move(func));
 	info.on_conflict = OnCreateConflict::ALTER_ON_CONFLICT;
@@ -97,6 +147,7 @@ inline void RegisterDocumentedScalarFunctionSet(ExtensionLoader &loader, ScalarF
 		}
 		desc.examples = examples;
 		desc.categories = categories;
+		NameSignatureParameters(set.functions[i], desc.parameter_names, 0);
 		descriptions.push_back(std::move(desc));
 	}
 	CreateScalarFunctionInfo info(std::move(set));
@@ -115,6 +166,7 @@ inline void RegisterDocumentedTableFunction(ExtensionLoader &loader, TableFuncti
 	desc.parameter_names = parameter_names;
 	desc.examples = examples;
 	desc.categories = categories;
+	NameSignatureParameters(func, parameter_names, 0);
 
 	CreateTableFunctionInfo info(std::move(func));
 	info.on_conflict = OnCreateConflict::ALTER_ON_CONFLICT;
@@ -138,6 +190,7 @@ inline void RegisterDocumentedTableFunctionSet(ExtensionLoader &loader, TableFun
 		}
 		desc.examples = examples;
 		desc.categories = categories;
+		NameSignatureParameters(set.functions[i], desc.parameter_names, 0);
 		descriptions.push_back(std::move(desc));
 	}
 	CreateTableFunctionInfo info(std::move(set));
