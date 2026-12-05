@@ -164,13 +164,17 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             WHERE n.start_byte = n.end_byte AND n.descendant_count = 0
             UNION ALL
             -- Text the selector list does not cover. strlen() counts bytes, as
-            -- start_byte and end_byte do.
+            -- start_byte and end_byte do. The whitespace around the list is
+            -- what tree-sitter-css skips: ASCII tab, LF, VT, FF, CR and space
+            -- (#402). Not ltrim()/rtrim(): they strip U+00A0, which the
+            -- grammar reads as part of a name, and keep a tab.
             SELECT NULL, NULL, NULL, NULL
             WHERE NOT EXISTS (
                 SELECT 1 FROM sel s
                 WHERE s.type = 'selectors'
-                  AND s.start_byte = strlen(selector) - strlen(ltrim(selector))
-                  AND s.end_byte = strlen(rtrim(selector)))
+                  AND s.start_byte = strlen(regexp_extract(selector, '^[\t\n\x0B\f\r ]*'))
+                  AND s.end_byte = strlen(selector)
+                                   - strlen(regexp_extract(selector, '[\t\n\x0B\f\r ]*$')))
         ),
         -- One finding per fault: an ERROR inside another ERROR is the same
         -- fault, and the coverage row only adds news when nothing else fired.
