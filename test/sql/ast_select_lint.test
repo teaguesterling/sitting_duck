@@ -392,11 +392,13 @@ FROM (VALUES ('known_pseudo_class_names'), ('known_pseudo_element_names'),
 # comparison below pass with nothing compared. The counts are pinned on
 # purpose: a name added to both lists fails here too, so that the selectors
 # below that write out every name get the new name as well.
+# :Nth is not in either literal: both macros add it from
+# ast_selector_nth_seen_names() (#359), so a rename is one line.
 query TII
 SELECT list, len(engine), len(linter) FROM mirror_pairs ORDER BY list;
 ----
 known_attribute_names	13	13
-known_pseudo_class_names	36	36
+known_pseudo_class_names	35	35
 known_pseudo_element_names	9	9
 
 # Name for name, in both directions.

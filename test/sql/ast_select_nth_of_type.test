@@ -1,9 +1,7 @@
 # name: test/sql/ast_select_nth_of_type.test
 # group: [sql]
 
-# Issue #359: :nth-of-type(N), :first-of-type, :last-of-type, and the short
-# form :Nth(N). duckeye selects document blocks through ast_select_from, and
-# "the second table" is table:nth-of-type(2).
+# Issue #359: :nth-of-type(N), :first-of-type and :last-of-type (CSS).
 #
 # Before the fix each of these raised 'unknown pseudo-class'.
 #
@@ -14,8 +12,8 @@
 #     an integer, odd, even, or An+B.
 #   - :first-of-type is :nth-of-type(1). :last-of-type has no later sibling of
 #     its type. Both take no argument.
-#   - :Nth(N) is the same as :nth-of-type(N). It counts among siblings, not
-#     over the whole match set in document order.
+#   - :Nth(N) is NOT a short form of :nth-of-type(N): it counts matches in
+#     document order (Teague, 2026-12-05). Its tests are ast_select_nth.test.
 
 require sitting_duck
 
@@ -107,18 +105,6 @@ query I
 SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.class:first-child');
 ----
 NULL
-
-# --- :Nth(N) is :nth-of-type(N) ---
-
-query I
-SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:Nth(2)');
-----
-f2
-
-query I
-SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('nt', '.func:Nth(odd)');
-----
-f1,f3
 
 # --- Inside :not(), and through the path form ---
 

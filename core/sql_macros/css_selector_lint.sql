@@ -122,7 +122,7 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
         -- MIRROR of css_selectors.sql known_pseudo_class_names.
         known_pseudo_class_names(name) AS (
             VALUES ('first-child'), ('last-child'), ('nth-child'), ('empty'), ('root'),
-                   ('nth-of-type'), ('first-of-type'), ('last-of-type'), ('Nth'),
+                   ('nth-of-type'), ('first-of-type'), ('last-of-type'),
                    ('named'), ('syntax'),
                    ('definition'), ('reference'), ('declaration'),
                    ('async'), ('static'), ('abstract'), ('const'),
@@ -131,6 +131,8 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
                    ('calls'), ('called-by'), ('is-called'), ('is-referenced'), ('exported'),
                    ('match'), ('contains'),
                    ('is-scope'), ('in-scope'), ('precedes'), ('follows')
+            -- #359: :Nth, :nth-seen, :nth-in-doc come from css_selectors.sql's one list.
+            UNION ALL SELECT unnest(ast_selector_doc_order_names())
         ),
         -- MIRROR of css_selectors.sql known_pseudo_element_names.
         known_pseudo_element_names(name) AS (
@@ -157,7 +159,8 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             WHERE n.type IN ('ERROR', 'MISSING')
               AND NOT (n.type = 'ERROR'
                        AND n.parent_id IN (SELECT node_id FROM arg_blocks
-                                           WHERE pseudo_name IN ('nth-child', 'nth-of-type', 'Nth')))
+                                           WHERE pseudo_name IN ('nth-child', 'nth-of-type')
+                                              OR list_contains(ast_selector_doc_order_names(), pseudo_name)))
             UNION ALL
             -- A token tree-sitter inserted to recover (`[name=foo` gets its `]`):
             -- it has no width.
@@ -257,7 +260,8 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             SELECT ab.node_id, substr(ab.text, 2, length(ab.text) - 2),
                    ab.start_column + 1, ab.end_column - 1
             FROM arg_blocks ab
-            WHERE ab.pseudo_name IN ('nth-child', 'nth-of-type', 'Nth')
+            WHERE (ab.pseudo_name IN ('nth-child', 'nth-of-type')
+                   OR list_contains(ast_selector_doc_order_names(), ab.pseudo_name))
               AND NOT regexp_full_match(
                       lower(regexp_replace(substr(ab.text, 2, length(ab.text) - 2), '\s', '', 'g')),
                       'odd|even|[+-]?[0-9]+|[+-]?[0-9]*n([+-][0-9]+)?')

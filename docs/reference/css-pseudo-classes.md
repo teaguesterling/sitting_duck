@@ -71,7 +71,7 @@ Any other argument raises an error. This includes the `of S` form
 (`:nth-child(2n+1 of .func)`) and upper-case keywords such as `ODD`, which
 the CSS grammar rejects.
 
-### `:nth-of-type(An+B)` / `:first-of-type` / `:last-of-type` / `:Nth(An+B)`
+### `:nth-of-type(An+B)` / `:first-of-type` / `:last-of-type`
 
 The same positions, counted only among siblings with the same `type` (CSS
 semantics, #359). The siblings are the nodes with the same parent. The
@@ -79,15 +79,12 @@ argument takes the same forms as `:nth-child`.
 
 - `:first-of-type` is `:nth-of-type(1)`.
 - `:last-of-type` has no later sibling of its type.
-- `:Nth(N)` is a short form of `:nth-of-type(N)`. Write it with a capital N.
 
 ```sql
 -- The second function definition among its siblings, whatever is between them
 SELECT name FROM ast_select('src/*.py', 'function_definition:nth-of-type(2)');
 -- The last class in each module
 SELECT name FROM ast_select('src/*.py', 'class_definition:last-of-type');
--- The second table block among its siblings
-SELECT * FROM ast_select_from('blocks', 'table:Nth(2)');
 ```
 
 `:nth-child(2)` and `:nth-of-type(2)` differ when other node types sit
@@ -95,15 +92,68 @@ between the siblings. In a module of `def f1`, `class C1`, `def f2`,
 `function_definition:nth-child(2)` matches nothing, because position 2 is
 the class. `function_definition:nth-of-type(2)` matches `f2`.
 
-These pseudo-classes count among siblings, not over the whole result. A
-document whose tables sit under different headings has tables that are not
-siblings, so `table:Nth(2)` does not mean "the second table in the
-document". For that, number the result rows in SQL:
+These pseudo-classes count among siblings, not over the whole result. For a
+count over the whole result, use `:nth-seen` (`:Nth`) or `:nth-in-doc`.
+
+### `:nth-seen(N)` / `:Nth(N)` / `:nth-in-doc(N)` — counts in document order
+
+None of these is CSS. They count matches in document order, per file (#359;
+Teague's decisions, 2026-12-05). They are not short forms of `:nth-of-type`.
+`:Nth` is an alias of `:nth-seen`; write it with a capital N.
+
+- **`X:nth-seen(N)`** (and `X:Nth(N)`) keeps the Nth match of the whole
+  selector so far: the type, `.class`, `#name`, `[attr]`, the other
+  pseudo-classes, and a combinator's earlier step.
+- **`X:nth-in-doc(N)`** counts the nodes in the file that match the last
+  compound alone (its type and its other filters), and ignores the
+  combinator. The combinator check applies after the count.
+
+Both use these rules:
+
+- **Document order** is `node_id` order: by start position, and an outer node
+  before the nodes inside it.
+- **Per file:** the count restarts for each file and nowhere else. A source of
+  many files gives the Nth match in each file.
+- The place where you write the pseudo-class in the compound does not change
+  the result. If a compound has both, `:nth-in-doc` counts first, then the
+  combinator applies, then `:nth-seen` counts.
+- **Last step only:** on an earlier step of a combinator
+  (`section:Nth(2) table`), they raise the same error as every pseudo-class
+  there (#127).
+- **N bigger than the number of matches** gives no rows, not an error.
+- **N <= 0** raises an error, for example `:Nth(0) counts from 1`.
+- The argument also takes the `:nth-child` forms: `:Nth(-n+3)` is the first
+  three matches and `:Nth(odd)` is every other one.
+- In `:not(...)`, they remove those positions and keep the others:
+  `:not(:Nth(1))` is every match but the first.
+- A pseudo-element applies after the count: `table:Nth(2)::parent` is the
+  parent of the second table.
+
+The two counts differ only with a combinator. Take a markdown document with
+one table outside any block quote (A), then one table in each of two block
+quotes (B, C):
+
+| Selector | Result | Why |
+|---|---|---|
+| `table:Nth(2)` | B | the 2nd table |
+| `block_quote table:nth-seen(2)` | C | the 2nd of the tables inside a block quote (B, C) |
+| `block_quote table:nth-in-doc(2)` | B | B is the 2nd table in the file, and it is inside a block quote |
+| `block_quote table:nth-in-doc(1)` | no rows | A is the 1st table, but it is not inside a block quote |
+
+`section table:nth-seen(2)` is not "the second table in each section": the
+count does not restart per section. (In markdown, a table before the first
+heading is also in a `section`, one with no heading.)
 
 ```sql
-SELECT * FROM ast_select_from('blocks', 'table')
-QUALIFY row_number() OVER (ORDER BY node_id) = 2;
+-- duckeye: -E table:2 is -Q 'table:Nth(2)' -x, the second table in the document
+SELECT * FROM ast_select_from('blocks', 'table:Nth(2)');
+-- The second function in each file, nested functions included
+SELECT name FROM ast_select('src/*.py', '.func:Nth(2)');
 ```
+
+In a document whose two tables sit under different headings, the tables are
+not siblings. `table:Nth(2)` gives the second table; `table:nth-of-type(2)`
+gives no rows, because each table is the first of its type under its heading.
 
 ### `:empty`
 
@@ -755,9 +805,11 @@ This is useful in environments where you can't install community extensions, or 
 | `:first-child` | First among siblings |
 | `:last-child` | Last among siblings |
 | `:nth-child(An+B)` | Sibling position (1-based): an integer, `odd`, `even`, or An+B |
-| `:nth-of-type(An+B)` | Position among siblings of the same type; `:Nth(N)` is a short form |
+| `:nth-of-type(An+B)` | Position among siblings of the same type |
 | `:first-of-type` | First among siblings of the same type |
 | `:last-of-type` | Last among siblings of the same type |
+| `:nth-seen(N)`, `:Nth(N)` | The Nth match of the selector so far, per file, in document order (not CSS) |
+| `:nth-in-doc(N)` | The Nth node in the file that matches the last compound; the combinator applies after the count (not CSS) |
 | `:empty` | No children |
 | `:root` | Top-level node (depth 0) |
 | **Structural** | |

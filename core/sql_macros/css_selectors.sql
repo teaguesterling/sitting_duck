@@ -80,6 +80,18 @@
 -- ~24x per call and ~124x for EXPLAIN alone, and PREPARE does not amortise it
 -- (tracker/bugs/040, upstream duckdb/duckdb#26036). A C++ implementation makes
 -- the macro body, and therefore the regression, moot.
+-- #359: the pseudo-classes that count matches in document order, per file.
+-- These lists are the one place that names them: a rename or an alias is a
+-- change to one line. ast_select_lint reads them too. Teague, 2026-12-05:
+-- "Both, :Nth = :nth-seen".
+--   :nth-seen(N)    the Nth match of the whole selector so far
+--   :nth-in-doc(N)  the Nth node that matches the last compound alone; the
+--                   combinator check applies after the count
+CREATE OR REPLACE MACRO ast_selector_nth_seen_names() AS ['nth-seen', 'Nth'];
+CREATE OR REPLACE MACRO ast_selector_nth_in_doc_names() AS ['nth-in-doc'];
+CREATE OR REPLACE MACRO ast_selector_doc_order_names() AS
+    list_concat(ast_selector_nth_seen_names(), ast_selector_nth_in_doc_names());
+
 CREATE OR REPLACE MACRO ast_select_from(
     source,
     selector
@@ -802,7 +814,8 @@ CREATE OR REPLACE MACRO ast_select_from(
                    -- #337: the whole :nth-child() argument text (An+B is one plain_value,
                    -- or a plain_value plus more nodes for the unsupported "of S" form).
                    -- #359: :nth-of-type() and its short form :Nth() take the same An+B.
-                   CASE WHEN cn.name IN ('nth-child', 'nth-of-type', 'Nth')
+                   CASE WHEN cn.name IN ('nth-child', 'nth-of-type')
+                          OR list_contains(ast_selector_doc_order_names(), cn.name)
                         THEN regexp_extract(pcs.name, '.*:' || cn.name || '\(([^()]*)\)$', 1) END AS nth_arg,
                    false as negated
             FROM sel_pseudo_classes pcs
@@ -826,7 +839,8 @@ CREATE OR REPLACE MACRO ast_select_from(
                    fin.name AS pseudo_arg_name,
                    fpv.name AS pseudo_arg_plain,
                    pargs.args_id IS NOT NULL AS has_arg_block,
-                   CASE WHEN cn.name IN ('nth-child', 'nth-of-type', 'Nth')
+                   CASE WHEN cn.name IN ('nth-child', 'nth-of-type')
+                          OR list_contains(ast_selector_doc_order_names(), cn.name)
                         THEN regexp_extract(pcs.name, '.*:' || cn.name || '\(([^()]*)\)$', 1) END AS nth_arg,
                    true as negated
             FROM sel_pseudo_classes pcs
@@ -914,8 +928,8 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- Unknown names raise an error rather than silently matching/mismatching.
         known_pseudo_class_names(name) AS (
             VALUES ('first-child'), ('last-child'), ('nth-child'), ('empty'), ('root'),
-                   -- #359: CSS of-type positions, and :Nth(N) for :nth-of-type(N)
-                   ('nth-of-type'), ('first-of-type'), ('last-of-type'), ('Nth'),
+                   -- #359: CSS of-type positions. :Nth is added below.
+                   ('nth-of-type'), ('first-of-type'), ('last-of-type'),
                    ('named'), ('syntax'),
                    ('definition'), ('reference'), ('declaration'),
                    ('async'), ('static'), ('abstract'), ('const'),
@@ -924,6 +938,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                    ('calls'), ('called-by'), ('is-called'), ('is-referenced'), ('exported'),
                    ('match'), ('contains'),
                    ('is-scope'), ('in-scope'), ('precedes'), ('follows')
+            UNION ALL SELECT unnest(ast_selector_doc_order_names())
         ),
         -- #184: `:scope` is RETIRED as a pseudo-class. It was ambiguous between three
         -- genuinely different operations, and the author of a selector could not tell
@@ -1440,7 +1455,8 @@ CREATE OR REPLACE MACRO ast_select_from(
         nth_child_offender AS (
             SELECT pseudo_name, COALESCE(nth_arg, '...') AS arg
             FROM pseudo_classes
-            WHERE pseudo_name IN ('nth-child', 'nth-of-type', 'Nth') AND nth_a IS NULL
+            WHERE (pseudo_name IN ('nth-child', 'nth-of-type')
+                   OR list_contains(ast_selector_doc_order_names(), pseudo_name)) AND nth_a IS NULL
             ORDER BY pseudo_name, arg
             LIMIT 1
         ),
@@ -1453,6 +1469,14 @@ CREATE OR REPLACE MACRO ast_select_from(
                     'supported.',
                     (SELECT pseudo_name FROM nth_child_offender),
                     (SELECT arg FROM nth_child_offender)))
+                -- #359: :Nth(N) counts matches from 1, so an integer N <= 0 can
+                -- never match. Say so, rather than return 0 rows.
+                WHEN EXISTS (SELECT 1 FROM pseudo_classes
+                             WHERE list_contains(ast_selector_doc_order_names(), pseudo_name) AND nth_a = 0 AND nth_b <= 0)
+                THEN (format(
+                    'ast_select: :{}) counts from 1. Write a position of 1 or more.',
+                    (SELECT min(pseudo_name || '(' || nth_arg) FROM pseudo_classes
+                     WHERE list_contains(ast_selector_doc_order_names(), pseudo_name) AND nth_a = 0 AND nth_b <= 0)))
             END AS msg
         ),
         not_args_validation AS (
@@ -1646,7 +1670,8 @@ CREATE OR REPLACE MACRO ast_select_from(
             WHERE pc.pseudo_name = 'last-child'
 
             UNION ALL
-            -- #359: :nth-of-type(An+B) / :Nth(An+B), :first-of-type, :last-of-type.
+            -- #359: :nth-of-type(An+B), :first-of-type, :last-of-type.
+            -- (:Nth is not here: it counts in document order, in `matched`.)
             -- The position counts only siblings (same parent) of the same type,
             -- from 1, in sibling order: CSS semantics. A root node has no
             -- parent; the roots of one file count as one sibling group.
@@ -1661,7 +1686,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                        count(*) OVER (PARTITION BY file_path, parent_id, type) AS type_count
                 FROM ast
                 WHERE EXISTS (SELECT 1 FROM pseudo_classes
-                              WHERE pseudo_name IN ('nth-of-type', 'Nth',
+                              WHERE pseudo_name IN ('nth-of-type',
                                                     'first-of-type', 'last-of-type'))
             ) n ON CASE pc.pseudo_name
                        WHEN 'first-of-type' THEN n.type_pos = 1
@@ -1671,7 +1696,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                                  ELSE (n.type_pos - pc.nth_b) % pc.nth_a = 0
                                       AND (n.type_pos - pc.nth_b) * pc.nth_a >= 0 END
                    END
-            WHERE pc.pseudo_name IN ('nth-of-type', 'Nth', 'first-of-type', 'last-of-type')
+            WHERE pc.pseudo_name IN ('nth-of-type', 'first-of-type', 'last-of-type')
 
             UNION ALL
             -- :calls(name) -- the function whose body DIRECTLY holds the call.
@@ -1838,7 +1863,8 @@ CREATE OR REPLACE MACRO ast_select_from(
               AND (n.type <> 'ERROR' OR COALESCE(n.parent_id, -1) NOT IN (
                   SELECT ab.node_id FROM sel_arg_blocks ab
                   JOIN sel_class_names cn ON cn.parent_id = ab.parent_id
-                                         AND cn.name IN ('nth-child', 'nth-of-type', 'Nth')))
+                                         AND (cn.name IN ('nth-child', 'nth-of-type')
+                                              OR list_contains(ast_selector_doc_order_names(), cn.name))))
               -- Pseudo-elements (::callers, ::parent-definition, ...) are legitimate
               -- post-match transforms; keep them out of the stray check even if a
               -- future parse shape puts them beside sel_root_raw.
@@ -1978,7 +2004,11 @@ CREATE OR REPLACE MACRO ast_select_from(
                 (SELECT left_id FROM combinator_parts) as left_id,
                 (SELECT right_class FROM combinator_parts) as right_class,
                 (SELECT right_id FROM combinator_parts) as right_id,
-                (SELECT ok FROM selector_guard) as validations_ok
+                (SELECT ok FROM selector_guard) as validations_ok,
+                -- #359: with :nth-in-doc, the combinator arms keep the rows
+                -- that fail the combinator, flagged, so the count sees them.
+                EXISTS (SELECT 1 FROM pseudo_classes
+                        WHERE list_contains(ast_selector_nth_in_doc_names(), pseudo_name)) as has_nth_in_doc
         ),
 
     -- Dispatch by sel_type using UNION ALL instead of a single CASE.
@@ -1992,10 +2022,12 @@ CREATE OR REPLACE MACRO ast_select_from(
     -- apply consistently to every compound selector root so that e.g.
     -- `.func#name`, `type[attr=val]` match on ALL components, not just the
     -- one that happens to parent the others.
+    -- __comb_ok: the row passes the combinator. Always true outside the
+    -- combinator arms; false only for rows kept for :nth-in-doc (#359).
     matched_base AS (
         -- Simple/compound selectors (non-combinator roots).
         -- Bare type matching: `if` matches `if` and `if_statement`, `if_clause`, etc.
-        SELECT a.*
+        SELECT a.*, true AS __comb_ok
         FROM ast a, sel_props sp
         WHERE sp.validations_ok
           AND sp.sel_type IN ('tag_name', 'id_selector', 'class_selector',
@@ -2016,7 +2048,7 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- match it, with the same per-filter rules as the simple arm above. The
         -- IN semi-join returns each node once however many items it matches, and
         -- planned ~0.25 s cheaper per call than a correlated EXISTS (measured).
-        SELECT a.*
+        SELECT a.*, true AS __comb_ok
         FROM ast a, sel_props sp
         WHERE sp.validations_ok
           AND sp.sel_type = 'selectors'
@@ -2032,77 +2064,80 @@ CREATE OR REPLACE MACRO ast_select_from(
         UNION ALL
 
         -- Descendant combinator: A B
-        SELECT a.*
-        FROM ast a, sel_props sp
-        WHERE sp.validations_ok
-          AND sp.sel_type = 'descendant_selector'
-          AND (sp.right_type IS NULL OR a.type = sp.right_type)
-          AND (sp.right_class IS NULL
-               OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
-                   AND NOT is_syntax_only(a.flags)))
-          AND (sp.right_id IS NULL OR a.name = sp.right_id)
-          AND EXISTS (
-              SELECT 1 FROM ast anc
-              WHERE anc.file_path = a.file_path
-                AND a.node_id > anc.node_id
-                AND a.node_id <= anc.node_id + anc.descendant_count
-                AND (sp.left_type IS NULL OR anc.type = sp.left_type)
-                AND (sp.left_class IS NULL
-                     OR (is_semantic_type(anc.semantic_type, UPPER(sp.left_class))
-                         AND NOT is_syntax_only(anc.flags)))
-                AND (sp.left_id IS NULL OR anc.name = sp.left_id)
-          )
+        SELECT * FROM (
+            SELECT a.*, EXISTS (
+                SELECT 1 FROM ast anc
+                WHERE anc.file_path = a.file_path
+                  AND a.node_id > anc.node_id
+                  AND a.node_id <= anc.node_id + anc.descendant_count
+                  AND (sp.left_type IS NULL OR anc.type = sp.left_type)
+                  AND (sp.left_class IS NULL
+                       OR (is_semantic_type(anc.semantic_type, UPPER(sp.left_class))
+                           AND NOT is_syntax_only(anc.flags)))
+                  AND (sp.left_id IS NULL OR anc.name = sp.left_id)
+            ) AS __comb_ok
+            FROM ast a, sel_props sp
+            WHERE sp.validations_ok
+              AND sp.sel_type = 'descendant_selector'
+              AND (sp.right_type IS NULL OR a.type = sp.right_type)
+              AND (sp.right_class IS NULL
+                   OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
+                       AND NOT is_syntax_only(a.flags)))
+              AND (sp.right_id IS NULL OR a.name = sp.right_id)
+        ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
 
         UNION ALL
 
         -- Child combinator: A > B
-        SELECT a.*
-        FROM ast a, sel_props sp
-        WHERE sp.validations_ok
-          AND sp.sel_type = 'child_selector'
-          AND (sp.right_type IS NULL OR a.type = sp.right_type)
-          AND (sp.right_class IS NULL
-               OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
-                   AND NOT is_syntax_only(a.flags)))
-          AND (sp.right_id IS NULL OR a.name = sp.right_id)
-          AND EXISTS (
-              SELECT 1 FROM ast par
-              -- node_id is only unique within a file. Without the file_path
-              -- guard, over a multi-file source a node's parent_id matched
-              -- another file's node of the same id -- a method under a block
-              -- in one file "was a direct child" of a class in another.
-              WHERE par.file_path = a.file_path
-                AND par.node_id = a.parent_id
-                AND (sp.left_type IS NULL OR par.type = sp.left_type)
-                AND (sp.left_class IS NULL
-                     OR (is_semantic_type(par.semantic_type, UPPER(sp.left_class))
-                         AND NOT is_syntax_only(par.flags)))
-                AND (sp.left_id IS NULL OR par.name = sp.left_id)
-          )
+        SELECT * FROM (
+            SELECT a.*, EXISTS (
+                SELECT 1 FROM ast par
+                -- node_id is only unique within a file. Without the file_path
+                -- guard, over a multi-file source a node's parent_id matched
+                -- another file's node of the same id -- a method under a block
+                -- in one file "was a direct child" of a class in another.
+                WHERE par.file_path = a.file_path
+                  AND par.node_id = a.parent_id
+                  AND (sp.left_type IS NULL OR par.type = sp.left_type)
+                  AND (sp.left_class IS NULL
+                       OR (is_semantic_type(par.semantic_type, UPPER(sp.left_class))
+                           AND NOT is_syntax_only(par.flags)))
+                  AND (sp.left_id IS NULL OR par.name = sp.left_id)
+            ) AS __comb_ok
+            FROM ast a, sel_props sp
+            WHERE sp.validations_ok
+              AND sp.sel_type = 'child_selector'
+              AND (sp.right_type IS NULL OR a.type = sp.right_type)
+              AND (sp.right_class IS NULL
+                   OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
+                       AND NOT is_syntax_only(a.flags)))
+              AND (sp.right_id IS NULL OR a.name = sp.right_id)
+        ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
 
         UNION ALL
 
         -- General sibling: A ~ B
-        SELECT a.*
-        FROM ast a, sel_props sp
-        WHERE sp.validations_ok
-          AND sp.sel_type = 'sibling_selector'
-          AND (sp.right_type IS NULL OR a.type = sp.right_type)
-          AND (sp.right_class IS NULL
-               OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
-                   AND NOT is_syntax_only(a.flags)))
-          AND (sp.right_id IS NULL OR a.name = sp.right_id)
-          AND EXISTS (
-              SELECT 1 FROM ast sib
-              WHERE sib.file_path = a.file_path
-                AND sib.parent_id = a.parent_id
-                AND sib.sibling_index < a.sibling_index
-                AND (sp.left_type IS NULL OR sib.type = sp.left_type)
-                AND (sp.left_class IS NULL
-                     OR (is_semantic_type(sib.semantic_type, UPPER(sp.left_class))
-                         AND NOT is_syntax_only(sib.flags)))
-                AND (sp.left_id IS NULL OR sib.name = sp.left_id)
-          )
+        SELECT * FROM (
+            SELECT a.*, EXISTS (
+                SELECT 1 FROM ast sib
+                WHERE sib.file_path = a.file_path
+                  AND sib.parent_id = a.parent_id
+                  AND sib.sibling_index < a.sibling_index
+                  AND (sp.left_type IS NULL OR sib.type = sp.left_type)
+                  AND (sp.left_class IS NULL
+                       OR (is_semantic_type(sib.semantic_type, UPPER(sp.left_class))
+                           AND NOT is_syntax_only(sib.flags)))
+                  AND (sp.left_id IS NULL OR sib.name = sp.left_id)
+            ) AS __comb_ok
+            FROM ast a, sel_props sp
+            WHERE sp.validations_ok
+              AND sp.sel_type = 'sibling_selector'
+              AND (sp.right_type IS NULL OR a.type = sp.right_type)
+              AND (sp.right_class IS NULL
+                   OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
+                       AND NOT is_syntax_only(a.flags)))
+              AND (sp.right_id IS NULL OR a.name = sp.right_id)
+        ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
 
         UNION ALL
 
@@ -2110,36 +2145,37 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- "Meaningful" skips syntax-only tokens (commas, semicolons, brackets) and
         -- constituents, so `identifier + identifier` over `a, b, c` matches instead of
         -- seeing the comma as the adjacent node (#141). Raw sibling_index-1 was the bug.
-        SELECT a.*
-        FROM ast a, sel_props sp
-        WHERE sp.validations_ok
-          AND sp.sel_type = 'adjacent_sibling_selector'
-          AND (sp.right_type IS NULL OR a.type = sp.right_type)
-          AND (sp.right_class IS NULL
-               OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
-                   AND NOT is_syntax_only(a.flags)))
-          AND (sp.right_id IS NULL OR a.name = sp.right_id)
-          AND EXISTS (
-              SELECT 1 FROM ast adj
-              WHERE adj.file_path = a.file_path
-                AND adj.parent_id = a.parent_id
-                AND adj.sibling_index < a.sibling_index
-                AND NOT is_syntax_only(adj.flags)
-                AND NOT is_constituent(adj.flags)
-                -- the nearest meaningful sibling before `a`
-                AND adj.sibling_index = (
-                    SELECT max(s2.sibling_index) FROM ast s2
-                    WHERE s2.file_path = a.file_path
-                      AND s2.parent_id = a.parent_id
-                      AND s2.sibling_index < a.sibling_index
-                      AND NOT is_syntax_only(s2.flags)
-                      AND NOT is_constituent(s2.flags))
-                AND (sp.left_type IS NULL OR adj.type = sp.left_type)
-                AND (sp.left_class IS NULL
-                     OR (is_semantic_type(adj.semantic_type, UPPER(sp.left_class))
-                         AND NOT is_syntax_only(adj.flags)))
-                AND (sp.left_id IS NULL OR adj.name = sp.left_id)
-          )
+        SELECT * FROM (
+            SELECT a.*, EXISTS (
+                SELECT 1 FROM ast adj
+                WHERE adj.file_path = a.file_path
+                  AND adj.parent_id = a.parent_id
+                  AND adj.sibling_index < a.sibling_index
+                  AND NOT is_syntax_only(adj.flags)
+                  AND NOT is_constituent(adj.flags)
+                  -- the nearest meaningful sibling before `a`
+                  AND adj.sibling_index = (
+                      SELECT max(s2.sibling_index) FROM ast s2
+                      WHERE s2.file_path = a.file_path
+                        AND s2.parent_id = a.parent_id
+                        AND s2.sibling_index < a.sibling_index
+                        AND NOT is_syntax_only(s2.flags)
+                        AND NOT is_constituent(s2.flags))
+                  AND (sp.left_type IS NULL OR adj.type = sp.left_type)
+                  AND (sp.left_class IS NULL
+                       OR (is_semantic_type(adj.semantic_type, UPPER(sp.left_class))
+                           AND NOT is_syntax_only(adj.flags)))
+                  AND (sp.left_id IS NULL OR adj.name = sp.left_id)
+            ) AS __comb_ok
+            FROM ast a, sel_props sp
+            WHERE sp.validations_ok
+              AND sp.sel_type = 'adjacent_sibling_selector'
+              AND (sp.right_type IS NULL OR a.type = sp.right_type)
+              AND (sp.right_class IS NULL
+                   OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
+                       AND NOT is_syntax_only(a.flags)))
+              AND (sp.right_id IS NULL OR a.name = sp.right_id)
+        ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
     ),
 
     -- Apply :has / :not / attribute / pseudo-class filters to the base matches.
@@ -2327,7 +2363,10 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- pseudo-class's precomputed hit set (pc_hits, above).
         LEFT JOIN pc_hits h
           ON h.pc_id = pc.pc_id AND h.file_path = a.file_path AND h.node_id = a.node_id
-        WHERE pc.negated = COALESCE(CASE pc.pseudo_name
+        -- #359: :Nth counts the rows that pass every other filter, so it is
+        -- applied after this one, in `matched`, and skipped here.
+        WHERE NOT list_contains(ast_selector_doc_order_names(), pc.pseudo_name)
+          AND pc.negated = COALESCE(CASE pc.pseudo_name
 
             -- Standard CSS positional pseudo-classes
             WHEN 'first-child' THEN a.sibling_index = 0
@@ -2339,7 +2378,6 @@ CREATE OR REPLACE MACRO ast_select_from(
                                             AND (a.sibling_index + 1 - pc.nth_b) * pc.nth_a >= 0 END
             -- #359: positions among siblings of the same type.
             WHEN 'nth-of-type' THEN h.pc_id IS NOT NULL    -- pc_hits
-            WHEN 'Nth' THEN h.pc_id IS NOT NULL            -- pc_hits
             WHEN 'first-of-type' THEN h.pc_id IS NOT NULL  -- pc_hits
             WHEN 'last-of-type' THEN h.pc_id IS NOT NULL   -- pc_hits
             WHEN 'empty' THEN a.children_count = 0
@@ -2499,9 +2537,37 @@ CREATE OR REPLACE MACRO ast_select_from(
     -- Pseudo-element dispatch: navigate FROM matched nodes to related nodes
     -- =====================================================================
 
-    -- The matched nodes (before pseudo-element transformation)
+    -- The matched nodes (before pseudo-element transformation).
+    -- #359: the document-order counts. A position p is kept when
+    -- p = A*n + B (n >= 0), counted from 1 in node_id order (pre-order), per
+    -- file; inside :not() those positions are removed. dense_rank, so a node
+    -- that two matched_base arms both give counts once. Three steps:
+    --   1. :nth-in-doc counts the rows that pass the compound's filters. Here
+    --      the combinator has not been applied yet (see __comb_ok).
+    --   2. The combinator check.
+    --   3. :nth-seen / :Nth count the rows that are left.
+    matched_in_doc AS (
+        SELECT * EXCLUDE (__nth_pos)
+        FROM (SELECT *, dense_rank() OVER (PARTITION BY file_path ORDER BY node_id) AS __nth_pos
+              FROM matched_raw) r
+        WHERE NOT EXISTS (
+            SELECT 1 FROM pseudo_classes pc
+            WHERE list_contains(ast_selector_nth_in_doc_names(), pc.pseudo_name)
+              AND pc.negated = CASE WHEN pc.nth_a = 0 THEN r.__nth_pos = pc.nth_b
+                                    ELSE (r.__nth_pos - pc.nth_b) % pc.nth_a = 0
+                                         AND (r.__nth_pos - pc.nth_b) * pc.nth_a >= 0 END)
+    ),
     matched AS (
-        SELECT * FROM matched_raw
+        SELECT * EXCLUDE (__nth_pos)
+        FROM (SELECT * EXCLUDE (__comb_ok),
+                     dense_rank() OVER (PARTITION BY file_path ORDER BY node_id) AS __nth_pos
+              FROM matched_in_doc WHERE __comb_ok) r
+        WHERE NOT EXISTS (
+            SELECT 1 FROM pseudo_classes pc
+            WHERE list_contains(ast_selector_nth_seen_names(), pc.pseudo_name)
+              AND pc.negated = CASE WHEN pc.nth_a = 0 THEN r.__nth_pos = pc.nth_b
+                                    ELSE (r.__nth_pos - pc.nth_b) % pc.nth_a = 0
+                                         AND (r.__nth_pos - pc.nth_b) * pc.nth_a >= 0 END)
     ),
 
     -- ::parent — the parent node

@@ -1,0 +1,253 @@
+# name: test/sql/ast_select_nth.test
+# group: [sql]
+
+# Issue #359: X:Nth(N) is the Nth match of X in document order, per file.
+# It is not CSS and not :nth-of-type(N) (Teague's decision, 2026-12-05:
+# "Document order"). duckeye turns `-E table:2` ("the second table in the
+# document") into `-Q 'table:Nth(2)' -x`.
+#
+# Contract:
+#   - The rows that match every other part of the selector are counted from 1,
+#     in node_id order (pre-order: by start position, an outer node before the
+#     nodes inside it).
+#   - The count restarts for each file and does not restart anywhere else.
+#   - N bigger than the number of matches gives no rows, not an error.
+#   - An integer N <= 0 raises an error. An+B forms (odd, -n+3) are accepted.
+#   - :Nth on an earlier step of a combinator raises the #127 guard.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+statement ok
+CREATE TABLE md AS SELECT * FROM read_ast('test/data/selectors/nth_two_tables.md');
+
+# Fixture facts: two sections, one table in each.
+query I
+SELECT string_agg(type || '@' || start_line, ',' ORDER BY node_id)
+FROM md WHERE type IN ('section', 'pipe_table');
+----
+section@1,pipe_table@3,section@7,pipe_table@9
+
+# --- The second table in the document ---
+
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('md', 'pipe_table:Nth(2)');
+----
+9
+
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('md', 'pipe_table:Nth(1)');
+----
+3
+
+# Control: each table is the first of its type under its own section, so the
+# CSS sibling count finds no second table.
+query I
+SELECT count(*) FROM ast_select_from('md', 'pipe_table:nth-of-type(2)');
+----
+0
+
+# --- The count does not restart per ancestor ---
+# 'section pipe_table:Nth(2)' is the 2nd of the tables that have a section
+# ancestor, not the 2nd table inside each section.
+
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('md', 'section pipe_table:Nth(2)');
+----
+9
+
+# --- N bigger than the number of matches: no rows, no error ---
+
+query I
+SELECT count(*) FROM ast_select_from('md', 'pipe_table:Nth(3)');
+----
+0
+
+# --- :not(:Nth(1)) is every match except the first ---
+
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('md', 'pipe_table:not(:Nth(1))');
+----
+9
+
+# --- A pseudo-element maps the Nth match ---
+
+query I
+SELECT string_agg(type || '@' || start_line, ',' ORDER BY node_id) FROM ast_select_from('md', 'pipe_table:Nth(2)::parent');
+----
+section@7
+
+# --- Source code: document order reaches into nested definitions ---
+
+statement ok
+CREATE TABLE py AS SELECT * FROM read_ast('test/data/python/selectors/nth_document_order.py');
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('py', '.func');
+----
+outer,inner,second
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('py', '.func:Nth(2)');
+----
+inner
+
+# Control: :nth-of-type(2) counts module-level siblings, so it is second.
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('py', 'function_definition:nth-of-type(2)');
+----
+second
+
+# The count applies after the compound's other filters, wherever written.
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('py', '.func:Nth(2)#second');
+----
+NULL
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('py', '.func:Nth(1)[name^=s]');
+----
+second
+
+# An+B: the first two matches.
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('py', '.func:Nth(-n+2)');
+----
+outer,inner
+
+# --- Counting is per file ---
+
+statement ok
+CREATE TABLE two_files AS SELECT * FROM read_ast(['test/data/python/selectors/nth_document_order.py',
+                                                 'test/data/python/selectors/nth_of_type.py']);
+
+query I
+SELECT string_agg(name, ',' ORDER BY file_path, node_id) FROM ast_select_from('two_files', '.func:Nth(2)');
+----
+inner,f2
+
+# --- N <= 0 raises ---
+
+statement error
+SELECT * FROM ast_select_from('md', 'pipe_table:Nth(0)');
+----
+counts from 1
+
+statement error
+SELECT * FROM ast_select_from('md', 'pipe_table:Nth(-1)');
+----
+counts from 1
+
+# --- :Nth on an earlier combinator step keeps the #127 guard ---
+
+statement error
+SELECT * FROM ast_select_from('md', 'section:Nth(2) pipe_table');
+----
+only supported on the last step of a combinator
+
+# =====================================================================
+# :nth-seen(N) is the long name of :Nth(N). :nth-in-doc(N) counts the nodes
+# that match the last compound alone, ignoring the combinator, and the
+# combinator check applies after the count (Teague, 2026-12-05: "Both,
+# :Nth = :nth-seen").
+# =====================================================================
+
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('md', 'pipe_table:nth-seen(2)');
+----
+9
+
+# With no combinator, the two counts are the same.
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('md', 'pipe_table:nth-in-doc(2)');
+----
+9
+
+# --- A table outside (A), one table in each of two block quotes (B, C) ---
+# (Not sections: markdown puts a table before the first heading in a
+# section with no heading, so it has a section ancestor too.)
+
+statement ok
+CREATE TABLE abc AS SELECT * FROM read_ast('test/data/selectors/nth_abc_tables.md');
+
+# Fixture facts: A has no block_quote ancestor; B and C each have one.
+query I
+SELECT string_agg(t.start_line || ':' || (SELECT count(*) FROM abc s
+                                           WHERE s.type = 'block_quote' AND t.node_id > s.node_id
+                                             AND t.node_id <= s.node_id + s.descendant_count),
+                  ',' ORDER BY t.node_id)
+FROM abc t WHERE t.type = 'pipe_table';
+----
+1:0,5:1,11:1
+
+# B is the 2nd table in the file, and it is inside a block quote.
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('abc', 'block_quote pipe_table:nth-in-doc(2)');
+----
+5
+
+# C is the 2nd of the tables that are inside a block quote.
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('abc', 'block_quote pipe_table:nth-seen(2)');
+----
+11
+
+query I
+SELECT string_agg(start_line::VARCHAR, ',' ORDER BY node_id) FROM ast_select_from('abc', 'block_quote pipe_table:Nth(2)');
+----
+11
+
+# A is the 1st table in the file, but it is not inside a block quote: no rows.
+query I
+SELECT count(*) FROM ast_select_from('abc', 'block_quote pipe_table:nth-in-doc(1)');
+----
+0
+
+# --- The same in source code ---
+
+statement ok
+CREATE TABLE abc_py AS SELECT * FROM read_ast('test/data/python/selectors/nth_in_doc.py');
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('abc_py', 'class_definition function_definition:nth-in-doc(2)');
+----
+b
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('abc_py', 'class_definition function_definition:nth-seen(2)');
+----
+c
+
+# --- Edge rules, as for :Nth ---
+
+query I
+SELECT count(*) FROM ast_select_from('abc', 'pipe_table:nth-in-doc(4)');
+----
+0
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('abc_py', '.func:nth-in-doc(-n+2)');
+----
+a,b
+
+query I
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select_from('abc_py', 'class_definition function_definition:not(:nth-in-doc(2))');
+----
+c
+
+statement error
+SELECT * FROM ast_select_from('abc', 'pipe_table:nth-in-doc(0)');
+----
+:nth-in-doc(0) counts from 1
+
+statement error
+SELECT * FROM ast_select_from('abc', 'pipe_table:nth-seen(0)');
+----
+:nth-seen(0) counts from 1
+
+statement error
+SELECT * FROM ast_select_from('abc', 'block_quote:nth-in-doc(1) pipe_table');
+----
+only supported on the last step of a combinator
