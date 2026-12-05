@@ -127,6 +127,13 @@ string CPPAdapter::ExtractCppCustomName(TSNode node, const string &content, cons
 				} else if (strcmp(decl_child_type, "destructor_name") == 0) {
 					// Destructor: ~ClassName()
 					return ExtractNodeText(decl_child, content);
+				} else if (strcmp(decl_child_type, "template_function") == 0) {
+					// Explicit specialization: template <> void foo<int>() {} (#158).
+					// The name is the `name` field; the template arguments are not.
+					TSNode name_node = ts_node_child_by_field_name(decl_child, "name", 4);
+					if (!ts_node_is_null(name_node)) {
+						return ExtractNodeText(name_node, content);
+					}
 				} else if (strcmp(decl_child_type, "qualified_identifier") == 0) {
 					// Qualified name like ClassName::methodName
 					// Extract just the last identifier (the function name part)
