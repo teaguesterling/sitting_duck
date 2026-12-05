@@ -164,6 +164,13 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # self, y, f, x; measured with ast_definitions on that file alone). No macro or
 # parser change in #398 touches definitions. 3752 measured on the merged build.
 #
+# 3752 -> 3755 with #355: a C parameter_declaration is named after its
+# declarator, not its first identifier. Per row over the pinned files: 4 added
+# (calls.c:12 r, calls.c:19 r, test.c:34 argv, test.c:156 msg; each had no
+# name), 1 removed (calls.c:5, the unnamed `FILE *` of a function pointer,
+# named after its type before), 7 renamed (test.c Node -> head x6,
+# operation_t -> op). 4 - 1 = 3.
+#
 # #389: the count is over a PINNED FILE LIST, not over all of test/data/**.
 # The count is meant to show that the binding rule did not change; a new
 # fixture is not a change in the rule. Over the whole tree, each new fixture
@@ -189,7 +196,7 @@ query I
 SELECT count(*) FROM corpus_defs
 WHERE replace(file_path, '\', '/') IN (SELECT path FROM pinned_files);
 ----
-3752
+3755
 
 # No surviving row has a same-name parent that also survived.
 query I
