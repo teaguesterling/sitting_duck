@@ -141,8 +141,11 @@ window_function	2
 # Test 9: Test hierarchical CTE parsing (platform-tolerant)
 # ==========================================================
 
+# #202: was COUNT(*) >= 0, which cannot fail. An exact count was dropped in
+# 87d55ac because DuckDB's parser gives a different count on macOS, so this is
+# a one-sided bound: zero table references is the failure it must catch.
 query I
-SELECT COUNT(*) >= 0 as has_valid_table_references
+SELECT COUNT(*) >= 1 as has_valid_table_references
 FROM parse_ast('
 WITH regional_sales AS (
     SELECT region, SUM(sales) as total_sales
@@ -153,7 +156,7 @@ SELECT * FROM regional_sales
 ', 'duckdb')
 WHERE type = 'table_reference';
 ----
-1
+true
 
 # Test 10: Test hierarchical JOIN parsing
 # ========================================

@@ -150,6 +150,27 @@ SELECT count(*) FROM ast_select_lint('li:nth-child(3n-1)');
 ----
 0
 
+# :nth-of-type() and :Nth() take the same arguments as :nth-child() (#359).
+query TTII
+SELECT code, text, start_column, end_column FROM ast_select_lint('li:nth-of-type(2x)');
+----
+unsupported-form	2x	16	18
+
+query TT
+SELECT code, text FROM ast_select_lint('li:Nth(2x)');
+----
+unsupported-form	2x
+
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-of-type(3n-1)');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('li:Nth(3n-1)');
+----
+0
+
 # A selector argument to :calls() (#191).
 query TTII
 SELECT code, text, start_column, end_column FROM ast_select_lint('.fn:calls(.fn#execute)');
@@ -356,7 +377,7 @@ statement ok
 CREATE TEMP MACRO mirror_list(path, list) AS TABLE
     SELECT unnest(regexp_extract_all(
                regexp_extract(content, '(?s)' || list || '\(name\) AS \(\s*VALUES(.*?)\n\s*\),', 1),
-               '''([a-z-]+)''', 1)) AS name
+               '''([A-Za-z-]+)''', 1)) AS name
     FROM read_text(path);
 
 statement ok
@@ -371,11 +392,13 @@ FROM (VALUES ('known_pseudo_class_names'), ('known_pseudo_element_names'),
 # comparison below pass with nothing compared. The counts are pinned on
 # purpose: a name added to both lists fails here too, so that the selectors
 # below that write out every name get the new name as well.
+# :Nth is not in either literal: both macros add it from
+# ast_selector_nth_seen_names() (#359), so a rename is one line.
 query TII
 SELECT list, len(engine), len(linter) FROM mirror_pairs ORDER BY list;
 ----
 known_attribute_names	13	13
-known_pseudo_class_names	32	32
+known_pseudo_class_names	35	35
 known_pseudo_element_names	9	9
 
 # Name for name, in both directions.
@@ -394,7 +417,7 @@ SELECT count(*) FROM ast_select_lint(
     '.fn:first-child:last-child:nth-child:empty:root:named:syntax:definition:reference'
     ':declaration:async:static:abstract:const:public:private:protected:decorated:typed'
     ':void:variadic:calls:called-by:is-called:is-referenced:exported:match:contains'
-    ':is-scope:in-scope:precedes:follows')
+    ':is-scope:in-scope:precedes:follows:nth-of-type:first-of-type:last-of-type:Nth')
 WHERE code LIKE 'unknown-%';
 ----
 0

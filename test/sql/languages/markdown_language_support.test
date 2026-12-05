@@ -32,19 +32,19 @@ true
 # =========================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/markdown/test.md')
+SELECT COUNT(*) FROM read_ast('test/data/languages/markdown/test.md')
 WHERE type LIKE '%heading%';
 ----
-true
+6
 
 # Test 5: Markdown paragraphs
 # ===========================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/markdown/test.md')
+SELECT COUNT(*) FROM read_ast('test/data/languages/markdown/test.md')
 WHERE type = 'paragraph';
 ----
-true
+14
 
 # Test 6: Markdown tree structure validation
 # ==========================================

@@ -32,19 +32,19 @@ true
 # =====================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/css/test.css')
+SELECT COUNT(*) FROM read_ast('test/data/languages/css/test.css')
 WHERE type = 'rule_set';
 ----
-true
+27
 
 # Test 5: CSS selectors
 # =====================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/css/test.css')
+SELECT COUNT(*) FROM read_ast('test/data/languages/css/test.css')
 WHERE type LIKE '%selector%';
 ----
-true
+63
 
 # Test 6: CSS tree structure validation
 # =====================================

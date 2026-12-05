@@ -311,11 +311,12 @@ SELECT
 
 # Compound: :exported:not(:is-referenced) — example from the docs
 # Uses a data file with unambiguously exported definitions
+# #202: was COUNT(*) >= 0. 4 of the 22 :exported nodes are never referenced.
 query I
-SELECT COUNT(*) >= 0 FROM ast_select('test/data/python/sample_app.py',
+SELECT string_agg(name, ',' ORDER BY node_id) FROM ast_select('test/data/python/sample_app.py',
     ':exported:not(:is-referenced)');
 ----
-true
+delete_user,search_users,bulk_import,retry
 
 # =============================================================================
 # :called-by / :calls — DIRECT (immediate scope.function), lambda-aware
