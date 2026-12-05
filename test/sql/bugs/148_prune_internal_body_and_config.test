@@ -165,26 +165,25 @@ SELECT
 9	9
 
 # =============================================================================
-# 6. DART IS NOT FIXED, AND THIS PINS THE LIMITATION DELIBERATELY
-#
-# READ THIS BEFORE "FIXING" A FAILURE HERE. The expected values below are the
-# CURRENT, KNOWN-INCOMPLETE behaviour, not the desired one. They are pinned so
-# the limitation is recorded instead of silently assumed.
+# 6. DART: A FUNCTION BODY IS RECOGNISED BY ITS OWN NODE (#314)
 #
 # Dart's function_signature carries DEFINITION_FUNCTION and the name, and is a
 # SIBLING of function_body -- both are children of program. So no walk up from
-# a DEFINITION_FUNCTION node reaches a Dart function body, and a Dart local
-# keeps IS_EXPORTED where the identical Python shape loses it. Dropping the
+# a DEFINITION_FUNCTION node reaches a Dart function body. Dropping the
 # IS_SCOPE requirement does not rescue Dart and breaks C++, where
 # function_declarator is itself a DEFINITION_FUNCTION child of
-# function_definition. See tracker/bugs/056, "Dart is NOT fixable this way".
+# function_definition (tracker/bugs/056).
 #
-# This equals main's behaviour, so it is an incompleteness, not a regression.
+# The fix is per-adapter: OpensFunctionBody<DartAdapter> names function_body
+# and function_expression_body as nodes that open a body. Every other adapter
+# keeps the default (false), so only Dart can move.
+#
 # `greet` in anonymous_functions.dart is a local inside a top-level Dart
-# function. It reads 'exported', and scope.function is NULL, which is the
-# mechanism: the body is not seen as being inside a function at all. When Dart
-# is fixed this becomes 'internal' and 'inside-fn', and this block and its
-# comment must be rewritten, not merely re-recorded.
+# function, so it is no longer exported.
+#
+# scope.function is NOT changed and still reads NULL: it names an enclosing
+# ancestor, and the Dart function is not an ancestor of its own body. That is
+# the remaining part of the Dart shape, pinned here so a change to it is seen.
 # =============================================================================
 
 query TTT
@@ -196,7 +195,28 @@ WHERE type = 'local_variable_declaration'
 ORDER BY node_id
 LIMIT 1;
 ----
-greet	exported	no-enclosing-fn
+greet	internal	no-enclosing-fn
+
+# No local inside a body is exported, in either body form: a block body and
+# an arrow body (function_expression_body / lambda).
+query I
+SELECT count(*) FILTER (WHERE is_exported(flags))
+FROM parse_ast(E'int top(int p) {\n  var localA = 1;\n  int nested() { var localB = 2; return localB; }\n  return localA + nested();\n}\nvar arrow = (int q) { var localC = 3; return localC; };\n', 'dart')
+WHERE name IN ('localA', 'localB', 'localC', 'nested', 'p', 'q');
+----
+0
+
+# The control: top-level definitions keep their flag. `top` and `arrow` are
+# public (no leading underscore), `_hidden` is private by Dart's own rule.
+query TT
+SELECT name, CASE WHEN is_exported(flags) THEN 'exported' ELSE 'internal' END
+FROM parse_ast(E'int top(int p) {\n  var localA = 1;\n  return localA;\n}\nvar arrow = 1;\nint _hidden() => 0;\n', 'dart')
+WHERE type IN ('function_signature', 'initialized_identifier')
+ORDER BY node_id;
+----
+top	exported
+arrow	exported
+_hidden	internal
 
 # The C++ shape that IS_SCOPE protects. function_declarator is itself a
 # DEFINITION_FUNCTION child of function_definition, so an ancestor test that
