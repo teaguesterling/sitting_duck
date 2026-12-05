@@ -42,12 +42,12 @@ def f(xs, m, n):
 WHERE s.type IN ('@', 'in')
 ORDER BY s.node_id;
 ----
-@	decorator	METADATA_ANNOTATION	false
-in	for_statement	FLOW_LOOP	true
-in	for_in_clause	FLOW_LOOP	true
-in	comparison_operator	OPERATOR_COMPARISON	false
-@	binary_operator	OPERATOR_ARITHMETIC	false
-in	not in	OPERATOR_COMPARISON	false
+@	decorator	METADATA_ANNOTATION	0
+in	for_statement	FLOW_LOOP	1
+in	for_in_clause	FLOW_LOOP	1
+in	comparison_operator	OPERATOR_COMPARISON	0
+@	binary_operator	OPERATOR_ARITHMETIC	0
+in	not in	OPERATOR_COMPARISON	0
 
 # ---------------------------------------------------------------------------
 # 2. The issue's own measurement, over the corpus.
