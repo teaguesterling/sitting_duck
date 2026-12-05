@@ -210,8 +210,12 @@ DEF_TYPE("enumerator", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIEL
 
 /**
  * @brief Function parameter: `type name` in parameter list
+ *
+ * #355: FIND_IN_DECLARATOR, as C++ does. The name is the declarator-id,
+ * reached through `*`, `[]` and `(*)(...)` (core/include/declarator_walk.hpp).
+ * FIND_IDENTIFIER took the first identifier, which for `Node *n` is the TYPE.
  */
-DEF_TYPE("parameter_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::PARAMETER, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("parameter_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::PARAMETER, FIND_IN_DECLARATOR, NONE, ASTNodeFlags::NAME_DEFINITION)
 
 /**
  * @brief Initializing declarator: `name = value` in declaration
