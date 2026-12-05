@@ -171,9 +171,20 @@ SELECT (SELECT count(*) FROM ast_type_map('javascript')
 # UNREACHABLE for typescript, whose grammar emits no jsx node, and reachable
 # for javascript and tsx. That is the sibling rule's cost: one table serves
 # three languages, so a type only two of them have is declared for all three.
+#
+# #223 moved typescript once more, 301 -> 304: ast_type_map() now lists the
+# DEF_TYPE_ANON declarations as rows with named = false, and typescript has
+# three (`string`, `number`, `object`). javascript has none, so it stays 209.
+# The named = true count is still 301.
 query II
 SELECT (SELECT count(*) FROM ast_type_map('javascript')) AS js,
        (SELECT count(*) FROM ast_type_map('typescript')) AS ts;
+----
+209	304
+
+query II
+SELECT (SELECT count(*) FROM ast_type_map('javascript') WHERE named) AS js,
+       (SELECT count(*) FROM ast_type_map('typescript') WHERE named) AS ts;
 ----
 209	301
 
