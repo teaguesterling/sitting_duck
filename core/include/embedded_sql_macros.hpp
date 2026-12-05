@@ -3425,12 +3425,12 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- rows that mean "can't answer" (#89).
         combinator_validation AS (
             SELECT CASE
-                WHEN NOT EXISTS (SELECT 1 FROM combinator_left) THEN true
+                WHEN NOT EXISTS (SELECT 1 FROM combinator_left) THEN NULL
                 WHEN (SELECT type FROM combinator_left) IN ('child_selector', 'descendant_selector',
                                                             'sibling_selector', 'adjacent_sibling_selector')
                   OR (SELECT type FROM combinator_right) IN ('child_selector', 'descendant_selector',
                                                              'sibling_selector', 'adjacent_sibling_selector')
-                THEN error(
+                THEN (
                     'ast_select: combinator chains of more than two steps (e.g. "A B C" or '
                     '"A > B > C") are not supported yet and would match nothing (issue #127). '
                     'Split the chain across ast_select calls, or express the inner step with :has().'
@@ -3451,7 +3451,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                         WHERE a.node_id IS NULL
                           AND s.node_id BETWEEN (SELECT node_id FROM combinator_left)
                                             AND (SELECT last_id FROM combinator_left))
-                THEN error(
+                THEN (
                     'ast_select: attribute and pseudo-class filters are only supported on the last '
                     'step of a combinator ("A B[name=x]", "A B:has(C)"), not on an earlier step '
                     '("A[name=x] B") (issue #127).'
@@ -3464,12 +3464,11 @@ CREATE OR REPLACE MACRO ast_select_from(
                       AND (SELECT right_type FROM combinator_parts) IS NULL
                       AND (SELECT right_class FROM combinator_parts) IS NULL
                       AND (SELECT right_id FROM combinator_parts) IS NULL)
-                THEN error(
+                THEN (
                     'ast_select: could not resolve a type, .class or #id for a combinator step; '
                     'refusing to match every node (issue #127).'
                 )
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         -- For simple/compound selectors: extract type, #name, .class filters.
@@ -3839,8 +3838,9 @@ CREATE OR REPLACE MACRO ast_select_from(
                    pargs.args_id IS NOT NULL AS has_arg_block,  -- `:calls()` vs bare `:calls` (#191)
                    -- #337: the whole :nth-child() argument text (An+B is one plain_value,
                    -- or a plain_value plus more nodes for the unsupported "of S" form).
-                   CASE WHEN cn.name = 'nth-child'
-                        THEN regexp_extract(pcs.name, '.*:nth-child\(([^()]*)\)$', 1) END AS nth_arg,
+                   -- #359: :nth-of-type() and its short form :Nth() take the same An+B.
+                   CASE WHEN cn.name IN ('nth-child', 'nth-of-type', 'Nth')
+                        THEN regexp_extract(pcs.name, '.*:' || cn.name || '\(([^()]*)\)$', 1) END AS nth_arg,
                    false as negated
             FROM sel_pseudo_classes pcs
             JOIN sel_class_names cn ON cn.parent_id = pcs.node_id
@@ -3863,8 +3863,8 @@ CREATE OR REPLACE MACRO ast_select_from(
                    fin.name AS pseudo_arg_name,
                    fpv.name AS pseudo_arg_plain,
                    pargs.args_id IS NOT NULL AS has_arg_block,
-                   CASE WHEN cn.name = 'nth-child'
-                        THEN regexp_extract(pcs.name, '.*:nth-child\(([^()]*)\)$', 1) END AS nth_arg,
+                   CASE WHEN cn.name IN ('nth-child', 'nth-of-type', 'Nth')
+                        THEN regexp_extract(pcs.name, '.*:' || cn.name || '\(([^()]*)\)$', 1) END AS nth_arg,
                    true as negated
             FROM sel_pseudo_classes pcs
             JOIN sel_class_names cn ON cn.parent_id = pcs.node_id
@@ -3914,6 +3914,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                    nth_arg,
                    -- #337: :nth-child(An+B) as (nth_a, nth_b). NULL = not An+B, which
                    -- nth_child_validation raises on. Whitespace is dropped first.
+                   -- #359: the same for :nth-of-type(An+B) and :Nth(An+B).
                    CASE WHEN nth_norm IN ('odd', 'even') THEN 2
                         WHEN regexp_full_match(nth_norm, '[+-]?[0-9]+') THEN 0
                         WHEN regexp_full_match(nth_norm, '[+-]?[0-9]*n([+-][0-9]+)?')
@@ -3950,6 +3951,8 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- Unknown names raise an error rather than silently matching/mismatching.
         known_pseudo_class_names(name) AS (
             VALUES ('first-child'), ('last-child'), ('nth-child'), ('empty'), ('root'),
+                   -- #359: CSS of-type positions, and :Nth(N) for :nth-of-type(N)
+                   ('nth-of-type'), ('first-of-type'), ('last-of-type'), ('Nth'),
                    ('named'), ('syntax'),
                    ('definition'), ('reference'), ('declaration'),
                    ('async'), ('static'), ('abstract'), ('const'),
@@ -3971,7 +3974,7 @@ CREATE OR REPLACE MACRO ast_select_from(
         retired_scope_validation AS (
             SELECT CASE
                 WHEN EXISTS (SELECT 1 FROM pseudo_classes pc WHERE pc.pseudo_name = 'scope')
-                THEN error(
+                THEN (
                     'ast_select: :scope is not a pseudo-class -- it was ambiguous between '
                     'three different operations. Use ::scope (pseudo-element) to MAP each '
                     'match to its enclosing scope; :is-scope or :is-scope(X) to FILTER to '
@@ -3979,8 +3982,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                     ':in-scope(X) to FILTER by the scope a node is IN '
                     '(.fn:in-scope(.class#Animal)).'
                 )
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         pseudo_class_validation AS (
@@ -3992,7 +3994,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                           SELECT 1 FROM duckdb_functions()
                           WHERE function_name = format('ast_selector_predicate_{}', pc.pseudo_name)
                       )
-                ) THEN error(
+                ) THEN (
                     CASE WHEN NOT (SELECT available FROM has_func_apply)
                     THEN format(
                         'ast_select: unknown pseudo-class ":{}". '
@@ -4027,20 +4029,19 @@ CREATE OR REPLACE MACRO ast_select_from(
                 )
                 WHEN (SELECT COUNT(*) FROM pseudo_classes
                       WHERE pseudo_name IN ('match', 'contains')) > 1
-                THEN error(
+                THEN (
                     'ast_select: only one :match or :contains pattern per selector. '
                     'To combine multiple patterns, chain ast_select calls via CTE.'
                 )
-                ELSE true
-            END as ok
+            END AS msg
+
+)SQLMACRO"
+        R"SQLMACRO(
         ),
 
         -- Zero-arity pseudo-classes: an argument is an ERROR, not something to ignore (#184).
         -- Before this, `.fn:typed(None)` and `.fn:decorated(by="property")` parsed, ran, and
         -- returned the BARE result -- a deliberately nonsense argument behaved exactly like a
-
-)SQLMACRO"
-        R"SQLMACRO(
         -- plausible one, so the mistake was unobservable at runtime and the caller got a
         -- superset that looked like a reasonable answer. pseudo_class_validation above catches
         -- an unknown NAME; this catches a known name handed an argument it cannot read.
@@ -4051,6 +4052,7 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- pseudo_arg alone would wrongly reject them.
         zero_arity_pseudo_class_names(name) AS (
             VALUES ('first-child'), ('last-child'), ('empty'), ('root'),
+                   ('first-of-type'), ('last-of-type'),
                    ('named'), ('syntax'),
                    ('definition'), ('reference'), ('declaration'),
                    ('async'), ('static'), ('abstract'), ('const'),
@@ -4068,7 +4070,7 @@ CREATE OR REPLACE MACRO ast_select_from(
         ),
         zero_arity_validation AS (
             SELECT CASE
-                WHEN EXISTS (SELECT 1 FROM zero_arity_offender) THEN error(format(
+                WHEN EXISTS (SELECT 1 FROM zero_arity_offender) THEN (format(
                     'ast_select: :{} takes no argument. {}',
                     (SELECT name FROM zero_arity_offender),
                     CASE (SELECT name FROM zero_arity_offender)
@@ -4081,8 +4083,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                         ELSE 'It is a boolean predicate -- write it with no parentheses.'
                     END
                 ))
-                ELSE true
-            END as ok
+            END AS msg
         ),
 
         -- :calls / :called-by require a bare NAME argument (#191).
@@ -4126,7 +4127,7 @@ CREATE OR REPLACE MACRO ast_select_from(
         ),
         name_arg_validation AS (
             SELECT CASE
-                WHEN EXISTS (SELECT 1 FROM name_arg_offender) THEN error(format(
+                WHEN EXISTS (SELECT 1 FROM name_arg_offender) THEN (format(
                     'ast_select: :{}() takes a function NAME, for example :{}(execute). '
                     'The argument given is not a name. It would be ignored, and the '
                     'filter would then match every node with any call. Selector '
@@ -4136,8 +4137,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                     (SELECT name FROM name_arg_offender),
                     (SELECT name FROM name_arg_offender)
                 ))
-                ELSE true
-            END as ok
+            END AS msg
         ),
 
         -- :scope / :in-scope argument guards (#145). Both take the same grammar
@@ -4162,7 +4162,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                       AND (length(pc.pseudo_arg_plain) - length(replace(pc.pseudo_arg_plain, '#', '')) > 1
                            OR split_part(pc.pseudo_arg_plain, '#', 1) = ''
                            OR split_part(pc.pseudo_arg_plain, '#', 2) = '')
-                ) THEN error(format(
+                ) THEN (format(
                     'ast_select: :{}({}) — malformed #name filter. Write one name after a '
                     'single #, e.g. :{}(function#foo), :{}(.fn#foo) or '
                     ':{}(function_definition#foo).',
@@ -4183,7 +4183,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                     WHERE pc.pseudo_name = 'in-scope'
                       AND pc.pseudo_arg IS NULL AND pc.pseudo_arg_class IS NULL
                       AND pc.pseudo_arg_plain IS NULL
-                ) THEN error(
+                ) THEN (
                     'ast_select: :in-scope requires an argument — a scope kind '
                     '(:in-scope(function)), a named scope (:in-scope(.fn#foo)), or a '
                     'node type (:in-scope(function_definition)). Use bare :is-scope to '
@@ -4199,7 +4199,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                           OR is_semantic_type(semantic_type_code('DEFINITION_CLASS'), UPPER(pc.pseudo_arg_class))
                           OR is_semantic_type(semantic_type_code('DEFINITION_MODULE'), UPPER(pc.pseudo_arg_class))
                       )
-                ) THEN error(format(
+                ) THEN (format(
                     'ast_select: :{}(.{}) is not supported. The semantic-class form of '
                     ':scope / :in-scope currently accepts only function, class, or module '
                     '(e.g. :scope(.fn), :in-scope(.class#Foo), :scope(.mod)). Arbitrary '
@@ -4221,8 +4221,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                        )
                      LIMIT 1)
                 ))
-                ELSE true
-            END as ok
+            END AS msg
         ),
 
         -- [peek...] guard: a peek filter against a table whose peek column was
@@ -4240,13 +4239,12 @@ CREATE OR REPLACE MACRO ast_select_from(
                 WHEN EXISTS (SELECT 1 FROM attr_conditions WHERE attr_name = 'peek')
                      AND EXISTS (SELECT 1 FROM ast)
                      AND NOT EXISTS (SELECT 1 FROM ast WHERE peek IS NOT NULL)
-                THEN error(
+                THEN (
                     'ast_select: the selector filters on [peek...] but the source has no peek text '
                     '(the peek column is entirely NULL — parsed with peek := ''none''?). '
                     'Re-parse with read_ast(..., peek := ''full'') to use peek filters.'
                 )
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         -- Attribute filter validation (issue #89): reject documented-looking but
@@ -4265,13 +4263,13 @@ CREATE OR REPLACE MACRO ast_select_from(
             SELECT CASE
                 WHEN EXISTS (
                     SELECT 1 FROM attr_conditions ac
-                    WHERE ac.attr_name IS NOT NULL
-                      AND ac.attr_name NOT IN (SELECT name FROM known_attribute_names)
-                ) THEN error(format(
-                    'ast_select: unknown attribute "[{}...]". Supported attributes: '
 
 )SQLMACRO"
         R"SQLMACRO(
+                    WHERE ac.attr_name IS NOT NULL
+                      AND ac.attr_name NOT IN (SELECT name FROM known_attribute_names)
+                ) THEN (format(
+                    'ast_select: unknown attribute "[{}...]". Supported attributes: '
                     'name, type, language, semantic, modifier, annotation, qualified, '
                     'signature, params, peek, receiver, file, line.',
                     (SELECT ac.attr_name FROM attr_conditions ac
@@ -4282,7 +4280,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                 WHEN EXISTS (
                     SELECT 1 FROM attr_conditions ac
                     WHERE ac.attr_op != '=' AND ac.attr_name IN ('language', 'semantic', 'params', 'line')
-                ) THEN error(format(
+                ) THEN (format(
                     'ast_select: attribute "{}" only supports exact match (=), not "{}". '
                     'For prefix/suffix/substring matching on node types use the type '
                     'attribute operators — [type^=call], [type$=_statement], [type*=expr] '
@@ -4298,12 +4296,11 @@ CREATE OR REPLACE MACRO ast_select_from(
                 WHEN EXISTS (
                     SELECT 1 FROM attr_conditions ac
                     WHERE ac.attr_op IN ('^=', '$=') AND ac.attr_name = 'modifier'
-                ) THEN error(
+                ) THEN (
                     'ast_select: attribute "modifier" supports = and *= (both meaning '
                     '"has this modifier" — modifiers is a list), not ^= or $=.'
                 )
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         -- Unknown semantic class raises instead of matching nothing (#188).
@@ -4349,7 +4346,7 @@ CREATE OR REPLACE MACRO ast_select_from(
         ),
         semantic_class_validation AS (
             SELECT CASE
-                WHEN EXISTS (SELECT 1 FROM unknown_semantic_class) THEN error(format(
+                WHEN EXISTS (SELECT 1 FROM unknown_semantic_class) THEN (format(
                     'ast_select: unknown semantic class ".{}". {}',
                     (SELECT cls FROM unknown_semantic_class),
                     CASE
@@ -4368,8 +4365,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                         ELSE 'Full list: SELECT selector, resolves_to FROM ast_semantic_aliases().'
                     END
                 ))
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         -- #name-on-call binding guard (issues #88/#89): a selector that binds a
@@ -4416,7 +4412,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                                   AND NOT is_syntax_only(flags)
                                   AND NOT is_constituent(flags)
                                   AND name IS NOT NULL AND name != '')
-                THEN error(
+                THEN (
                     'ast_select: the selector binds a name to call nodes (e.g. .call#foo) '
                     'but no call node in this source carries a callee name. Either the '
                     'grammar''s call nodes are not covered by callee-name extraction, or '
@@ -4425,8 +4421,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                     '(see read_ast docs), and please report the language so extraction '
                     'can be extended.'
                 )
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         -- Detect pseudo-element (::callers, ::callees, etc.).
@@ -4456,14 +4451,13 @@ CREATE OR REPLACE MACRO ast_select_from(
                 WHEN (SELECT element_name FROM pseudo_element) IS NOT NULL
                      AND (SELECT element_name FROM pseudo_element) NOT IN
                          (SELECT name FROM known_pseudo_element_names)
-                THEN error(format(
+                THEN (format(
                     'ast_select: unknown pseudo-element "::{}". Supported: ::parent, '
                     '::parent-definition, ::scope, ::next-sibling, ::prev-sibling, '
                     '::callers, ::callees, ::call-sites.',
                     (SELECT element_name FROM pseudo_element)
                 ))
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         -- :has() argument validation (issue #89): has_conditions extracts only
@@ -4484,19 +4478,25 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- filter, a combinator -- used to be dropped silently, so the :not()
         -- excluded nothing. Reject it.
         -- #337: an :nth-child() argument that is not An+B (or the "of S" form)
-        -- used to match nothing, silently. Reject it.
+        -- used to match nothing, silently. Reject it. #359: the same for
+        -- :nth-of-type() and :Nth(). The message names the pseudo-class written.
+        nth_child_offender AS (
+            SELECT pseudo_name, COALESCE(nth_arg, '...') AS arg
+            FROM pseudo_classes
+            WHERE pseudo_name IN ('nth-child', 'nth-of-type', 'Nth') AND nth_a IS NULL
+            ORDER BY pseudo_name, arg
+            LIMIT 1
+        ),
         nth_child_validation AS (
             SELECT CASE
-                WHEN EXISTS (SELECT 1 FROM pseudo_classes
-                             WHERE pseudo_name = 'nth-child' AND nth_a IS NULL)
-                THEN error(format(
-                    'ast_select: :nth-child({}) is not supported. Write an integer, odd, '
+                WHEN EXISTS (SELECT 1 FROM nth_child_offender)
+                THEN (format(
+                    'ast_select: :{}({}) is not supported. Write an integer, odd, '
                     'even, or An+B such as 2n+1 (issue #337). The "of S" form is not '
                     'supported.',
-                    (SELECT COALESCE(nth_arg, '...') FROM pseudo_classes
-                     WHERE pseudo_name = 'nth-child' AND nth_a IS NULL LIMIT 1)))
-                ELSE true
-            END AS ok
+                    (SELECT pseudo_name FROM nth_child_offender),
+                    (SELECT arg FROM nth_child_offender)))
+            END AS msg
         ),
         not_args_validation AS (
             SELECT CASE
@@ -4505,20 +4505,19 @@ CREATE OR REPLACE MACRO ast_select_from(
                     JOIN sel_class_names cn ON cn.parent_id = f.pcs_id AND cn.name = 'not'
                     JOIN sel_pcs_outside_any_args outside ON outside.pcs_id = f.pcs_id
                     WHERE NOT f.simple AND f.item_type <> 'pseudo_class_selector'
-                ) THEN error(format(
+                ) THEN (format(
                     'ast_select: "{}" inside :not(...) is not supported (only a type, '
+
+)SQLMACRO"
+        R"SQLMACRO(
                     '#name, .class, a pseudo-class or :has() are honored there; issue '
                     '#330). Filter it in SQL over the result, or chain ast_select calls.',
                     (SELECT f.item_text FROM sel_arg_item_filters f
                      JOIN sel_class_names cn ON cn.parent_id = f.pcs_id AND cn.name = 'not'
-
-)SQLMACRO"
-        R"SQLMACRO(
                      JOIN sel_pcs_outside_any_args outside ON outside.pcs_id = f.pcs_id
                      WHERE NOT f.simple AND f.item_type <> 'pseudo_class_selector'
                      ORDER BY f.item_id LIMIT 1)))
-                ELSE true
-            END AS ok
+            END AS msg
         ),
         has_args_validation AS (
             SELECT CASE
@@ -4527,7 +4526,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                     JOIN sel_has_arg_blocks hb
                       ON s.node_id > hb.args_id
                      AND s.node_id <= hb.args_id + hb.args_descendants
-                ) THEN error(
+                ) THEN (
                     'ast_select: attribute filters inside :has(...) are not supported '
                     '(only a type, #name, and .class are honored there). Filter the '
                     'attribute in SQL over the result, or chain ast_select calls.'
@@ -4537,7 +4536,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                     JOIN sel_has_arg_blocks hb
                       ON pcs.node_id > hb.args_id
                      AND pcs.node_id <= hb.args_id + hb.args_descendants
-                ) THEN error(
+                ) THEN (
                     'ast_select: pseudo-classes inside :has(...) are not supported '
                     '(only a type, #name, and .class are honored there). Chain '
                     'ast_select calls to compose conditions.'
@@ -4549,13 +4548,12 @@ CREATE OR REPLACE MACRO ast_select_from(
                      AND c.node_id <= hb.args_id + hb.args_descendants
                     WHERE c.type IN ('child_selector', 'descendant_selector',
                                      'sibling_selector', 'adjacent_sibling_selector')
-                ) THEN error(
+                ) THEN (
                     'ast_select: combinators inside :has(...) are not supported '
                     '(only a type, #name, and .class are honored there). Chain '
                     'ast_select calls to compose structural conditions.'
                 )
-                ELSE true
-            END AS ok
+            END AS msg
         ),
 
         -- :match("code") / :contains("code") — structural code pattern.
@@ -4694,6 +4692,34 @@ CREATE OR REPLACE MACRO ast_select_from(
             WHERE pc.pseudo_name = 'last-child'
 
             UNION ALL
+            -- #359: :nth-of-type(An+B) / :Nth(An+B), :first-of-type, :last-of-type.
+            -- The position counts only siblings (same parent) of the same type,
+            -- from 1, in sibling order: CSS semantics. A root node has no
+            -- parent; the roots of one file count as one sibling group.
+            -- The EXISTS is uncorrelated, so a selector without these
+            -- pseudo-classes filters every row out before the window runs.
+            SELECT pc.pc_id, n.file_path, n.node_id
+            FROM pseudo_classes pc
+            JOIN (
+                SELECT file_path, node_id,
+                       row_number() OVER (PARTITION BY file_path, parent_id, type
+                                          ORDER BY sibling_index) AS type_pos,
+                       count(*) OVER (PARTITION BY file_path, parent_id, type) AS type_count
+                FROM ast
+                WHERE EXISTS (SELECT 1 FROM pseudo_classes
+                              WHERE pseudo_name IN ('nth-of-type', 'Nth',
+                                                    'first-of-type', 'last-of-type'))
+            ) n ON CASE pc.pseudo_name
+                       WHEN 'first-of-type' THEN n.type_pos = 1
+                       WHEN 'last-of-type' THEN n.type_pos = n.type_count
+                       -- p = A*n + B for some n >= 0, as for :nth-child (#337).
+                       ELSE CASE WHEN pc.nth_a = 0 THEN n.type_pos = pc.nth_b
+                                 ELSE (n.type_pos - pc.nth_b) % pc.nth_a = 0
+                                      AND (n.type_pos - pc.nth_b) * pc.nth_a >= 0 END
+                   END
+            WHERE pc.pseudo_name IN ('nth-of-type', 'Nth', 'first-of-type', 'last-of-type')
+
+            UNION ALL
             -- :calls(name) -- the function whose body DIRECTLY holds the call.
             SELECT pc.pc_id, callee.file_path, callee.scope.function AS node_id
             FROM pseudo_classes pc
@@ -4731,6 +4757,9 @@ CREATE OR REPLACE MACRO ast_select_from(
             -- named definition referenced itself and :not(:is-referenced), the
             -- documented dead-code query, was always empty.
             -- This also excludes a recursive self-call, by Teague's ruling of
+
+)SQLMACRO"
+        R"SQLMACRO(
             -- 2026-11-05: dead-code detection is the documented purpose, and a
             -- function called only by itself is dead. ast_dead_code() answers a
             -- different question and still counts self-calls.
@@ -4766,9 +4795,6 @@ CREATE OR REPLACE MACRO ast_select_from(
                       AND r.node_id <= a.node_id + a.descendant_count
                       AND r.node_id + (SELECT len FROM ast_pattern_len) - 1
                           <= a.node_id + a.descendant_count
-
-)SQLMACRO"
-        R"SQLMACRO(
             WHERE pc.pseudo_name = 'contains'
 
             UNION ALL
@@ -4857,9 +4883,11 @@ CREATE OR REPLACE MACRO ast_select_from(
               -- #337: tree-sitter-css splits a negative B (`3n-1`) into a plain_value
               -- and an ERROR inside :nth-child()'s arguments. nth_child_validation
               -- checks the whole argument text, so the ERROR is not stray here.
+              -- #359: the same for :nth-of-type() and :Nth().
               AND (n.type <> 'ERROR' OR COALESCE(n.parent_id, -1) NOT IN (
                   SELECT ab.node_id FROM sel_arg_blocks ab
-                  JOIN sel_class_names cn ON cn.parent_id = ab.parent_id AND cn.name = 'nth-child'))
+                  JOIN sel_class_names cn ON cn.parent_id = ab.parent_id
+                                         AND cn.name IN ('nth-child', 'nth-of-type', 'Nth')))
               -- Pseudo-elements (::callers, ::parent-definition, ...) are legitimate
               -- post-match transforms; keep them out of the stray check even if a
               -- future parse shape puts them beside sel_root_raw.
@@ -4908,29 +4936,78 @@ CREATE OR REPLACE MACRO ast_select_from(
         selector_list_validation AS (
             SELECT CASE
                 WHEN EXISTS (SELECT 1 FROM list_filters WHERE unsupported)
-                THEN error(format(
+                THEN (format(
                     'ast_select: a selector list ("A, B") may only hold type, .class and '
                     '#id items, and "{}" is not one (issue #330). Run that item in its '
                     'own ast_select call and combine the results with UNION.',
                     (SELECT item_text FROM list_filters WHERE unsupported ORDER BY item_id LIMIT 1)))
-                ELSE true
-            END AS ok
+            END AS msg
         ),
         parse_completeness_validation AS (
             SELECT CASE
                 WHEN EXISTS (SELECT 1 FROM sel_uncovered)
-                THEN error(format(
+                THEN (format(
                     'ast_select: malformed selector — the parse does not cover the '
                     'whole selector text (unclosed bracket, stray token, or unknown '
                     'construct) near "{}". Check brackets, quotes, and pseudo-class '
                     'syntax.',
                     (SELECT peek FROM sel_uncovered ORDER BY node_id LIMIT 1)))
-                ELSE true
-            END AS ok
+            END AS msg
+        ),
+
+        -- The ONE raising site for every "can't answer" guard (#258).
+        --
+        -- Each *_validation CTE above computes a message, or NULL, and raises
+        -- nothing itself. They used to call error() themselves and were folded
+        -- into one AND. SQL gives no operand order for AND, so for a selector
+        -- that two guards match, either message was a legal result: the
+        -- planner chose, and malformed_selectors.test once failed on mingw for
+        -- that reason. COALESCE picks by POSITION, so the order below is the
+        -- contract, whatever order the operands are evaluated in.
+        --
+        -- Precedence, most fundamental first:
+        --   1. parse completeness: the parse does not cover the text, so no
+        --      later guard is reading what the user wrote.
+        --   2. vocabulary: a name the engine does not know.
+        --   3. structure: a combinator chain, a list item, :not() / :has()
+        --      contents the engine cannot honour.
+        --   4. argument shape: an argument the pseudo-class cannot read.
+        --   5. the source data: the guard depends on the table, not the selector.
+        -- Inside a group, the more specific message comes first (:scope has its
+        -- own text, so it beats "unknown pseudo-class").
+        -- Pinned by test/sql/bugs/258_guard_precedence.test.
+        selector_guard AS (
+            SELECT CASE WHEN m IS NOT NULL THEN error(m) ELSE true END AS ok
+            FROM (SELECT COALESCE(
+                -- 1. parse completeness
+                (SELECT msg FROM parse_completeness_validation),
+                -- 2. vocabulary
+                (SELECT msg FROM retired_scope_validation),
+                (SELECT msg FROM pseudo_class_validation),
+                (SELECT msg FROM pseudo_element_validation),
+                (SELECT msg FROM attr_filter_validation),
+                (SELECT msg FROM semantic_class_validation),
+                -- 3. structure
+                (SELECT msg FROM combinator_validation),
+                (SELECT msg FROM selector_list_validation),
+                (SELECT msg FROM not_args_validation),
+                (SELECT msg FROM has_args_validation),
+                -- 4. argument shape
+                (SELECT msg FROM zero_arity_validation),
+                (SELECT msg FROM name_arg_validation),
+                (SELECT msg FROM scope_arg_validation),
+                (SELECT msg FROM nth_child_validation),
+                -- 5. the source data
+                (SELECT msg FROM peek_filter_validation),
+                (SELECT msg FROM call_name_binding_validation)) AS m)
         ),
 
         -- Precompute selector properties as scalars.
-        -- validations_ok folds ALL "can't answer" guards (#89) into the one-row
+
+)SQLMACRO"
+        R"SQLMACRO(
+        -- validations_ok carries ALL "can't answer" guards (#89), through
+        -- selector_guard, into the one-row
         -- CTE that every matched_base branch cross-joins. This is deliberate:
         -- the guards must fire even when the branch's row filters match ZERO
         -- rows (the guarded situations — e.g. `.call#foo` over unnamed call
@@ -4953,22 +5030,7 @@ CREATE OR REPLACE MACRO ast_select_from(
                 (SELECT left_id FROM combinator_parts) as left_id,
                 (SELECT right_class FROM combinator_parts) as right_class,
                 (SELECT right_id FROM combinator_parts) as right_id,
-                ((SELECT ok FROM pseudo_class_validation)
-                 AND (SELECT ok FROM retired_scope_validation)
-                 AND (SELECT ok FROM zero_arity_validation)
-                 AND (SELECT ok FROM scope_arg_validation)
-                 AND (SELECT ok FROM name_arg_validation)
-                 AND (SELECT ok FROM peek_filter_validation)
-                 AND (SELECT ok FROM attr_filter_validation)
-                 AND (SELECT ok FROM semantic_class_validation)
-                 AND (SELECT ok FROM call_name_binding_validation)
-                 AND (SELECT ok FROM pseudo_element_validation)
-                 AND (SELECT ok FROM has_args_validation)
-                 AND (SELECT ok FROM not_args_validation)
-                 AND (SELECT ok FROM nth_child_validation)
-                 AND (SELECT ok FROM combinator_validation)
-                 AND (SELECT ok FROM selector_list_validation)
-                 AND (SELECT ok FROM parse_completeness_validation)) as validations_ok
+                (SELECT ok FROM selector_guard) as validations_ok
         ),
 
     -- Dispatch by sel_type using UNION ALL instead of a single CASE.
@@ -5009,9 +5071,6 @@ CREATE OR REPLACE MACRO ast_select_from(
         SELECT a.*
         FROM ast a, sel_props sp
         WHERE sp.validations_ok
-
-)SQLMACRO"
-        R"SQLMACRO(
           AND sp.sel_type = 'selectors'
           AND (a.file_path, a.node_id) IN (
               SELECT a2.file_path, a2.node_id FROM ast a2, list_filters f
@@ -5213,6 +5272,9 @@ CREATE OR REPLACE MACRO ast_select_from(
                 CASE ac.attr_op WHEN '*=' THEN a.type LIKE '%' || ac.attr_value_esc || '%' ESCAPE '\'
                                 WHEN '^=' THEN a.type LIKE ac.attr_value_esc || '%' ESCAPE '\'
                                 WHEN '$=' THEN a.type LIKE '%' || ac.attr_value_esc ESCAPE '\'
+
+)SQLMACRO"
+        R"SQLMACRO(
                                 ELSE a.type = ac.attr_value END
             WHEN ac.attr_name = 'language' THEN a.language = ac.attr_value
             -- [semantic=X] matches the SAME node set as the class `.X` (#243).
@@ -5267,9 +5329,6 @@ CREATE OR REPLACE MACRO ast_select_from(
             WHEN ac.attr_name = 'receiver' THEN
                 CASE ac.attr_op WHEN '*=' THEN a.receiver LIKE '%' || ac.attr_value_esc || '%' ESCAPE '\'
                                 WHEN '^=' THEN a.receiver LIKE ac.attr_value_esc || '%' ESCAPE '\'
-
-)SQLMACRO"
-        R"SQLMACRO(
                                 WHEN '$=' THEN a.receiver LIKE '%' || ac.attr_value_esc ESCAPE '\'
                                 ELSE a.receiver = ac.attr_value END
 
@@ -5333,6 +5392,11 @@ CREATE OR REPLACE MACRO ast_select_from(
             WHEN 'nth-child' THEN CASE WHEN pc.nth_a = 0 THEN a.sibling_index + 1 = pc.nth_b
                                        ELSE (a.sibling_index + 1 - pc.nth_b) % pc.nth_a = 0
                                             AND (a.sibling_index + 1 - pc.nth_b) * pc.nth_a >= 0 END
+            -- #359: positions among siblings of the same type.
+            WHEN 'nth-of-type' THEN h.pc_id IS NOT NULL    -- pc_hits
+            WHEN 'Nth' THEN h.pc_id IS NOT NULL            -- pc_hits
+            WHEN 'first-of-type' THEN h.pc_id IS NOT NULL  -- pc_hits
+            WHEN 'last-of-type' THEN h.pc_id IS NOT NULL   -- pc_hits
             WHEN 'empty' THEN a.children_count = 0
             WHEN 'root' THEN a.depth = 0
 
@@ -5422,6 +5486,9 @@ CREATE OR REPLACE MACRO ast_select_from(
             --   :is-scope                     any scope boundary
             --   :is-scope(function|class|module) a scope of that semantic kind
             --   :is-scope(.fn|.cls|.mod ...)  same, via any semantic-class alias
+
+)SQLMACRO"
+        R"SQLMACRO(
             --   :is-scope(<tree-sitter type>) a scope of that exact node type
             --   :is-scope(.fn#foo)            the scope boundary named foo
             -- NOTE (#184): the argument describes THIS node, so a semantic class
@@ -5488,9 +5555,6 @@ CREATE OR REPLACE MACRO ast_select_from(
 
     -- =====================================================================
     -- Pseudo-element dispatch: navigate FROM matched nodes to related nodes
-
-)SQLMACRO"
-        R"SQLMACRO(
     -- =====================================================================
 
     -- The matched nodes (before pseudo-element transformation)
@@ -5680,6 +5744,9 @@ CREATE OR REPLACE MACRO ast_select(
     -- extracted text per file) — paid only when the selector filters on peek.
     -- NOTE for ast_select_rules (currently WIP, duckdb/duckdb#21890): a
     -- column-valued selector cannot fold this CASE at bind time; if the lateral
+
+)SQLMACRO"
+        R"SQLMACRO(
     -- dispatch is revived, it should pre-parse with peek := 'full' and use
     -- ast_select_from directly instead of this wrapper.
     --
@@ -5730,7 +5797,8 @@ CREATE OR REPLACE MACRO ast_select(
 --                                    more than two steps (#127); an attribute or a
 --                                    combinator in :not() (#330); an attribute, a
 --                                    pseudo-class or a combinator in :has() (#89); an
---                                    :nth-child() argument that is not An+B (#337); a
+--                                    :nth-child(), :nth-of-type() or :Nth() argument
+--                                    that is not An+B (#337, #359); a
 --                                    selector argument to :calls()/:called-by() (#191);
 --                                    a selector-list item that is not type/.class/#id (#330)
 -- Group B (only when `language` is given):
@@ -5830,6 +5898,7 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
         -- MIRROR of css_selectors.sql known_pseudo_class_names.
         known_pseudo_class_names(name) AS (
             VALUES ('first-child'), ('last-child'), ('nth-child'), ('empty'), ('root'),
+                   ('nth-of-type'), ('first-of-type'), ('last-of-type'), ('Nth'),
                    ('named'), ('syntax'),
                    ('definition'), ('reference'), ('declaration'),
                    ('async'), ('static'), ('abstract'), ('const'),
@@ -5864,7 +5933,7 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             WHERE n.type IN ('ERROR', 'MISSING')
               AND NOT (n.type = 'ERROR'
                        AND n.parent_id IN (SELECT node_id FROM arg_blocks
-                                           WHERE pseudo_name = 'nth-child'))
+                                           WHERE pseudo_name IN ('nth-child', 'nth-of-type', 'Nth')))
             UNION ALL
             -- A token tree-sitter inserted to recover (`[name=foo` gets its `]`):
             -- it has no width.
@@ -5960,17 +6029,18 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
                    OR n.type IN (SELECT type FROM combinator_types))
             UNION ALL
             -- An :nth-child() argument that is not An+B: the text inside the parentheses.
+            -- :nth-of-type() and :Nth() take the same argument (#359).
             SELECT ab.node_id, substr(ab.text, 2, length(ab.text) - 2),
                    ab.start_column + 1, ab.end_column - 1
             FROM arg_blocks ab
-            WHERE ab.pseudo_name = 'nth-child'
+            WHERE ab.pseudo_name IN ('nth-child', 'nth-of-type', 'Nth')
+
+)SQLMACRO"
+        R"SQLMACRO(
               AND NOT regexp_full_match(
                       lower(regexp_replace(substr(ab.text, 2, length(ab.text) - 2), '\s', '', 'g')),
                       'odd|even|[+-]?[0-9]+|[+-]?[0-9]*n([+-][0-9]+)?')
             UNION ALL
-
-)SQLMACRO"
-        R"SQLMACRO(
             -- A selector, not a bare name, as the argument of :calls() / :called-by().
             SELECT i.node_id, i.text, i.start_column, i.end_column
             FROM arg_items i

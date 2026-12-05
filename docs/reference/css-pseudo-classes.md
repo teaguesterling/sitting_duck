@@ -71,6 +71,40 @@ Any other argument raises an error. This includes the `of S` form
 (`:nth-child(2n+1 of .func)`) and upper-case keywords such as `ODD`, which
 the CSS grammar rejects.
 
+### `:nth-of-type(An+B)` / `:first-of-type` / `:last-of-type` / `:Nth(An+B)`
+
+The same positions, counted only among siblings with the same `type` (CSS
+semantics, #359). The siblings are the nodes with the same parent. The
+argument takes the same forms as `:nth-child`.
+
+- `:first-of-type` is `:nth-of-type(1)`.
+- `:last-of-type` has no later sibling of its type.
+- `:Nth(N)` is a short form of `:nth-of-type(N)`. Write it with a capital N.
+
+```sql
+-- The second function definition among its siblings, whatever is between them
+SELECT name FROM ast_select('src/*.py', 'function_definition:nth-of-type(2)');
+-- The last class in each module
+SELECT name FROM ast_select('src/*.py', 'class_definition:last-of-type');
+-- The second table block among its siblings
+SELECT * FROM ast_select_from('blocks', 'table:Nth(2)');
+```
+
+`:nth-child(2)` and `:nth-of-type(2)` differ when other node types sit
+between the siblings. In a module of `def f1`, `class C1`, `def f2`,
+`function_definition:nth-child(2)` matches nothing, because position 2 is
+the class. `function_definition:nth-of-type(2)` matches `f2`.
+
+These pseudo-classes count among siblings, not over the whole result. A
+document whose tables sit under different headings has tables that are not
+siblings, so `table:Nth(2)` does not mean "the second table in the
+document". For that, number the result rows in SQL:
+
+```sql
+SELECT * FROM ast_select_from('blocks', 'table')
+QUALIFY row_number() OVER (ORDER BY node_id) = 2;
+```
+
 ### `:empty`
 
 Nodes with no children (leaf nodes):
@@ -721,6 +755,9 @@ This is useful in environments where you can't install community extensions, or 
 | `:first-child` | First among siblings |
 | `:last-child` | Last among siblings |
 | `:nth-child(An+B)` | Sibling position (1-based): an integer, `odd`, `even`, or An+B |
+| `:nth-of-type(An+B)` | Position among siblings of the same type; `:Nth(N)` is a short form |
+| `:first-of-type` | First among siblings of the same type |
+| `:last-of-type` | Last among siblings of the same type |
 | `:empty` | No children |
 | `:root` | Top-level node (depth 0) |
 | **Structural** | |
