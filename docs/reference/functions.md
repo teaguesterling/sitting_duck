@@ -28,13 +28,13 @@ read_ast(file_patterns LIST(VARCHAR), language VARCHAR) -> TABLE
 |-----------|------|---------|-------------|
 | `file_path` | VARCHAR | required | File path or glob pattern |
 | `file_patterns` | LIST(VARCHAR) | required | Array of file paths or glob patterns |
-| `language` | VARCHAR | `'auto'` | Language name or `'auto'` for detection |
+| `language` | VARCHAR | `'auto'` | Language name or `'auto'` for detection. Positional (second argument) or named (`language := 'python'`), not both |
 | `ignore_errors` | BOOLEAN | `false` | Continue on parse errors |
 | `context` | VARCHAR | `'native'` | `'none'`, `'node_types_only'`, `'normalized'`, `'native'` |
 | `source` | VARCHAR | `'lines'` | `'none'`, `'path'`, `'lines_only'`, `'lines'`, `'full'` |
 | `structure` | VARCHAR | `'full'` | `'none'`, `'minimal'`, `'full'` |
 | `peek` | ANY | `'smart'` | `'none'`, `'smart'`, `'full'`, or integer size |
-| `peek_size` | INTEGER | `120` | Legacy. Sets the size for `peek_mode := 'custom'`, and overrides a numeric `peek` or `peek_mode` size. Alone, it has no effect. Prefer `peek := '<n>'` |
+| `peek_size` | INTEGER | `120` | Legacy. Alone, the peek is this many characters (since v1.21.0). Also sets the size for `peek_mode := 'custom'`, and overrides a numeric `peek` or `peek_mode` size. No effect beside a named level such as `'smart'`. Prefer `peek := '<n>'` |
 | `peek_mode` | VARCHAR | `'smart'` | Legacy. `'none'`, `'smart'`, `'full'`, `'custom'`, or a numeric size such as `'200'`; any of these with `'+schema'` appended. Overrides `peek`. Prefer `peek` |
 | `batch_size` | INTEGER | - | Batch size for streaming |
 

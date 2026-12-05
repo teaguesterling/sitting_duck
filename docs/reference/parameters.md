@@ -50,6 +50,10 @@ SELECT * FROM read_ast('script.py');
 -- Explicit language
 SELECT * FROM read_ast('script.txt', 'python');
 
+-- The same, as a named parameter (since v1.21.0, #395).
+-- Give the language once: positional and named together is an error.
+SELECT * FROM read_ast('script.txt', language := 'python');
+
 -- For arrays (applies to all files)
 SELECT * FROM read_ast(['**/*.txt'], 'javascript');
 ```
@@ -251,16 +255,21 @@ SELECT * FROM read_ast('file.py', context := 'normalized+schema');
 
 Legacy. Peek size in characters. Prefer `peek := '250'`.
 
-`peek_size` takes effect in two cases:
+`peek_size` takes effect in three cases (since v1.21.0, #395):
 
+- Alone, with no peek level given, the peek is `peek_size` characters. A
+  `peek_size` that is given counts at every value, the default `120` included.
 - With `peek_mode := 'custom'`, the peek is `peek_size` characters.
 - With a numeric size in `peek` or `peek_mode`, `peek_size` wins: `peek := '20', peek_size := 50` gives a 50-character peek.
 
-Alone, or beside `'smart'` or `'full'`, it has no effect.
+Beside a named level (`'none'`, `'smart'`, `'full'`, with or without `'+schema'`), it has no effect.
+
+Before v1.21.0, `peek_size` alone had no effect.
 
 ```sql
 SELECT * FROM read_ast('file.py', peek := '250');
--- legacy equivalent
+-- legacy equivalents
+SELECT * FROM read_ast('file.py', peek_size := 250);
 SELECT * FROM read_ast('file.py', peek_mode := 'custom', peek_size := 250);
 ```
 
