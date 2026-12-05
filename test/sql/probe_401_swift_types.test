@@ -1,41 +1,13 @@
-# name: test/sql/probe_401_swift.test
-# description: TEMPORARY #401 probe, never merged. simple.swift line 331 is now ASCII
-#   ("[x]" : "[ ]", same byte lengths). If every platform gives 4838, the emoji on that
-#   line caused the 4836 (windows_amd64) and 4840 (osx_arm64) counts. test/probe_401/orig.swift
-#   is the unchanged original: its per-50-line and per-type counts (Linux values) name
-#   where a platform differs.
+# name: test/sql/probe_401_swift_types.test
+# description: TEMPORARY #401 probe, never merged. read_ast rows of test/data/swift/simple.swift per node type, as measured
+#   on Linux (4838 in all). The only query in this file, so a mismatch prints the whole
+#   actual table: the rows that differ name where the platforms part.
 # group: [sql]
 
 require sitting_duck
 
-query I
-SELECT count(*) FROM read_ast('test/data/swift/simple.swift', 'swift');
-----
-4838
-
-query I
-SELECT count(*) FROM read_ast('test/probe_401/orig.swift', 'swift');
-----
-4838
-
-query II
-SELECT (start_line - 1) // 50 * 50 + 1 AS b, count(*) FROM read_ast('test/probe_401/orig.swift', 'swift') GROUP BY b ORDER BY b;
-----
-1	290
-51	370
-101	355
-151	343
-201	379
-251	450
-301	496
-351	476
-401	423
-451	459
-501	536
-551	261
-
 query TI
-SELECT type, count(*) FROM read_ast('test/probe_401/orig.swift', 'swift') GROUP BY type ORDER BY type;
+SELECT type, count(*) FROM read_ast('test/data/swift/simple.swift', 'swift') GROUP BY type ORDER BY type;
 ----
 !	2
 "	156
