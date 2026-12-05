@@ -541,6 +541,61 @@ items_	name,name.definition	1
 multiply	name,name.definition	2
 size_t	type.ref	0
 
+# A call's callee is a reference, never name.definition, even when its text is
+# the enclosing definition's name (PR #400 review, Finding 1).
+#   Kotlin  class Calculator { ... fun createDefault() = Calculator() }
+#   Swift   struct Rectangle { ... return Rectangle(width: ..., height: ...) }
+# A class or struct names itself with a TYPE-kind leaf (type_identifier).
+# That leaf binds, so the class's own name is name.definition. A type written
+# elsewhere (Swift `-> Rectangle`) stays type.ref.
+query II
+SELECT block.attributes['x-sd-type'], block.attributes['role']
+FROM ast_to_blocks('test/data/kotlin/simple.kt', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'Calculator'
+ORDER BY element_order;
+----
+type_identifier	name.definition
+simple_identifier	name
+
+query II
+SELECT block.attributes['x-sd-type'], block.attributes['role']
+FROM ast_to_blocks('test/data/swift/simple.swift', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'Rectangle'
+ORDER BY element_order;
+----
+type_identifier	name.definition
+type_identifier	type.ref
+simple_identifier	name
+simple_identifier	name
+
+# C++ `string type_copy = string(raw);`: read_ast names the declaration
+# `string` (after its type), so the callee has the definition's name. The
+# callee is a reference; type_copy binds; the type stays type.ref.
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/cpp/macros/string_call.cpp', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('copy_type', 'raw', 'string', 'type_copy')
+ORDER BY element_order;
+----
+copy_type	name.definition
+raw	name.parameter
+string	type.ref
+type_copy	name.definition
+string	name
+raw	name
+
+# Lua `function M:init`: the name sits in a method_index_expression, which
+# read_ast classes as a call. That call is the definition's own name slot (a
+# direct child of the definition), so its name still binds.
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/lua/simple.lua', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('init', 'speak')
+ORDER BY element_order;
+----
+init	name.definition
+speak	name.definition
+
 # Every role used is a spec 1.6 role for span.
 query I
 SELECT count(*) FROM tree_blocks

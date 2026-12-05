@@ -7545,6 +7545,14 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- in `x = x` only the left x binds, and in `def f(): return f()` the
         -- inner f is a reference. A leaf first for several definitions takes
         -- the nearest (innermost) one as its binder.
+        --   * A callee never binds: a leaf whose parent is a call is skipped,
+        --     unless that call is the definition's own child (Lua's
+        --     `function M:init` names itself in a method_index_expression,
+        --     which read_ast classes as a call).
+        --   * A class or type definition may bind a TYPE-kind leaf that is its
+        --     own child (Kotlin `class Calculator`, Swift `struct Rectangle`
+        --     name themselves with a type_identifier), so a later call of the
+        --     same name cannot take the binding.
         tree_binders AS (
             SELECT file_path, leaf_id, max(def_id) AS binder_id
             FROM (SELECT d.file_path, d.node_id AS def_id, min(l.node_id) AS leaf_id
@@ -7553,9 +7561,15 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     ON l.file_path = d.file_path
                    AND l.node_id > d.node_id AND l.node_id <= d.node_id + d.descendant_count
                    AND l.leaf_text = d.name
+                  JOIN tree_nodes lp ON lp.file_path = l.file_path AND lp.node_id = l.parent_id
                   WHERE is_definition(d.semantic_type) AND NOT is_syntax_only(d.flags)
                     AND d.name <> ''
-                    AND l.descendant_count = 0 AND get_kind(l.semantic_type) = 'NAME'
+                    AND l.descendant_count = 0
+                    AND (get_kind(l.semantic_type) = 'NAME'
+                         OR (get_kind(l.semantic_type) = 'TYPE' AND l.parent_id = d.node_id
+                             AND (is_class_definition(d.semantic_type)
+                                  OR is_type_definition(d.semantic_type))))
+                    AND NOT (is_function_call(lp.semantic_type) AND lp.parent_id <> d.node_id)
                   GROUP BY d.file_path, d.node_id)
             GROUP BY file_path, leaf_id
         ),
@@ -7590,6 +7604,8 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                                              THEN 'name.parameter' ELSE 'name.definition' END
                                ELSE 'name'
                            END
+                       -- A class's own TYPE-kind name leaf, bound above.
+                       WHEN n.descendant_count = 0 AND b.binder_id IS NOT NULL THEN 'name.definition'
                        WHEN get_kind(n.semantic_type) = 'TYPE' THEN 'type.ref'
                        WHEN n.descendant_count = 0 AND get_kind(n.semantic_type) = 'OPERATOR' THEN 'operator'
                        WHEN n.descendant_count = 0 AND get_kind(n.semantic_type) = 'PARSER_SPECIFIC'
@@ -7710,6 +7726,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             SELECT
                 d.file_path,
                 0,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 d.node_id,
                 2,
                 'code',
@@ -7734,9 +7753,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             -- the tile that starts on its definition's first line: that tile's
             -- owner is the definition or one nested in it, so its node_id is
             -- not smaller. The other styles put every row at sort_line 0, so
-
-)SQLMACRO"
-        R"SQLMACRO(
             -- their order is unchanged.
             SELECT
                 t.file_path,

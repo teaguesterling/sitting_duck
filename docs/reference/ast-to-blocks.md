@@ -277,7 +277,13 @@ LIMIT 8;
   name. The braces of an f-string interpolation get `string`.
 - **The binding rule matches text, not scope.** A definition whose name first
   appears in its subtree somewhere other than the binding position binds that
-  leaf instead. This rule is not checked beyond the test fixtures.
+  leaf instead. This rule is not checked beyond the test fixtures. Two
+  guards apply: a call's callee never binds, and a class or type whose own
+  name is a type leaf (Kotlin `class Calculator`, Swift `struct Rectangle`)
+  binds that leaf.
+- **The cost grows faster than the row count.** Measured on a Release build: files
+  of 12-15 k read_ast rows take about 2 s; a file of 22.9 k rows takes 37-76 s,
+  where `style := 'source'` without `inlines` takes 0.69 s.
 
 ## Block shape
 
