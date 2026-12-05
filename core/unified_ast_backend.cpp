@@ -1654,10 +1654,12 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 		auto type_string = StringVector::AddString(output.data[1], row_data.type);
 		type_vec[row_idx] = type_string;
 
-		// Source fields - populate child vectors directly (safe approach)
-		// Use direct string_t assignment instead of StringVector::AddString for STRUCT child vectors
-		source_file_path_vec[row_idx] = string_t(row_data.file_path.c_str(), row_data.file_path.length());
-		source_language_vec[row_idx] = string_t(row_data.language.c_str(), row_data.language.length());
+		// Source fields. Strings go through StringVector::AddString on the STRUCT child
+		// vector: collected_rows is freed when this function returns, and a string_t over
+		// 12 bytes only points at its text (#416).
+		source_file_path_vec[row_idx] =
+		    StringVector::AddString(CompatStructEntry(source_entries[0]), row_data.file_path);
+		source_language_vec[row_idx] = StringVector::AddString(CompatStructEntry(source_entries[1]), row_data.language);
 		source_start_line_vec[row_idx] = row_data.start_line;
 		source_start_column_vec[row_idx] = row_data.start_column;
 		source_end_line_vec[row_idx] = row_data.end_line;
@@ -1679,8 +1681,7 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 
 		// Context fields - populate child vectors directly (safe approach)
 		if (row_data.has_name) {
-			// Use direct string_t assignment instead of StringVector::AddString for STRUCT child vectors
-			context_name_vec[row_idx] = string_t(row_data.name.c_str(), row_data.name.length());
+			context_name_vec[row_idx] = StringVector::AddString(CompatStructEntry(context_entries[0]), row_data.name);
 		} else {
 			context_name_validity.SetInvalid(row_idx);
 		}
@@ -1694,13 +1695,14 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 			// Populate native context struct fields
 			if (row_data.has_signature_type) {
 				native_signature_type_vec[row_idx] =
-				    string_t(row_data.signature_type.c_str(), row_data.signature_type.length());
+				    StringVector::AddString(CompatStructEntry(native_entries[0]), row_data.signature_type);
 			} else {
 				native_signature_type_validity.SetInvalid(row_idx);
 			}
 
 			if (row_data.has_annotations) {
-				native_annotations_vec[row_idx] = string_t(row_data.annotations.c_str(), row_data.annotations.length());
+				native_annotations_vec[row_idx] =
+				    StringVector::AddString(CompatStructEntry(native_entries[3]), row_data.annotations);
 			} else {
 				native_annotations_validity.SetInvalid(row_idx);
 			}
