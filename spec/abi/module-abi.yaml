@@ -125,6 +125,7 @@ native_extraction:
     - SwiftAdapter
     - TypeScriptAdapter
     - TSXAdapter
+    - ZigAdapter   # #322
 
   # Per-language adapters with no DEF_TYPE table the gate can read, so the
   # checks above are silent for them BY DECLARATION rather than by accident.
@@ -202,6 +203,7 @@ native_extraction:
     - {language: python, strategy: ARROW_FUNCTION, declares: 1}
     - {language: rust, strategy: ARROW_FUNCTION, declares: 1}
     - {language: typescript, strategy: CONSTRUCTOR_DEFINITION, declares: 1}
+    - {language: zig, strategy: FUNCTION_CALL, declares: 1}   # #322 served FUNCTION_WITH_PARAMS only
 
   # The OPPOSITE direction to `unimplemented`, and the one nothing checked: a
   # specialization that EXISTS and that no declaration can reach. The extractor
