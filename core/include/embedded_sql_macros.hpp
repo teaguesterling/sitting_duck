@@ -7048,7 +7048,8 @@ CREATE OR REPLACE MACRO ast_find_references(
 --          element_order INTEGER)
 --
 -- Spec fine print this producer honors:
---   * kind is always 'block' (we emit no inlines).
+--   * kind is 'block', except under inlines := 'tree' (below), whose spans
+--     and texts are 'inline'.
 --   * A heading's semantic level lives in attributes['heading_level'] as a
 --     STRING ('1'..'6'), NOT in the `level` field. `level` is structural
 --     nesting depth: required >= 1 for every element since internal 3.0
@@ -7108,6 +7109,38 @@ CREATE OR REPLACE MACRO ast_find_references(
 --   line goes to the later one. Not served: parse_ast output (no file to
 --   re-read) and non-UTF-8 files (decode() errors).
 --
+-- Mapping (style := 'source', inlines := 'tree'; design D2-D4, 2026-12-03):
+--   file        -> the same metadata block, then ONE code block (level 1,
+--                  content NULL, the file's language and lines). A class
+--                  spans several tiles and an inline cannot cross from one
+--                  code block to the next, so the tree has one block and no
+--                  headings; the definition roles below rebuild the outline.
+--   node        -> every read_ast row is a 'span' inline at level depth + 2,
+--                  in pre-order. A leaf's content is its text (NULL when it
+--                  has none); an internal span's content is NULL.
+--   gap         -> the bytes between a node's children, and before and after
+--                  the root, are 'text' inlines one level below the node.
+--   So string_agg(inline.content ORDER BY element_order) is the file byte
+--   for byte, and every element's text is the concatenation of its subtree.
+--   attributes  -> 10 read_ast columns, where not empty: x-sd-type,
+--                  x-sd-semantic-type (the decimal code: the VARCHAR cast
+--                  drops refinement bits), x-sd-flags, x-sd-name,
+--                  x-sd-qualified-name, x-sd-parameters, x-sd-modifiers (DuckDB
+--                  text form, read back with a cast),
+--                  x-sd-signature-type, x-sd-annotations, x-sd-receiver. The
+--                  other 16 columns follow from nesting, order and text
+--                  (test/sql/duck_blocks_tree.test rebuilds the whole table).
+--   role        -> attributes['role'], duck_blocks spec 1.6 span roles. Absent
+--                  when there is none (the spec has no role 'none'). A
+--                  definition's name leaf keeps NAME_ROLE 2 in x-sd-flags
+--                  (D4); its role comes from the definition: the first NAME
+--                  leaf in its subtree with the definition's name binds.
+--                  "Binds" is local to the binding's subtree: `x = 2; x = 3`
+--                  gives two name.definition leaves, which is right.
+--   Needs byte offsets (read_ast(..., source := 'full')) and an unfiltered
+--   table; ast_to_blocks parses so. Not served, as for 'source': parse_ast
+--   output and non-UTF-8 files.
+--
 -- Body content (outline, flat) is the definition's WHOLE source lines start_line..end_line,
 -- cut from the file's root-node text when the table holds the root row
 -- (depth 0). Whole lines keep the first line's indent, which a node's own
@@ -7147,7 +7180,8 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
     include_bodies := true,
     include_metadata := true,
     base_heading_level := 1,
-    max_heading_level := 6
+    max_heading_level := 6,
+    inlines := 'none'
 ) AS TABLE
     WITH
         -- Parameter validation (issue #89 principle: unknown parameter values
@@ -7161,6 +7195,13 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     'ast_to_blocks: style ''source'' tiles the whole file into code blocks, '
                     'so include_bodies := false contradicts it. Use style := ''outline'' '
                     'or ''summary'' for headings without code.')
+                WHEN inlines NOT IN ('none', 'tree') THEN error(
+                    'ast_to_blocks: unknown inlines ''' || inlines::VARCHAR ||
+                    '''. Valid values: none, tree.')
+                WHEN inlines = 'tree' AND style <> 'source' THEN error(
+                    'ast_to_blocks: inlines := ''tree'' needs style := ''source'': the tree '
+                    'splits the file''s code into inline elements, and only ''source'' holds '
+                    'the whole file.')
                 WHEN base_heading_level < 1 OR base_heading_level > 6 THEN error(
                     'ast_to_blocks: base_heading_level must be between 1 and 6 (got ' ||
                     base_heading_level::VARCHAR || ').')
@@ -7216,6 +7257,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     WHEN is_module_definition(a.semantic_type) THEN 'module'
                     WHEN is_type_definition(a.semantic_type) THEN 'type'
                     ELSE 'other'
+
+)SQLMACRO"
+        R"SQLMACRO(
                 END AS definition_kind
             FROM ast a
             WHERE is_definition(a.semantic_type)
@@ -7270,9 +7314,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                       AND child.node_id <= d.node_id + d.descendant_count) AS is_leaf,
                 -- Heading text: name + signature when native extraction
                 -- provides one. Functions always show parens; the annotated
-
-)SQLMACRO"
-        R"SQLMACRO(
                 -- type reads ' -> T' for functions, ': T' otherwise. A
                 -- signature_type that merely restates the definition kind
                 -- (e.g. 'class' on a class) adds nothing and is dropped.
@@ -7316,14 +7357,13 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- ends at EOF, so its end_line is the file's newline count + 1 (measured
         -- on an empty file, a no-trailing-newline file and simple.cpp).
         source_files AS (
-            SELECT f.file_path,
-                   decode(ast_source_bytes(f.file_path)) AS text,
-                   r.root_end_line
+            SELECT file_path, cblob, decode(cblob) AS text, root_end_line
+            FROM (SELECT f.file_path, ast_source_bytes(f.file_path) AS cblob, r.root_end_line
             FROM files f
             LEFT JOIN (SELECT file_path, any_value(end_line) AS root_end_line
                        FROM ast WHERE depth = 0
                        GROUP BY file_path) r ON r.file_path = f.file_path
-            WHERE style = 'source'
+            WHERE style = 'source')
         ),
         -- Honest failure (#89): no tiles from a partial or stale table. Line
         -- positions are the only link between the definitions and the bytes,
@@ -7403,6 +7443,214 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             FROM source_runs
             GROUP BY file_path, run_no
         ),
+        -- ---------------------------------------------------------------------
+        -- inlines := 'tree' (needs style 'source'): ONE code block per file,
+        -- whose inline children are the whole AST. Every read_ast row is a
+        -- 'span' at level depth + 2 (the code block is level 1); the bytes
+        -- between a node's children, and around the root, are 'text'
+        -- inlines one level below the node. A leaf span's content is its
+        -- text; an internal span's content is NULL (spec: content only for a
+        -- single text child). So, as in style 'source':
+        --   string_agg(inline.content ORDER BY element_order) = the file
+        -- Every CTE below yields no rows unless inlines = 'tree'.
+        -- ---------------------------------------------------------------------
+        -- A default read_ast table has no byte columns at all. The zero-row
+        -- branch adds them as NULL, so this macro still binds on such a
+        -- table, and tree_validation can say what is missing.
+        tree_ast AS (
+            SELECT * FROM (SELECT NULL::UINTEGER AS start_byte, NULL::UINTEGER AS end_byte
+                           WHERE false)
+            UNION ALL BY NAME
+            SELECT * FROM ast
+        ),
+        tree_nodes AS (
+            SELECT t.*, sf.cblob, octet_length(sf.cblob) AS nbytes
+            FROM tree_ast t
+            JOIN source_files sf ON sf.file_path = t.file_path
+            WHERE inlines = 'tree'
+        ),
+        -- The bytes before each node: from the previous sibling's end, or
+        -- the parent's start for a first child, or byte 0 for the root.
+        tree_lead_gaps AS (
+            SELECT n.file_path, n.node_id, n.depth,
+                   coalesce(lag(n.end_byte) OVER (PARTITION BY n.file_path, n.parent_id
+                                                  ORDER BY n.node_id),
+                            p.start_byte, 0) AS gap_start,
+                   n.start_byte AS gap_end,
+                   n.cblob
+            FROM tree_nodes n
+            LEFT JOIN tree_nodes p ON p.file_path = n.file_path AND p.node_id = n.parent_id
+        ),
+        -- The bytes after a node's last child, up to the node's own end; and
+        -- after the root, up to the end of the file (depth -1: the file).
+        tree_trail_gaps AS (
+            SELECT p.file_path, p.node_id + p.descendant_count AS last_node, p.depth,
+                   arg_max(c.end_byte, c.node_id) AS gap_start, p.end_byte AS gap_end,
+                   any_value(p.cblob) AS cblob
+            FROM tree_nodes p
+            JOIN tree_nodes c ON c.file_path = p.file_path AND c.parent_id = p.node_id
+            GROUP BY p.file_path, p.node_id, p.descendant_count, p.depth, p.end_byte
+            UNION ALL
+            SELECT file_path, node_id + descendant_count, -1, end_byte, nbytes, cblob
+            FROM tree_nodes WHERE depth = 0
+        ),
+        -- Honest failure (#89), checked once per file. source_validation has
+        -- already checked the root row and the line count.
+        tree_validation AS (
+            SELECT CASE
+
+)SQLMACRO"
+        R"SQLMACRO(
+                WHEN EXISTS (SELECT 1 FROM tree_nodes WHERE start_byte IS NULL OR end_byte IS NULL) THEN error(
+                    'ast_to_blocks: inlines := ''tree'' needs byte offsets, and ''' ||
+                    (SELECT min(file_path) FROM tree_nodes WHERE start_byte IS NULL OR end_byte IS NULL) ||
+                    ''' was parsed without them. Parse with read_ast(..., source := ''full''), '
+                    'or call ast_to_blocks(path, style := ''source'', inlines := ''tree'').')
+                WHEN EXISTS (SELECT 1 FROM tree_nodes r WHERE r.depth = 0
+                             AND r.descendant_count + 1 <> (SELECT count(*) FROM tree_nodes n
+                                                            WHERE n.file_path = r.file_path)) THEN error(
+                    'ast_to_blocks: the table for ''' ||
+                    (SELECT min(r.file_path) FROM tree_nodes r WHERE r.depth = 0
+                     AND r.descendant_count + 1 <> (SELECT count(*) FROM tree_nodes n
+                                                    WHERE n.file_path = r.file_path)) ||
+                    ''' is not a complete tree, so inlines := ''tree'' cannot place every row. '
+                    'Pass unfiltered read_ast(..., source := ''full'') output.')
+                WHEN EXISTS (SELECT 1 FROM tree_nodes WHERE depth = 0 AND end_byte <> nbytes) THEN error(
+                    'ast_to_blocks: ''' ||
+                    (SELECT min(file_path) FROM tree_nodes WHERE depth = 0 AND end_byte <> nbytes) ||
+                    ''' does not have the byte length of its parse: the file changed since it '
+                    'was parsed. Re-parse.')
+                WHEN EXISTS (SELECT 1 FROM tree_lead_gaps WHERE gap_end < gap_start)
+                  OR EXISTS (SELECT 1 FROM tree_trail_gaps WHERE gap_end < gap_start) THEN error(
+                    'ast_to_blocks: two nodes overlap in ''' ||
+                    coalesce((SELECT min(file_path) FROM tree_lead_gaps WHERE gap_end < gap_start),
+                             (SELECT min(file_path) FROM tree_trail_gaps WHERE gap_end < gap_start)) ||
+                    ''', so no tree of inlines can hold each byte once.')
+                ELSE true
+            END AS ok
+        ),
+        -- Each node with its text (leaves only), its parent, and the parent's
+        -- parent and the one above, for the role rule.
+        tree_leaf_text AS (
+            -- A zero-length leaf (markdown's block_continuation) has no text:
+            -- NULL, as read_ast's own peek has it, and as the spec prefers.
+            SELECT n.*,
+                   CASE WHEN n.descendant_count = 0
+                        THEN nullif(decode(n.cblob[n.start_byte + 1 : n.end_byte]), '') END AS leaf_text
+            FROM tree_nodes n
+        ),
+        -- The D4 binding path. A definition's name leaf keeps NAME_ROLE 2, so
+        -- the definition decides: among the NAME leaves in its subtree whose
+        -- text is its name, the FIRST in source order (pre-order) binds. So
+        -- in `x = x` only the left x binds, and in `def f(): return f()` the
+        -- inner f is a reference. A leaf first for several definitions takes
+        -- the nearest (innermost) one as its binder.
+        --   * A callee never binds: a leaf whose parent is a call is skipped,
+        --     unless that call is the definition's own child (Lua's
+        --     `function M:init` names itself in a method_index_expression,
+        --     which read_ast classes as a call).
+        --   * A class or type definition may bind a TYPE-kind leaf that is its
+        --     own child (Kotlin `class Calculator`, Swift `struct Rectangle`
+        --     name themselves with a type_identifier), so a later call of the
+        --     same name cannot take the binding.
+        tree_binders AS (
+            SELECT file_path, leaf_id, max(def_id) AS binder_id
+            FROM (SELECT d.file_path, d.node_id AS def_id, min(l.node_id) AS leaf_id
+                  FROM tree_nodes d
+                  JOIN tree_leaf_text l
+                    ON l.file_path = d.file_path
+                   AND l.node_id > d.node_id AND l.node_id <= d.node_id + d.descendant_count
+                   AND l.leaf_text = d.name
+                  JOIN tree_nodes lp ON lp.file_path = l.file_path AND lp.node_id = l.parent_id
+                  WHERE is_definition(d.semantic_type) AND NOT is_syntax_only(d.flags)
+                    AND d.name <> ''
+                    AND l.descendant_count = 0
+                    AND (get_kind(l.semantic_type) = 'NAME'
+                         OR (get_kind(l.semantic_type) = 'TYPE' AND l.parent_id = d.node_id
+                             AND (is_class_definition(d.semantic_type)
+                                  OR is_type_definition(d.semantic_type))))
+                    AND NOT (is_function_call(lp.semantic_type) AND lp.parent_id <> d.node_id)
+                  GROUP BY d.file_path, d.node_id)
+            GROUP BY file_path, leaf_id
+        ),
+        -- Roles (D3, duck_blocks spec 1.6 names). Token roles go on leaves;
+        -- string, comment and type.ref also on a whole literal, comment or
+        -- type. A NAME leaf BINDS by the D4 path above (tree_binders) or
+        -- when its own flags say definition (NAME_ROLE 6). It is a parameter
+        -- when the binder sits in a list that belongs to a function. A
+        -- definition role marks the outline's definitions (defs).
+        tree_roles AS (
+            SELECT n.file_path, n.node_id,
+                   CASE
+                       WHEN is_comment(n.semantic_type) THEN 'comment'
+                       WHEN n.descendant_count = 0 AND is_syntax_only(n.flags)
+                            AND get_kind(n.semantic_type) NOT IN ('PARSER_SPECIFIC', 'OPERATOR')
+                            THEN 'keyword'
+                       WHEN is_string_literal(n.semantic_type) THEN 'string'
+                       WHEN n.descendant_count = 0 AND is_string_literal(p.semantic_type)
+                            AND (get_kind(n.semantic_type) = 'PARSER_SPECIFIC' OR is_constituent(n.flags))
+                            THEN 'string'
+                       WHEN n.descendant_count = 0 AND is_number_literal(n.semantic_type) THEN 'number'
+                       WHEN n.descendant_count = 0 AND get_kind(n.semantic_type) = 'LITERAL' THEN 'constant'
+                       WHEN n.descendant_count = 0 AND get_kind(n.semantic_type) = 'NAME' THEN
+                           CASE
+                               WHEN b.binder_id IS NOT NULL
+                                   THEN CASE WHEN is_list(bp.semantic_type)
+                                                  AND is_function_definition(bg.semantic_type)
+                                             THEN 'name.parameter' ELSE 'name.definition' END
+                               WHEN is_name_definition(n.flags)
+                                   THEN CASE WHEN is_list(p.semantic_type)
+                                                  AND is_function_definition(g.semantic_type)
+                                             THEN 'name.parameter' ELSE 'name.definition' END
+                               ELSE 'name'
+                           END
+                       -- A class's own TYPE-kind name leaf, bound above.
+                       WHEN n.descendant_count = 0 AND b.binder_id IS NOT NULL THEN 'name.definition'
+                       WHEN get_kind(n.semantic_type) = 'TYPE' THEN 'type.ref'
+                       WHEN n.descendant_count = 0 AND get_kind(n.semantic_type) = 'OPERATOR' THEN 'operator'
+                       WHEN n.descendant_count = 0 AND get_kind(n.semantic_type) = 'PARSER_SPECIFIC'
+                            THEN 'punctuation'
+                       WHEN d.definition_kind <> 'other' THEN d.definition_kind
+                   END AS role
+            FROM tree_leaf_text n
+            LEFT JOIN tree_nodes p  ON p.file_path  = n.file_path AND p.node_id  = n.parent_id
+            LEFT JOIN tree_nodes g  ON g.file_path  = n.file_path AND g.node_id  = p.parent_id
+            LEFT JOIN tree_binders b ON b.file_path = n.file_path AND b.leaf_id = n.node_id
+            LEFT JOIN tree_nodes bd ON bd.file_path = n.file_path AND bd.node_id = b.binder_id
+            LEFT JOIN tree_nodes bp ON bp.file_path = n.file_path AND bp.node_id = bd.parent_id
+            LEFT JOIN tree_nodes bg ON bg.file_path = n.file_path AND bg.node_id = bp.parent_id
+            LEFT JOIN defs d ON d.file_path = n.file_path AND d.node_id = n.node_id
+        ),
+        -- The span's attributes: 10 read_ast columns, stored where not
+        -- empty, plus the role. semantic_type is its decimal code: the
+        -- VARCHAR cast prints one name for several refined codes (246 and
+        -- 247 both print DEFINITION_VARIABLE), so the name would not round
+        -- trip. The list columns are DuckDB's own text form (::VARCHAR, read
+        -- back with a cast), not JSON: to_json needs the json extension, and
+        -- this macro binds it for every style.
+        tree_spans AS (
+            SELECT n.file_path, n.node_id, n.depth, n.leaf_text,
+                   map_from_entries(list_filter([
+                       {'key': 'x-sd-type',           'value': n.type},
+                       {'key': 'x-sd-semantic-type',  'value': n.semantic_type::UTINYINT::VARCHAR},
+                       {'key': 'x-sd-flags',          'value': n.flags::VARCHAR},
+                       {'key': 'x-sd-name',           'value': n.name},
+                       {'key': 'x-sd-qualified-name', 'value': CASE WHEN len(n.qualified_name) > 0
+                                                               THEN list_transform(n.qualified_name, lambda q: {
+                                                                   'semantic_type': q.semantic_type::UTINYINT,
+                                                                   'name': q.name, 'index': q.index})::VARCHAR END},
+                       {'key': 'x-sd-signature-type', 'value': n.signature_type},
+                       {'key': 'x-sd-parameters',     'value': CASE WHEN len(n.parameters) > 0
+                                                               THEN n.parameters::VARCHAR END},
+                       {'key': 'x-sd-modifiers',      'value': CASE WHEN len(n.modifiers) > 0
+                                                               THEN n.modifiers::VARCHAR END},
+                       {'key': 'x-sd-annotations',    'value': n.annotations},
+                       {'key': 'x-sd-receiver',       'value': n.receiver},
+                       {'key': 'role',                'value': r.role}
+                   ], lambda e: e.value IS NOT NULL AND e.value <> '')) AS attributes
+            FROM tree_leaf_text n
+            JOIN tree_roles r ON r.file_path = n.file_path AND r.node_id = n.node_id
+        ),
         elements AS (
             -- One metadata block per file (before any definition: sort_node -1).
             SELECT
@@ -7450,6 +7698,7 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                          END::VARCHAR},
                     d.extent_attrs)
             FROM def_info d
+            WHERE inlines = 'none'
 
             UNION ALL
 
@@ -7477,6 +7726,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             SELECT
                 d.file_path,
                 0,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 d.node_id,
                 2,
                 'code',
@@ -7516,6 +7768,57 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                      'end_line': t.end_line::VARCHAR}
             FROM source_tiles t
             JOIN files f ON f.file_path = t.file_path
+            WHERE inlines = 'none'
+
+            UNION ALL
+
+            -- Tree: the one code block, which holds every inline below. Its
+            -- content is NULL (spec: a container with children has none);
+            -- its lines are the file's.
+            SELECT
+                f.file_path,
+                1,
+                CAST(-1 AS BIGINT),
+                0,
+                'code',
+                NULL,
+                1,
+                'text',
+                map_concat(
+                    MAP {'language': coalesce(f.language, 'unknown')},
+                    CASE WHEN l.n_lines > 0
+                         THEN MAP {'start_line': '1', 'end_line': l.n_lines::VARCHAR}
+                         ELSE MAP([], [])::MAP(VARCHAR, VARCHAR) END)
+            FROM files f
+            LEFT JOIN (SELECT file_path, max(line_no) AS n_lines
+                       FROM source_lines GROUP BY file_path) l ON l.file_path = f.file_path
+            WHERE inlines = 'tree'
+
+            UNION ALL
+
+            -- Tree: one span per node, in pre-order, sorted on its node_id.
+            SELECT s.file_path, 1, s.node_id, 1,
+                   'span', s.leaf_text, (s.depth + 2)::INTEGER, 'text', s.attributes
+            FROM tree_spans s
+
+            UNION ALL
+
+            -- Tree: a gap before a node sorts just before that node.
+            SELECT g.file_path, 1, g.node_id, 0,
+                   'text', decode(g.cblob[g.gap_start + 1 : g.gap_end]), (g.depth + 2)::INTEGER,
+                   'text', MAP([], [])::MAP(VARCHAR, VARCHAR)
+            FROM tree_lead_gaps g
+            WHERE g.gap_end > g.gap_start
+
+            UNION ALL
+
+            -- Tree: a gap after a node's last child sorts after the node's
+            -- last descendant, and inner nodes' gaps before outer ones'.
+            SELECT g.file_path, 1, g.last_node, 2 + (100000 - g.depth)::INTEGER,
+                   'text', decode(g.cblob[g.gap_start + 1 : g.gap_end]), (g.depth + 3)::INTEGER,
+                   'text', MAP([], [])::MAP(VARCHAR, VARCHAR)
+            FROM tree_trail_gaps g
+            WHERE g.gap_end > g.gap_start
         ),
         ordered AS (
             SELECT
@@ -7527,12 +7830,13 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             WHERE (SELECT ok FROM params_validation)
               AND (SELECT ok FROM peek_validation)
               AND (SELECT ok FROM source_validation)
+              AND (SELECT ok FROM tree_validation)
         )
     SELECT
         o.file_path,
         o.element_order,
         {
-            'kind': 'block',
+            'kind': CASE WHEN o.element_type IN ('span', 'text') THEN 'inline' ELSE 'block' END,
             'element_type': o.element_type,
             'content': o.content,
             'level': o.level,
@@ -7548,9 +7852,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
 -- peek := 'full' that complete bodies require) and delegates to the
 -- converter engine. Same CTE-delegation pattern as
 -- ast_select -> ast_select_from.
-
-)SQLMACRO"
-        R"SQLMACRO(
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_to_blocks(
     source,
@@ -7559,17 +7860,19 @@ CREATE OR REPLACE MACRO ast_to_blocks(
     include_bodies := true,
     include_metadata := true,
     base_heading_level := 1,
-    max_heading_level := 6
+    max_heading_level := 6,
+    inlines := 'none'
 ) AS TABLE
     WITH __ast_blocks_src AS (
-        SELECT * FROM read_ast(source, language, peek := 'full')
+        SELECT * FROM read_ast(source, language, peek := 'full', source := 'full')
     )
     SELECT * FROM ast_to_blocks_from('__ast_blocks_src',
         style := style,
         include_bodies := include_bodies,
         include_metadata := include_metadata,
         base_heading_level := base_heading_level,
-        max_heading_level := max_heading_level);
+        max_heading_level := max_heading_level,
+        inlines := inlines);
 
 -- =============================================================================
 -- ast_to_blocks_list: one row per file with the blocks pre-aggregated into a
@@ -7588,7 +7891,8 @@ CREATE OR REPLACE MACRO ast_to_blocks_list(
     include_bodies := true,
     include_metadata := true,
     base_heading_level := 1,
-    max_heading_level := 6
+    max_heading_level := 6,
+    inlines := 'none'
 ) AS TABLE
     SELECT
         file_path,
@@ -7599,7 +7903,8 @@ CREATE OR REPLACE MACRO ast_to_blocks_list(
         include_bodies := include_bodies,
         include_metadata := include_metadata,
         base_heading_level := base_heading_level,
-        max_heading_level := max_heading_level)
+        max_heading_level := max_heading_level,
+        inlines := inlines)
     GROUP BY file_path
     ORDER BY file_path;
 )SQLMACRO"},

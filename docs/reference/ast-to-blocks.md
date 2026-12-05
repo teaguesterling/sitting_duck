@@ -36,6 +36,7 @@ ORDER BY element_order;
 | `include_metadata` | `true` | The leading per-file `metadata` block (YAML: file_path, language, definition counts). |
 | `base_heading_level` | `1` | The heading level of a top-level definition. |
 | `max_heading_level` | `6` | A definition nested deeper than this level gets this level. |
+| `inlines` | `'none'` | `'tree'` splits the file into one inline element per AST node. It needs `style := 'source'`. See [Inlines 'tree'](#inlines-tree-every-ast-node-an-element). An unknown value is an error. |
 
 ## The four styles
 
@@ -146,6 +147,144 @@ WHERE block.element_type = 'code';
 - **A file that is not UTF-8 is refused** with DuckDB's own `decode` error:
   `Conversion Error: Failure in decode: could not convert blob to UTF8 string`.
 
+## Inlines `'tree'`: every AST node an element
+
+With `style := 'source', inlines := 'tree'`, each file becomes one `code` block.
+The children of that block are the whole AST, as inline elements:
+
+- Each `read_ast` row is one `span`, in pre-order, at `level` = `depth + 2`.
+  The `code` block is at level 1.
+- The text between a node's children, and the text before and after the root,
+  is a `text` element one level below the node. This document calls it a gap.
+- A leaf span's `content` is its text. An internal span has `content` NULL. A
+  zero-length leaf also has `content` NULL.
+- There are no headings. A class covers several tiles, and an inline element
+  cannot cross from one code block to the next. The definition roles below
+  give the outline instead.
+
+The leaf texts and the gaps, in `element_order`, are the file byte for byte.
+This query returns `true`:
+
+```sql
+SELECT md5(string_agg(block.content, '' ORDER BY element_order))
+       = (SELECT md5(content)
+          FROM read_text('test/data/python/macros/blocks_demo.py')) AS round_trip
+FROM ast_to_blocks('test/data/python/macros/blocks_demo.py',
+                   style := 'source', inlines := 'tree')
+WHERE block.kind = 'inline';
+```
+
+### The AST table is in the blocks
+
+Each span stores 10 `read_ast` columns as attributes. A key is absent when the
+column is empty: `''` for `name`, `[]` for `parameters` and `modifiers`, NULL
+for the others.
+
+| Attribute | Column | Form |
+|---|---|---|
+| `x-sd-type` | `type` | text |
+| `x-sd-semantic-type` | `semantic_type` | the decimal code (lossless; the name drops refinement bits) |
+| `x-sd-flags` | `flags` | decimal |
+| `x-sd-name` | `name` | text |
+| `x-sd-qualified-name` | `qualified_name` | DuckDB text form |
+| `x-sd-signature-type` | `signature_type` | text |
+| `x-sd-parameters` | `parameters` | DuckDB text form |
+| `x-sd-modifiers` | `modifiers` | DuckDB text form |
+| `x-sd-annotations` | `annotations` | text |
+| `x-sd-receiver` | `receiver` | text |
+
+The list columns use DuckDB's own text form: cast the value back, for example
+`attributes['x-sd-modifiers']::VARCHAR[]`. It needs no json extension.
+
+`x-sd-semantic-type` is the code, not the name. `semantic_type::VARCHAR` gives
+one name to several refined codes: 246 and 247 both print
+`DEFINITION_VARIABLE`.
+
+The other 16 columns follow from the blocks. `node_id` is the span's pre-order
+index. `parent_id`, `depth`, `sibling_index`, `children_count` and
+`descendant_count` follow from the nesting. The byte, line and column positions
+follow from the text before the span. `peek` is the text of the span's subtree.
+`scope` follows from the enclosing spans that have the `IS_SCOPE` flag.
+`file_path` and `language` come from the document and the code block.
+
+`test/sql/duck_blocks_tree.test` rebuilds the whole `read_ast` table from the
+blocks alone, for 31 files in 28 languages. Every row and every column is equal.
+
+### Roles
+
+A span can have `attributes['role']`, with the span roles of duck_blocks spec
+1.6. A span with no role has no `role` key.
+
+| Role | Span |
+|---|---|
+| `comment` | a comment |
+| `keyword` | a syntax-only leaf that is not punctuation or an operator: `def`, `return` |
+| `string` | a string literal, and its quotes and parts |
+| `number` | a numeric literal |
+| `constant` | another literal leaf: `None`, `true` |
+| `name.parameter` | a name that binds a parameter |
+| `name.definition` | a name that binds anything else |
+| `name` | any other name: a use, a call |
+| `type.ref` | a type: a leaf, or a whole type such as an annotation |
+| `operator` | an operator leaf, word operators included: `in`, `not` |
+| `punctuation` | other syntax leaves: brackets, commas |
+| `function`, `class`, `variable`, `module`, `type` | a definition that `style := 'outline'` gives a heading |
+
+A name **binds** in one of two ways:
+
+1. A definition binds the first name leaf in its subtree whose text is the
+   definition's `name`, in source order. The name leaf of `def f()` keeps
+   NAME_ROLE 2 (reference) in `x-sd-flags`. The definition makes it
+   `name.definition`. In `x = x`, only the left `x` binds. In
+   `def f(): return f()`, the inner `f` is a reference.
+2. Its own flags have NAME_ROLE 6 (definition), as for a loop variable.
+
+A binding name is `name.parameter` when its binder is in a list that belongs to
+a function: `self`, `x` in `x: int`, `times` in `times=2`. A struct field is in
+a list that belongs to a class, so it is `name.definition`.
+
+A binding is local to its subtree. `x = 2; x = 3` has two `name.definition`
+spans for `x`. That is correct.
+
+```sql
+SELECT block.content AS token, block.attributes['role'] AS role
+FROM ast_to_blocks('test/data/python/macros/blocks_demo.py',
+                   style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IS NOT NULL
+ORDER BY element_order
+LIMIT 8;
+```
+
+### Limits of `'tree'`
+
+- **It needs byte offsets.** `ast_to_blocks` parses with `source := 'full'`.
+  For `ast_to_blocks_from`, parse with `read_ast(..., source := 'full')`.
+  Without them the error says `needs byte offsets`.
+- **The table must be a whole tree.** A filtered table is an error, because the
+  missing rows would go into the gaps without notice.
+- **The limits of `'source'` apply:** it reads the file again, and it refuses
+  `parse_ast` output, a changed file, and a file that is not UTF-8.
+- **It is large.** `sample_app.py` (4155 bytes) gives 1568 elements, and
+  `simple.cpp` gives 681.
+- **Rendering needs duck_block_utils with spec 1.6.** Its ANSI renderer
+  draws the code block from the inline text, without colour by role.
+  Earlier versions read the code block's `content` only, which is NULL here.
+- **A zero-length node is an empty span.** `duck_blocks_lint` reports it at
+  severity `info` (11 in the markdown fixture).
+- **The role rule is measured on Python and C++ only.** It is not checked for
+  the other languages. Two known cases: a C++ `reference_declarator` (`& item`)
+  has the type `TYPE_REFERENCE`, so it gets `type.ref` around the parameter
+  name. The braces of an f-string interpolation get `string`.
+- **The binding rule matches text, not scope.** A definition whose name first
+  appears in its subtree somewhere other than the binding position binds that
+  leaf instead. This rule is not checked beyond the test fixtures. Two
+  guards apply: a call's callee never binds, and a class or type whose own
+  name is a type leaf (Kotlin `class Calculator`, Swift `struct Rectangle`)
+  binds that leaf.
+- **The cost grows faster than the row count.** Measured on a Release build: files
+  of 12-15 k read_ast rows take about 2 s; a file of 22.9 k rows takes 37-76 s,
+  where `style := 'source'` without `inlines` takes 0.69 s.
+
 ## Block shape
 
 Each block is a duck_blocks STRUCT:
@@ -156,7 +295,8 @@ STRUCT(kind VARCHAR, element_type VARCHAR, content VARCHAR, level INTEGER,
        element_order INTEGER)
 ```
 
-- `kind` is always `'block'`, and `level` is always `1`.
+- `kind` is `'block'`, and `level` is `1`. With `inlines := 'tree'`, the
+  spans and gaps have `kind` `'inline'` and deeper levels.
 - A heading's level is in `attributes['heading_level']`, as a string.
 - A code block has `attributes['language']`.
 - Headings and code blocks have `attributes['start_line']` and

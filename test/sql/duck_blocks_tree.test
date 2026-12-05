@@ -1,0 +1,732 @@
+# name: test/sql/duck_blocks_tree.test
+# description: ast_to_blocks inlines := 'tree' — every read_ast row an inline element, and both round trips
+# group: [sql]
+
+# The design ("Tile First, Then Tokens", D2) gives inlines := 'tree' two laws:
+#
+#   1. BYTES. The leaf texts of the tree, in element_order, are the file byte
+#      for byte (every byte in exactly one leaf: a node's own text, or a gap).
+#   2. TABLE. From the blocks alone, the read_ast table rebuilds: every row,
+#      every column. 10 columns ride on each span as attributes (x-sd-*); the
+#      other 16 follow from the nesting, the order and the text.
+#
+# Plus D3: a token's role is attributes['role'] on its span (duck_blocks spec
+# 1.6 role names), and D4: a definition's name leaf keeps NAME_ROLE 2 in
+# x-sd-flags; the role rule reads the parent element to mark name.definition.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# The 28 fixtures of duck_blocks_source.test, one per language, plus three
+# edge files: multi-byte UTF-8 (columns count bytes), no final newline, and
+# a file with no definitions.
+statement ok
+CREATE TABLE tree_files(language VARCHAR, path VARCHAR);
+
+statement ok
+INSERT INTO tree_files VALUES
+    ('bash',       'test/data/bash/simple.sh'),
+    ('c',          'test/data/languages/c/test.c'),
+    ('cpp',        'test/data/cpp/simple.cpp'),
+    ('csharp',     'test/data/csharp/simple.cs'),
+    ('css',        'test/data/languages/css/test.css'),
+    ('dart',       'test/data/dart/sample.dart'),
+    ('go',         'test/data/go/simple.go'),
+    ('graphql',    'test/data/unparse_leaf_text/sample.graphql'),
+    ('hcl',        'test/data/hcl/simple.tf'),
+    ('html',       'test/data/languages/html/test.html'),
+    ('java',       'test/data/languages/java/Test.java'),
+    ('javascript', 'test/data/javascript/simple.js'),
+    ('json',       'test/data/json/simple.json'),
+    ('kotlin',     'test/data/kotlin/simple.kt'),
+    ('lua',        'test/data/lua/simple.lua'),
+    ('markdown',   'test/data/languages/markdown/test.md'),
+    ('php',        'test/data/languages/php/Inheritance.php'),
+    ('python',     'test/data/python/sample_app.py'),
+    ('python',     'test/data/python/macros/patch_unicode.py'),
+    ('python',     'test/data/python/macros/source_no_newline.py'),
+    ('python',     'test/data/python/macros/blocks_empty.py'),
+    ('r',          'test/data/r/simple.r'),
+    ('ruby',       'test/data/ruby/visibility.rb'),
+    ('rust',       'test/data/rust/simple.rs'),
+    ('sql',        'test/data/sql/example.sql'),
+    ('swift',      'test/data/swift/simple.swift'),
+    ('toml',       'test/data/toml/sample.toml'),
+    ('tsx',        'test/data/tsx/shapes.tsx'),
+    ('typescript', 'test/data/typescript_test.ts'),
+    ('yaml',       'test/data/yaml/simple.yaml'),
+    ('zig',        'test/data/zig/sample.zig');
+
+# Table functions take only literal arguments, so the list is spelled out
+# again three times; it must match tree_files (each query below joins on it,
+# so drift shows as a missing row).
+statement ok
+CREATE TABLE tree_blocks AS
+SELECT * FROM ast_to_blocks([
+    'test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp',
+    'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart',
+    'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf',
+    'test/data/languages/html/test.html', 'test/data/languages/java/Test.java',
+    'test/data/javascript/simple.js', 'test/data/json/simple.json', 'test/data/kotlin/simple.kt',
+    'test/data/lua/simple.lua', 'test/data/languages/markdown/test.md',
+    'test/data/languages/php/Inheritance.php', 'test/data/python/sample_app.py',
+    'test/data/python/macros/patch_unicode.py', 'test/data/python/macros/source_no_newline.py',
+    'test/data/python/macros/blocks_empty.py',
+    'test/data/r/simple.r', 'test/data/ruby/visibility.rb', 'test/data/rust/simple.rs',
+    'test/data/sql/example.sql', 'test/data/swift/simple.swift', 'test/data/toml/sample.toml',
+    'test/data/tsx/shapes.tsx', 'test/data/typescript_test.ts', 'test/data/yaml/simple.yaml',
+    'test/data/zig/sample.zig'], style := 'source', inlines := 'tree');
+
+statement ok
+CREATE TABLE tree_text AS
+SELECT filename, content FROM read_text([
+    'test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp',
+    'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart',
+    'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf',
+    'test/data/languages/html/test.html', 'test/data/languages/java/Test.java',
+    'test/data/javascript/simple.js', 'test/data/json/simple.json', 'test/data/kotlin/simple.kt',
+    'test/data/lua/simple.lua', 'test/data/languages/markdown/test.md',
+    'test/data/languages/php/Inheritance.php', 'test/data/python/sample_app.py',
+    'test/data/python/macros/patch_unicode.py', 'test/data/python/macros/source_no_newline.py',
+    'test/data/python/macros/blocks_empty.py',
+    'test/data/r/simple.r', 'test/data/ruby/visibility.rb', 'test/data/rust/simple.rs',
+    'test/data/sql/example.sql', 'test/data/swift/simple.swift', 'test/data/toml/sample.toml',
+    'test/data/tsx/shapes.tsx', 'test/data/typescript_test.ts', 'test/data/yaml/simple.yaml',
+    'test/data/zig/sample.zig']);
+
+# The reference table: what read_ast itself says, at the extraction level the
+# tree needs (byte offsets) and with full peek (the node's whole text).
+statement ok
+CREATE TABLE tree_ast AS
+SELECT * FROM read_ast([
+    'test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp',
+    'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart',
+    'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf',
+    'test/data/languages/html/test.html', 'test/data/languages/java/Test.java',
+    'test/data/javascript/simple.js', 'test/data/json/simple.json', 'test/data/kotlin/simple.kt',
+    'test/data/lua/simple.lua', 'test/data/languages/markdown/test.md',
+    'test/data/languages/php/Inheritance.php', 'test/data/python/sample_app.py',
+    'test/data/python/macros/patch_unicode.py', 'test/data/python/macros/source_no_newline.py',
+    'test/data/python/macros/blocks_empty.py',
+    'test/data/r/simple.r', 'test/data/ruby/visibility.rb', 'test/data/rust/simple.rs',
+    'test/data/sql/example.sql', 'test/data/swift/simple.swift', 'test/data/toml/sample.toml',
+    'test/data/tsx/shapes.tsx', 'test/data/typescript_test.ts', 'test/data/yaml/simple.yaml',
+    'test/data/zig/sample.zig'], source := 'full', peek := 'full');
+
+# =============================================================================
+# Law 1, bytes: the leaf texts, in element_order, are the file
+# =============================================================================
+
+# Internal spans carry no content (spec: content only for a single text
+# child), so the concatenation of every inline's content is the leaf texts.
+query III
+SELECT f.language, f.path,
+       md5(b.src) = md5(t.content) AS md5_ok
+FROM tree_files f
+JOIN tree_text t ON t.filename = f.path
+LEFT JOIN (
+    SELECT file_path, string_agg(block.content, '' ORDER BY element_order) AS src
+    FROM tree_blocks
+    WHERE block.kind = 'inline'
+    GROUP BY file_path
+) b ON b.file_path = f.path
+ORDER BY f.language, f.path;
+----
+bash	test/data/bash/simple.sh	true
+c	test/data/languages/c/test.c	true
+cpp	test/data/cpp/simple.cpp	true
+csharp	test/data/csharp/simple.cs	true
+css	test/data/languages/css/test.css	true
+dart	test/data/dart/sample.dart	true
+go	test/data/go/simple.go	true
+graphql	test/data/unparse_leaf_text/sample.graphql	true
+hcl	test/data/hcl/simple.tf	true
+html	test/data/languages/html/test.html	true
+java	test/data/languages/java/Test.java	true
+javascript	test/data/javascript/simple.js	true
+json	test/data/json/simple.json	true
+kotlin	test/data/kotlin/simple.kt	true
+lua	test/data/lua/simple.lua	true
+markdown	test/data/languages/markdown/test.md	true
+php	test/data/languages/php/Inheritance.php	true
+python	test/data/python/macros/blocks_empty.py	true
+python	test/data/python/macros/patch_unicode.py	true
+python	test/data/python/macros/source_no_newline.py	true
+python	test/data/python/sample_app.py	true
+r	test/data/r/simple.r	true
+ruby	test/data/ruby/visibility.rb	true
+rust	test/data/rust/simple.rs	true
+sql	test/data/sql/example.sql	true
+swift	test/data/swift/simple.swift	true
+toml	test/data/toml/sample.toml	true
+tsx	test/data/tsx/shapes.tsx	true
+typescript	test/data/typescript_test.ts	true
+yaml	test/data/yaml/simple.yaml	true
+zig	test/data/zig/sample.zig	true
+
+# The shape that law rests on. Per file: one metadata block, then ONE code
+# block holding the whole file (an inline cannot cross from one code block to
+# the next, and a class spans several tiles), no headings, and every other
+# element an inline: a span per read_ast row, a text per gap.
+query IIIIII
+SELECT count(DISTINCT file_path),
+       count(*) FILTER (WHERE block.element_type = 'code') = count(DISTINCT file_path),
+       count(*) FILTER (WHERE block.element_type = 'metadata') = count(DISTINCT file_path),
+       count(*) FILTER (WHERE block.element_type = 'heading'),
+       count(*) FILTER (WHERE block.kind = 'inline'
+                          AND block.element_type NOT IN ('span', 'text')),
+       count(*) FILTER (WHERE block.element_type = 'code' AND block.content IS NOT NULL)
+FROM tree_blocks;
+----
+31	true	true	0	0	0
+
+# One span per read_ast row, per file.
+query I
+SELECT count(*) FROM (
+    SELECT file_path, count(*) AS n FROM tree_blocks
+    WHERE block.element_type = 'span' GROUP BY file_path
+    EXCEPT
+    SELECT file_path, count(*) FROM tree_ast GROUP BY file_path
+);
+----
+0
+
+# A gap is never empty, and never carries a role or other attribute.
+query II
+SELECT count(*) FILTER (WHERE block.content = '' OR block.content IS NULL),
+       count(*) FILTER (WHERE cardinality(block.attributes) > 0)
+FROM tree_blocks
+WHERE block.element_type = 'text';
+----
+0	0
+
+# Element counts for the design pack's two files (design: ~1567 py / ~680 cpp,
+# rows + gaps + 2, summed there by hand).
+query III
+SELECT file_path, count(*), count(*) FILTER (WHERE block.element_type = 'span')
+FROM tree_blocks
+WHERE file_path IN ('test/data/python/sample_app.py', 'test/data/cpp/simple.cpp')
+GROUP BY file_path ORDER BY file_path;
+----
+test/data/cpp/simple.cpp	681	498
+test/data/python/sample_app.py	1568	1246
+
+# =============================================================================
+# Law 2, table: rebuild every read_ast row and column from the blocks alone
+# =============================================================================
+#
+# Nothing below reads the file or read_ast. Stored (10, on each span):
+#   type, semantic_type (decimal code: its VARCHAR cast drops refinement
+#   bits), flags, name, qualified_name, signature_type, parameters,
+#   modifiers, annotations, receiver. An absent key is the column's empty
+#   value: '' for name, [] for parameters and modifiers, NULL otherwise.
+# Derived (16):
+#   node_id           pre-order index of the span
+#   parent_id         the nearest earlier span one level up
+#   depth             level - 2 (the code block is level 1)
+#   sibling_index, children_count, descendant_count   counted from nesting
+#   start_byte/end_byte   running sum of octet_length of the leaf texts
+#   start/end_line, start/end_column   count '\n' and bytes since the last one
+#   peek              the text of the span's subtree (NULL when empty)
+#   scope             the enclosing IS_SCOPE spans, by kind
+#   file_path, language   the document and the code block's language
+statement ok
+CREATE VIEW tree_rebuilt AS
+WITH
+    lang AS (
+        SELECT file_path, any_value(block.attributes['language']) AS language
+        FROM tree_blocks WHERE block.element_type = 'code' GROUP BY file_path
+    ),
+    -- The inlines, plus one sentinel per file at end of file, so every span
+    -- has an element after its subtree.
+    el AS (
+        SELECT file_path, element_order AS o, block.element_type AS et,
+               block.content AS c, block.level AS lv, block.attributes AS a
+        FROM tree_blocks WHERE block.kind = 'inline'
+        UNION ALL
+        SELECT file_path, max(element_order) + 1, 'eof', NULL, 0, MAP([], [])::MAP(VARCHAR, VARCHAR)
+        FROM tree_blocks GROUP BY file_path
+    ),
+    -- Where each element starts: byte offset, line, and the byte offset just
+    -- past the last newline before it (for the column).
+    pos0 AS (
+        SELECT *,
+               coalesce(sum(strlen(c)) OVER w, 0) AS sb,
+               1 + coalesce(sum(len(c) - len(replace(c, chr(10), ''))) OVER w, 0) AS sl
+        FROM el
+        WINDOW w AS (PARTITION BY file_path ORDER BY o ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+    ),
+    pos AS (
+        SELECT *,
+               sb - coalesce(max(CASE WHEN contains(c, chr(10))
+                                      THEN sb + strlen(c) - strlen(regexp_extract(c, '[^\n]*$'))
+                                 END) OVER w, 0) + 1 AS sc,
+               count(*) FILTER (WHERE et = 'span') OVER w AS spans_before
+        FROM pos0
+        WINDOW w AS (PARTITION BY file_path ORDER BY o ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+    ),
+    -- A span's subtree ends at the first later element at its level or above.
+    lvls AS (SELECT DISTINCT file_path, lv AS l FROM el WHERE et = 'span'),
+    nxt AS (
+        SELECT e.file_path, e.o, v.l,
+               min(CASE WHEN e.lv <= v.l THEN e.o END) OVER (
+                   PARTITION BY e.file_path, v.l ORDER BY e.o
+                   ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS end_o
+        FROM el e JOIN lvls v USING (file_path)
+    ),
+    spans AS (
+        SELECT p.*, n.end_o,
+               (row_number() OVER (PARTITION BY p.file_path ORDER BY p.o) - 1)::BIGINT AS node_id
+        FROM pos p
+        JOIN nxt n ON n.file_path = p.file_path AND n.o = p.o AND n.l = p.lv
+        WHERE p.et = 'span'
+    ),
+    ended AS (
+        SELECT s.*, e.sb AS eb, e.sl AS el_, e.sc AS ec, e.spans_before AS spans_at_end
+        FROM spans s JOIN pos e ON e.file_path = s.file_path AND e.o = s.end_o
+    ),
+    parented AS (
+        SELECT s.*, p.node_id AS parent_id
+        FROM ended s
+        ASOF LEFT JOIN spans p
+          ON p.file_path = s.file_path AND p.lv = s.lv - 1 AND s.o > p.o
+    ),
+    texts AS (
+        SELECT file_path, encode(string_agg(c, '' ORDER BY o)) AS bytes FROM el GROUP BY file_path
+    ),
+    scope_spans AS (
+        SELECT file_path, o, end_o, lv, node_id,
+               a['x-sd-semantic-type']::UTINYINT AS st_code
+        FROM spans WHERE (a['x-sd-flags']::UTINYINT & 8) = 8
+    ),
+    scoped AS (
+        SELECT s.file_path, s.node_id,
+               arg_max(c.node_id, c.lv) FILTER (WHERE c.o < s.o) AS cur,
+               arg_max(c.node_id, c.lv) FILTER (WHERE c.o < s.o AND (c.st_code & 252) = ('DEFINITION_FUNCTION'::semantic_type)::UTINYINT) AS fn,
+               arg_max(c.node_id, c.lv) FILTER (WHERE c.o < s.o AND (c.st_code & 252) = ('DEFINITION_CLASS'::semantic_type)::UTINYINT) AS cls,
+               arg_max(c.node_id, c.lv) FILTER (WHERE c.o < s.o AND (c.st_code & 252) = ('DEFINITION_MODULE'::semantic_type)::UTINYINT) AS md,
+               list({'id': c.node_id, 'kind': c.st_code::semantic_type} ORDER BY c.lv) AS stack
+        FROM spans s
+        JOIN scope_spans c ON c.file_path = s.file_path AND c.o <= s.o AND s.o < c.end_o
+        GROUP BY s.file_path, s.node_id
+    )
+SELECT
+    s.node_id,
+    s.a['x-sd-type'] AS type,
+    s.a['x-sd-semantic-type']::UTINYINT::semantic_type AS semantic_type,
+    s.a['x-sd-flags']::UTINYINT AS flags,
+    coalesce(s.a['x-sd-name'], '') AS name,
+    list_transform(s.a['x-sd-qualified-name']::STRUCT(semantic_type UTINYINT, name VARCHAR, "index" INTEGER)[],
+                   lambda q: {'semantic_type': q.semantic_type::semantic_type, 'name': q.name, 'index': q.index}) AS qualified_name,
+    s.a['x-sd-signature-type'] AS signature_type,
+    coalesce(s.a['x-sd-parameters']::STRUCT(name VARCHAR, type VARCHAR)[], []) AS parameters,
+    coalesce(s.a['x-sd-modifiers']::VARCHAR[], []) AS modifiers,
+    s.a['x-sd-annotations'] AS annotations,
+    s.a['x-sd-receiver'] AS receiver,
+    s.file_path,
+    l.language,
+    s.sl::UINTEGER AS start_line,
+    s.el_::UINTEGER AS end_line,
+    s.sc::UINTEGER AS start_column,
+    s.ec::UINTEGER AS end_column,
+    s.sb::UINTEGER AS start_byte,
+    s.eb::UINTEGER AS end_byte,
+    s.parent_id,
+    (s.lv - 2)::UINTEGER AS depth,
+    (row_number() OVER (PARTITION BY s.file_path, s.parent_id ORDER BY s.o) - 1)::INTEGER AS sibling_index,
+    (SELECT count(*) FROM parented k WHERE k.file_path = s.file_path AND k.parent_id = s.node_id)::UINTEGER AS children_count,
+    (s.spans_at_end - s.node_id - 1)::UINTEGER AS descendant_count,
+    {'current': sc.cur, 'function': sc.fn, 'class': sc.cls, 'module': sc.md,
+     'stack': CASE WHEN (s.a['x-sd-flags']::UTINYINT & 8) = 8 THEN sc.stack END} AS scope,
+    -- read_ast's peek is NULL, never '', for a zero-length node (36 of 36
+    -- measured across five languages); the span's text is then empty.
+    nullif(decode(t.bytes[s.sb + 1 : s.eb]), '') AS peek
+FROM parented s
+JOIN lang l USING (file_path)
+JOIN texts t USING (file_path)
+LEFT JOIN scoped sc ON sc.file_path = s.file_path AND sc.node_id = s.node_id;
+
+# The comparison: rows of read_ast not rebuilt, and rows rebuilt that read_ast
+# does not have, per file. Both must be zero. EXCEPT ALL compares every column
+# with IS NOT DISTINCT FROM, so NULL against '' or [] counts as a difference.
+query IIII
+SELECT f.language, f.path,
+       (SELECT count(*) FROM (SELECT * FROM tree_ast WHERE file_path = f.path
+                              EXCEPT ALL
+                              SELECT * FROM tree_rebuilt WHERE file_path = f.path)) AS only_in_read_ast,
+       (SELECT count(*) FROM (SELECT * FROM tree_rebuilt WHERE file_path = f.path
+                              EXCEPT ALL
+                              SELECT * FROM tree_ast WHERE file_path = f.path)) AS only_in_blocks
+FROM tree_files f
+ORDER BY f.language, f.path;
+----
+bash	test/data/bash/simple.sh	0	0
+c	test/data/languages/c/test.c	0	0
+cpp	test/data/cpp/simple.cpp	0	0
+csharp	test/data/csharp/simple.cs	0	0
+css	test/data/languages/css/test.css	0	0
+dart	test/data/dart/sample.dart	0	0
+go	test/data/go/simple.go	0	0
+graphql	test/data/unparse_leaf_text/sample.graphql	0	0
+hcl	test/data/hcl/simple.tf	0	0
+html	test/data/languages/html/test.html	0	0
+java	test/data/languages/java/Test.java	0	0
+javascript	test/data/javascript/simple.js	0	0
+json	test/data/json/simple.json	0	0
+kotlin	test/data/kotlin/simple.kt	0	0
+lua	test/data/lua/simple.lua	0	0
+markdown	test/data/languages/markdown/test.md	0	0
+php	test/data/languages/php/Inheritance.php	0	0
+python	test/data/python/macros/blocks_empty.py	0	0
+python	test/data/python/macros/patch_unicode.py	0	0
+python	test/data/python/macros/source_no_newline.py	0	0
+python	test/data/python/sample_app.py	0	0
+r	test/data/r/simple.r	0	0
+ruby	test/data/ruby/visibility.rb	0	0
+rust	test/data/rust/simple.rs	0	0
+sql	test/data/sql/example.sql	0	0
+swift	test/data/swift/simple.swift	0	0
+toml	test/data/toml/sample.toml	0	0
+tsx	test/data/tsx/shapes.tsx	0	0
+typescript	test/data/typescript_test.ts	0	0
+yaml	test/data/yaml/simple.yaml	0	0
+zig	test/data/zig/sample.zig	0	0
+
+# The comparison is not vacuous: the rebuilt table has every row. The two
+# totals must be equal, and the floor shows the corpus was really read. The
+# exact total is not pinned: it is 21277 on Linux and 21275 on the Windows
+# CI leg (PR #400, job 144899157895), with the two sides equal on both. That
+# 2-row platform difference is in read_ast, not in the round trip, which the
+# per-file EXCEPT ALL above already checks row by row.
+query II
+SELECT (SELECT count(*) FROM tree_ast) = (SELECT count(*) FROM tree_rebuilt),
+       (SELECT count(*) FROM tree_ast) > 20000;
+----
+true	true
+
+# =============================================================================
+# Roles (D3): attributes['role'] on span, spec 1.6 names; D4: flags unchanged
+# =============================================================================
+
+statement ok
+CREATE TABLE role_spans AS
+SELECT element_order, block.content AS text, block.attributes AS a
+FROM ast_to_blocks('test/data/python/macros/tree_roles.py', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span';
+
+# Leaf tokens: (text, x-sd-type, x-sd-flags, role). Rule order: comment,
+# keyword, string, number, constant, name.parameter / name.definition, name,
+# type.ref, operator, punctuation.
+query IIII
+SELECT text, a['x-sd-type'], a['x-sd-flags'], coalesce(a['role'], '-')
+FROM role_spans
+WHERE text IN ('# a comment', 'def', 'greet', 'name', 'times', 'total', 'i', 'range',
+               'print', 'Say hello.', '"""', 'None', '10', '=', '(', ':', 'import')
+ORDER BY element_order;
+----
+# a comment	comment	0	comment
+import	import	1	keyword
+=	=	0	operator
+10	integer	0	number
+def	def	1	keyword
+greet	identifier	2	name.definition
+(	(	1	punctuation
+name	identifier	2	name.parameter
+:	:	1	punctuation
+times	identifier	2	name.parameter
+=	=	0	operator
+:	:	1	punctuation
+"""	string_start	1	string
+Say hello.	string_content	32	string
+"""	string_end	1	string
+total	identifier	2	name.definition
+=	=	0	operator
+times	identifier	2	name
+i	identifier	6	name.definition
+range	identifier	2	name
+(	(	1	punctuation
+total	identifier	2	name
+:	:	1	punctuation
+print	identifier	2	name
+(	(	1	punctuation
+name	identifier	2	name
+i	identifier	2	name
+None	none	0	constant
+:	:	1	punctuation
+
+# D4: the definition's name leaf keeps NAME_ROLE 2 (reference) in its flags;
+# name.definition comes from the parent element, not from the flags.
+query III
+SELECT a['x-sd-flags']::UTINYINT & 6, a['role'], is_name_reference(a['x-sd-flags']::UTINYINT)
+FROM role_spans WHERE text = 'greet';
+----
+2	name.definition	true
+
+# The D4 binding path: among the NAME leaves under a definition whose text is
+# its name, only the FIRST in source order binds. Every leaf here keeps
+# NAME_ROLE 2 (reference) in x-sd-flags.
+#   y = 1          y binds
+#   x = y          x binds; y is a reference
+#   x = x          the left x binds (a second binding: local to its
+#                  statement); the right x is a reference
+#   def f():
+#       return f() the inner f, a recursive call, is a reference
+query III
+SELECT block.content, block.attributes['x-sd-flags'], block.attributes['role']
+FROM ast_to_blocks('test/data/python/macros/tree_roles_bind.py', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('x', 'y', 'f')
+ORDER BY element_order;
+----
+y	2	name.definition
+x	2	name.definition
+y	2	name
+x	2	name.definition
+x	2	name
+f	2	name.definition
+f	2	name
+
+# Internal elements: a definition carries the outline's kind; a type written
+# in an annotation is type.ref; a string is string as a whole; anything else
+# has no role key at all (spec 1.6: there is no role named 'none').
+query II
+SELECT a['x-sd-type'], coalesce(a['role'], '-')
+FROM role_spans
+WHERE text IS NULL
+  AND a['x-sd-type'] IN ('function_definition', 'class_definition', 'assignment', 'type',
+                         'string', 'call', 'parameters', 'block', 'module')
+ORDER BY element_order;
+----
+module	-
+assignment	variable
+function_definition	function
+parameters	-
+type	type.ref
+block	-
+string	string
+assignment	-
+call	-
+block	-
+call	-
+string	string
+class_definition	class
+block	-
+
+# C++: a parameter (NAME_ROLE 6 inside parameter_declaration), a field (a
+# definition inside a class's field list, so not a parameter), a function's
+# name under its declarator, and a primitive type.
+statement ok
+CREATE TABLE role_cpp AS
+SELECT element_order, block.content AS text, block.attributes AS a
+FROM ast_to_blocks('test/data/cpp/simple.cpp', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span';
+
+# Per token text, the roles its occurrences get, and how many bind:
+#   index     the parameter of get(size_t index), then a use in items_[index]
+#   items_    the field declaration, then uses
+#   multiply  the method's name, under its function_declarator; then a local
+#             `auto multiply = [](...)` in main (a second binding: D4, a
+#             binding is local to its subtree), then the call multiply(4, 5)
+#   size_t    a primitive type, every time
+query III
+SELECT text, string_agg(DISTINCT coalesce(a['role'], '-'), ',' ORDER BY coalesce(a['role'], '-')),
+       count(*) FILTER (WHERE a['role'] IN ('name.definition', 'name.parameter'))
+FROM role_cpp
+WHERE text IN ('index', 'items_', 'multiply', 'size_t')
+GROUP BY text ORDER BY text;
+----
+index	name,name.parameter	1
+items_	name,name.definition	1
+multiply	name,name.definition	2
+size_t	type.ref	0
+
+# A call's callee is a reference, never name.definition, even when its text is
+# the enclosing definition's name (PR #400 review, Finding 1).
+#   Kotlin  class Calculator { ... fun createDefault() = Calculator() }
+#   Swift   struct Rectangle { ... return Rectangle(width: ..., height: ...) }
+# A class or struct names itself with a TYPE-kind leaf (type_identifier).
+# That leaf binds, so the class's own name is name.definition. A type written
+# elsewhere (Swift `-> Rectangle`) stays type.ref.
+query II
+SELECT block.attributes['x-sd-type'], block.attributes['role']
+FROM ast_to_blocks('test/data/kotlin/simple.kt', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'Calculator'
+ORDER BY element_order;
+----
+type_identifier	name.definition
+simple_identifier	name
+
+query II
+SELECT block.attributes['x-sd-type'], block.attributes['role']
+FROM ast_to_blocks('test/data/swift/simple.swift', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'Rectangle'
+ORDER BY element_order;
+----
+type_identifier	name.definition
+type_identifier	type.ref
+simple_identifier	name
+simple_identifier	name
+
+# C++ `string type_copy = string(raw);`: read_ast names the declaration
+# `string` (after its type), so the callee has the definition's name. The
+# callee is a reference; type_copy binds; the type stays type.ref.
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/cpp/macros/string_call.cpp', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('copy_type', 'raw', 'string', 'type_copy')
+ORDER BY element_order;
+----
+copy_type	name.definition
+raw	name.parameter
+string	type.ref
+type_copy	name.definition
+string	name
+raw	name
+
+# Lua `function M:init`: the name sits in a method_index_expression, which
+# read_ast classes as a call. That call is the definition's own name slot (a
+# direct child of the definition), so its name still binds.
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/lua/simple.lua', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('init', 'speak')
+ORDER BY element_order;
+----
+init	name.definition
+speak	name.definition
+
+# Every role used is a spec 1.6 role for span.
+query I
+SELECT count(*) FROM tree_blocks
+WHERE block.attributes['role'] IS NOT NULL
+  AND block.attributes['role'] NOT IN ('comment', 'keyword', 'string', 'number', 'constant',
+        'name.definition', 'name.parameter', 'name', 'type.ref', 'operator', 'punctuation',
+        'function', 'class', 'variable', 'module', 'type');
+----
+0
+
+# The definition roles are the outline: one definition span per outline
+# heading, per file, with the same names, so a renderer can rebuild headings.
+query I
+SELECT count(*) FROM (
+    (SELECT file_path, block.attributes['x-sd-name'] AS name FROM tree_blocks
+     WHERE block.element_type = 'span'
+       AND block.attributes['role'] IN ('function', 'class', 'variable', 'module', 'type')
+     EXCEPT ALL
+     SELECT file_path, d.name FROM tree_ast d
+     WHERE is_definition(d.semantic_type) AND is_construct(d.flags) AND NOT is_constituent(d.flags)
+       AND d.name <> '' AND d.parent_id IS NOT NULL
+       AND NOT (is_variable_definition(d.semantic_type) AND coalesce(d.scope.function, 0) != 0)
+       AND (is_function_definition(d.semantic_type) OR is_class_definition(d.semantic_type)
+            OR is_variable_definition(d.semantic_type) OR is_module_definition(d.semantic_type)
+            OR is_type_definition(d.semantic_type)))
+    UNION ALL
+    (SELECT file_path, count(*)::VARCHAR FROM tree_blocks
+     WHERE block.element_type = 'span'
+       AND block.attributes['role'] IN ('function', 'class', 'variable', 'module', 'type')
+     GROUP BY file_path
+     EXCEPT ALL
+     SELECT file_path, count(*)::VARCHAR FROM ast_to_blocks([
+         'test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp',
+         'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart',
+         'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf',
+         'test/data/languages/html/test.html', 'test/data/languages/java/Test.java',
+         'test/data/javascript/simple.js', 'test/data/json/simple.json', 'test/data/kotlin/simple.kt',
+         'test/data/lua/simple.lua', 'test/data/languages/markdown/test.md',
+         'test/data/languages/php/Inheritance.php', 'test/data/python/sample_app.py',
+         'test/data/python/macros/patch_unicode.py', 'test/data/python/macros/source_no_newline.py',
+         'test/data/python/macros/blocks_empty.py',
+         'test/data/r/simple.r', 'test/data/ruby/visibility.rb', 'test/data/rust/simple.rs',
+         'test/data/sql/example.sql', 'test/data/swift/simple.swift', 'test/data/toml/sample.toml',
+         'test/data/tsx/shapes.tsx', 'test/data/typescript_test.ts', 'test/data/yaml/simple.yaml',
+         'test/data/zig/sample.zig'])
+     WHERE block.element_type = 'heading'
+     GROUP BY file_path)
+);
+----
+0
+
+# =============================================================================
+# The other outputs do not change (byte-identical to 131fe9f, PR #398's head)
+# =============================================================================
+
+# md5 of every block of every file, for the default style and for 'source',
+# measured on the 131fe9f build. inlines defaults to 'none'.
+query II
+SELECT
+    (SELECT md5(string_agg(file_path || '|' || element_order::VARCHAR || '|' || block::VARCHAR,
+                           chr(10) ORDER BY file_path, element_order))
+     FROM ast_to_blocks(['test/data/python/sample_app.py', 'test/data/cpp/simple.cpp',
+                         'test/data/go/simple.go', 'test/data/python/macros/blocks_demo.py'])),
+    (SELECT md5(string_agg(file_path || '|' || element_order::VARCHAR || '|' || block::VARCHAR,
+                           chr(10) ORDER BY file_path, element_order))
+     FROM ast_to_blocks(['test/data/python/sample_app.py', 'test/data/cpp/simple.cpp',
+                         'test/data/go/simple.go', 'test/data/python/macros/blocks_demo.py'],
+                        style := 'source'));
+----
+053232578b2eaa1c64bed0b5dee1001a	b20ee307b403bc2bfbe66e5530dd900d
+
+# =============================================================================
+# Honest failure (issue #89)
+# =============================================================================
+
+statement error
+SELECT * FROM ast_to_blocks('test/data/python/macros/blocks_demo.py', style := 'source', inlines := 'leaves');
+----
+ast_to_blocks: unknown inlines 'leaves'. Valid values: none, tree.
+
+statement error
+SELECT * FROM ast_to_blocks('test/data/python/macros/blocks_demo.py', inlines := 'tree');
+----
+ast_to_blocks: inlines := 'tree' needs style := 'source'
+
+# A table parsed without byte offsets (read_ast's default source level) has
+# nothing to cut the tree with.
+statement ok
+CREATE TABLE tree_nobytes AS SELECT * FROM read_ast('test/data/python/macros/blocks_demo.py');
+
+statement error
+SELECT * FROM ast_to_blocks_from('tree_nobytes', style := 'source', inlines := 'tree');
+----
+needs byte offsets
+
+# The same table still converts in every other style (the byte columns are
+# read only for the tree).
+query I
+SELECT count(*) > 0 FROM ast_to_blocks_from('tree_nobytes', style := 'source');
+----
+true
+
+# A filtered table (not a whole tree) is refused: the missing rows would fall
+# into the gaps and the tree would look right while holding less.
+statement ok
+CREATE TABLE tree_partial AS
+SELECT * FROM read_ast('test/data/python/macros/blocks_demo.py', source := 'full')
+WHERE type <> 'comment' AND NOT (type = 'integer');
+
+statement error
+SELECT * FROM ast_to_blocks_from('tree_partial', style := 'source', inlines := 'tree');
+----
+is not a complete tree
+
+# The positive twin: the full table makes the tree, and it round-trips.
+statement ok
+CREATE TABLE tree_full AS
+SELECT * FROM read_ast('test/data/python/macros/blocks_demo.py', source := 'full');
+
+query I
+SELECT md5(string_agg(block.content, '' ORDER BY element_order))
+       = (SELECT md5(content) FROM read_text('test/data/python/macros/blocks_demo.py'))
+FROM ast_to_blocks_from('tree_full', style := 'source', inlines := 'tree')
+WHERE block.kind = 'inline';
+----
+true
+
+# The _list wrapper passes inlines through.
+query I
+SELECT len(list_filter(blocks, lambda b: b.element_type = 'span'))
+       = (SELECT count(*) FROM read_ast('test/data/python/macros/blocks_demo.py'))
+FROM ast_to_blocks_list('test/data/python/macros/blocks_demo.py', style := 'source', inlines := 'tree');
+----
+true
