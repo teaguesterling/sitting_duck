@@ -110,17 +110,14 @@
 -- ast_patch cannot tell (an edit row has no language, and 1:1 is a legal
 -- insertion point). DELETE THE GUARD WHEN 043 LANDS.
 --
--- A node without a `language` field raises an error that names the field
--- (#388). `node.language` would fail at bind time with DuckDB's own message,
--- which hints at another key, so the guard reads the field through a cast by
--- name: a STRUCT-to-STRUCT cast fills a missing field with NULL and drops the
--- rest. file_path is in the target type because the cast needs one field in
--- common.
+-- #388: no `language` key (in any case) raises an error naming it. The guard
+-- reads it via a cast by name (missing field -> NULL; file_path is the shared
+-- field the cast needs), not `node.language`, which fails at bind time.
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_node_edit(node, edit_kind, new_text) AS (
     {
         file_path: CASE
-            WHEN NOT list_contains(struct_keys(node), 'language')
+            WHEN NOT list_contains(list_transform(struct_keys(node), lambda k: lower(k)), 'language')
                 THEN error('ast_node_edit: the node has no language field. ' ||
                            'ast_node_edit reads it to refuse a node parsed by the ' ||
                            'duckdb adapter (tracker/bugs/043). Pass the whole read_ast ' ||

@@ -7716,17 +7716,14 @@ CREATE OR REPLACE MACRO ast_to_blocks_list(
 -- ast_patch cannot tell (an edit row has no language, and 1:1 is a legal
 -- insertion point). DELETE THE GUARD WHEN 043 LANDS.
 --
--- A node without a `language` field raises an error that names the field
--- (#388). `node.language` would fail at bind time with DuckDB's own message,
--- which hints at another key, so the guard reads the field through a cast by
--- name: a STRUCT-to-STRUCT cast fills a missing field with NULL and drops the
--- rest. file_path is in the target type because the cast needs one field in
--- common.
+-- #388: no `language` key (in any case) raises an error naming it. The guard
+-- reads it via a cast by name (missing field -> NULL; file_path is the shared
+-- field the cast needs), not `node.language`, which fails at bind time.
 -- =============================================================================
 CREATE OR REPLACE MACRO ast_node_edit(node, edit_kind, new_text) AS (
     {
         file_path: CASE
-            WHEN NOT list_contains(struct_keys(node), 'language')
+            WHEN NOT list_contains(list_transform(struct_keys(node), lambda k: lower(k)), 'language')
                 THEN error('ast_node_edit: the node has no language field. ' ||
                            'ast_node_edit reads it to refuse a node parsed by the ' ||
                            'duckdb adapter (tracker/bugs/043). Pass the whole read_ast ' ||
@@ -7852,11 +7849,11 @@ CREATE OR REPLACE MACRO ast_patch(edits, files) AS TABLE
                             WHERE er.file_path IS NOT NULL
                               AND er.file_path != '<inline>'
                               AND er.file_path NOT IN (SELECT file_path FROM file_contents)
+                            LIMIT 1) ||
+                           ''' has edits but was not readable via the files argument — ' ||
 
 )SQLMACRO"
         R"SQLMACRO(
-                            LIMIT 1) ||
-                           ''' has edits but was not readable via the files argument — ' ||
                            'pass the same glob/path used for read_ast, covering every ' ||
                            'edited file.')
                 ELSE true
@@ -9025,7 +9022,7 @@ static const std::vector<EmbeddedMacroDoc> EMBEDDED_MACRO_DOCS = {
     {"ast_to_blocks", "convenience wrapper that parses source files (with the peek := 'full' that complete bodies require) and delegates to the converter engine. Same CTE-delegation pattern as ast_select -> ast_select_from", {}},
     {"ast_to_blocks_list", "one row per file with the blocks pre-aggregated into a LIST(duck_block) ready for consumers that take a whole document, e.g. duck_block_utils rendering:", {}},
     {"ast_node_edit", "build a well-formed edit STRUCT from an AST row's location columns. `node` is any STRUCT/row with file_path, start_line, start_column, end_line, end_column — pass the table alias of a read_ast(...) scan directly. Expand to columns with unnest(...):", {"SELECT unnest(ast_node_edit(r, 'replace', 'renamed_fn'))", "SELECT unnest(ast_node_edit(r, 'replace', 'new_text'))"}},
-    {"ast_patch", "apply edit rows to their files, returning patched text", {}},
+    {"ast_patch", "apply edit rows to their files, returning patched text", {"SELECT * FROM ast_patch('edits', 'src/main.py');"}},
     {"ast_replace", "one-shot selector-driven replacement — match nodes with a CSS selector (the ast_select engine), replace each match's exact byte range with new_text, return the patched text per file", {}},
     {"ast_unparse_from", "Reconstruct source text from an AST table, using a formatting preset", {}},
     {"ast_unparse", "Reconstruct source text from a file path, using a formatting preset", {}},

@@ -59,8 +59,13 @@ static ReadASTPeekParameters ResolvePeekParameters(const NamedParamMap &named_pa
 
 // ParseExtractionConfig takes 120 as "no size given", so it cannot honour an
 // explicit `peek_size := 120` beside a numeric peek. Apply the given size last.
+// A negative size is refused here, as ParseExtractionConfig refuses a negative
+// numeric peek string: the given size bypasses that check.
 static void ApplyGivenPeekSize(const ReadASTPeekParameters &peek, ExtractionConfig &config) {
 	if (peek.size_given) {
+		if (peek.size < 0) {
+			throw InvalidInputException("Invalid peek_size %d. peek_size must be non-negative", peek.size);
+		}
 		config.peek_size = peek.size;
 	}
 }

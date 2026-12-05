@@ -47,15 +47,17 @@ Override automatic language detection.
 -- Auto-detect (default)
 SELECT * FROM read_ast('script.py');
 
--- Explicit language
-SELECT * FROM read_ast('script.txt', 'python');
+-- Explicit language: parse only the files with that language's extensions.
+-- A file with another extension is skipped, not parsed as that language
+-- (here the .js and .txt files in src/ are skipped).
+SELECT * FROM read_ast('src/*', 'python');
 
 -- The same, as a named parameter (since v1.21.0, #395).
 -- Give the language once: positional and named together is an error.
-SELECT * FROM read_ast('script.txt', language := 'python');
+SELECT * FROM read_ast('src/*', language := 'python');
 
 -- For arrays (applies to all files)
-SELECT * FROM read_ast(['**/*.txt'], 'javascript');
+SELECT * FROM read_ast(['src/*', 'lib/*'], 'javascript');
 ```
 
 ### Supported Languages
