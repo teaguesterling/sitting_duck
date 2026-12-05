@@ -1,0 +1,75 @@
+# name: test/sql/probe_401_counts.test
+# description: TEMPORARY #401 probe, never merged. read_ast rows per file for the 31
+#   fixtures of duck_blocks_tree.test, as measured on Linux. A Windows mismatch
+#   prints the actual table, which names the file that differs.
+# group: [sql]
+
+require sitting_duck
+
+statement ok
+CREATE TABLE c AS SELECT 'test/data/bash/simple.sh' AS path, count(*) AS n FROM read_ast('test/data/bash/simple.sh', 'bash')
+UNION ALL SELECT 'test/data/languages/c/test.c' AS path, count(*) AS n FROM read_ast('test/data/languages/c/test.c', 'c')
+UNION ALL SELECT 'test/data/cpp/simple.cpp' AS path, count(*) AS n FROM read_ast('test/data/cpp/simple.cpp', 'cpp')
+UNION ALL SELECT 'test/data/csharp/simple.cs' AS path, count(*) AS n FROM read_ast('test/data/csharp/simple.cs', 'csharp')
+UNION ALL SELECT 'test/data/languages/css/test.css' AS path, count(*) AS n FROM read_ast('test/data/languages/css/test.css', 'css')
+UNION ALL SELECT 'test/data/dart/sample.dart' AS path, count(*) AS n FROM read_ast('test/data/dart/sample.dart', 'dart')
+UNION ALL SELECT 'test/data/go/simple.go' AS path, count(*) AS n FROM read_ast('test/data/go/simple.go', 'go')
+UNION ALL SELECT 'test/data/unparse_leaf_text/sample.graphql' AS path, count(*) AS n FROM read_ast('test/data/unparse_leaf_text/sample.graphql', 'graphql')
+UNION ALL SELECT 'test/data/hcl/simple.tf' AS path, count(*) AS n FROM read_ast('test/data/hcl/simple.tf', 'hcl')
+UNION ALL SELECT 'test/data/languages/html/test.html' AS path, count(*) AS n FROM read_ast('test/data/languages/html/test.html', 'html')
+UNION ALL SELECT 'test/data/languages/java/Test.java' AS path, count(*) AS n FROM read_ast('test/data/languages/java/Test.java', 'java')
+UNION ALL SELECT 'test/data/javascript/simple.js' AS path, count(*) AS n FROM read_ast('test/data/javascript/simple.js', 'javascript')
+UNION ALL SELECT 'test/data/json/simple.json' AS path, count(*) AS n FROM read_ast('test/data/json/simple.json', 'json')
+UNION ALL SELECT 'test/data/kotlin/simple.kt' AS path, count(*) AS n FROM read_ast('test/data/kotlin/simple.kt', 'kotlin')
+UNION ALL SELECT 'test/data/lua/simple.lua' AS path, count(*) AS n FROM read_ast('test/data/lua/simple.lua', 'lua')
+UNION ALL SELECT 'test/data/languages/markdown/test.md' AS path, count(*) AS n FROM read_ast('test/data/languages/markdown/test.md', 'markdown')
+UNION ALL SELECT 'test/data/languages/php/Inheritance.php' AS path, count(*) AS n FROM read_ast('test/data/languages/php/Inheritance.php', 'php')
+UNION ALL SELECT 'test/data/python/sample_app.py' AS path, count(*) AS n FROM read_ast('test/data/python/sample_app.py', 'python')
+UNION ALL SELECT 'test/data/python/macros/patch_unicode.py' AS path, count(*) AS n FROM read_ast('test/data/python/macros/patch_unicode.py', 'python')
+UNION ALL SELECT 'test/data/python/macros/source_no_newline.py' AS path, count(*) AS n FROM read_ast('test/data/python/macros/source_no_newline.py', 'python')
+UNION ALL SELECT 'test/data/python/macros/blocks_empty.py' AS path, count(*) AS n FROM read_ast('test/data/python/macros/blocks_empty.py', 'python')
+UNION ALL SELECT 'test/data/r/simple.r' AS path, count(*) AS n FROM read_ast('test/data/r/simple.r', 'r')
+UNION ALL SELECT 'test/data/ruby/visibility.rb' AS path, count(*) AS n FROM read_ast('test/data/ruby/visibility.rb', 'ruby')
+UNION ALL SELECT 'test/data/rust/simple.rs' AS path, count(*) AS n FROM read_ast('test/data/rust/simple.rs', 'rust')
+UNION ALL SELECT 'test/data/sql/example.sql' AS path, count(*) AS n FROM read_ast('test/data/sql/example.sql', 'sql')
+UNION ALL SELECT 'test/data/swift/simple.swift' AS path, count(*) AS n FROM read_ast('test/data/swift/simple.swift', 'swift')
+UNION ALL SELECT 'test/data/toml/sample.toml' AS path, count(*) AS n FROM read_ast('test/data/toml/sample.toml', 'toml')
+UNION ALL SELECT 'test/data/tsx/shapes.tsx' AS path, count(*) AS n FROM read_ast('test/data/tsx/shapes.tsx', 'tsx')
+UNION ALL SELECT 'test/data/typescript_test.ts' AS path, count(*) AS n FROM read_ast('test/data/typescript_test.ts', 'typescript')
+UNION ALL SELECT 'test/data/yaml/simple.yaml' AS path, count(*) AS n FROM read_ast('test/data/yaml/simple.yaml', 'yaml')
+UNION ALL SELECT 'test/data/zig/sample.zig' AS path, count(*) AS n FROM read_ast('test/data/zig/sample.zig', 'zig');
+
+query TI
+SELECT path, n FROM c ORDER BY path;
+----
+test/data/bash/simple.sh	1472
+test/data/cpp/simple.cpp	498
+test/data/csharp/simple.cs	827
+test/data/dart/sample.dart	1539
+test/data/go/simple.go	53
+test/data/hcl/simple.tf	885
+test/data/javascript/simple.js	309
+test/data/json/simple.json	394
+test/data/kotlin/simple.kt	550
+test/data/languages/c/test.c	1221
+test/data/languages/css/test.css	888
+test/data/languages/html/test.html	783
+test/data/languages/java/Test.java	532
+test/data/languages/markdown/test.md	237
+test/data/languages/php/Inheritance.php	464
+test/data/lua/simple.lua	666
+test/data/python/macros/blocks_empty.py	11
+test/data/python/macros/patch_unicode.py	12
+test/data/python/macros/source_no_newline.py	51
+test/data/python/sample_app.py	1246
+test/data/r/simple.r	381
+test/data/ruby/visibility.rb	59
+test/data/rust/simple.rs	477
+test/data/sql/example.sql	177
+test/data/swift/simple.swift	4838
+test/data/toml/sample.toml	275
+test/data/tsx/shapes.tsx	149
+test/data/typescript_test.ts	1287
+test/data/unparse_leaf_text/sample.graphql	50
+test/data/yaml/simple.yaml	93
+test/data/zig/sample.zig	853

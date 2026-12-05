@@ -1,0 +1,41 @@
+# name: test/sql/probe_401_bytes.test
+# description: TEMPORARY #401 probe, never merged. md5 of each of the 31 fixtures, as
+#   checked out on Linux. A Windows mismatch shows a checkout difference.
+# group: [sql]
+
+require sitting_duck
+
+query TT
+SELECT filename, md5(content) FROM read_blob(['test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp', 'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart', 'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf', 'test/data/languages/html/test.html', 'test/data/languages/java/Test.java', 'test/data/javascript/simple.js', 'test/data/json/simple.json', 'test/data/kotlin/simple.kt', 'test/data/lua/simple.lua', 'test/data/languages/markdown/test.md', 'test/data/languages/php/Inheritance.php', 'test/data/python/sample_app.py', 'test/data/python/macros/patch_unicode.py', 'test/data/python/macros/source_no_newline.py', 'test/data/python/macros/blocks_empty.py', 'test/data/r/simple.r', 'test/data/ruby/visibility.rb', 'test/data/rust/simple.rs', 'test/data/sql/example.sql', 'test/data/swift/simple.swift', 'test/data/toml/sample.toml', 'test/data/tsx/shapes.tsx', 'test/data/typescript_test.ts', 'test/data/yaml/simple.yaml', 'test/data/zig/sample.zig']) ORDER BY filename;
+----
+test/data/bash/simple.sh	39c4406057869bc938877d7fb3563460
+test/data/cpp/simple.cpp	b890cca639e5521ab5167f30703402c5
+test/data/csharp/simple.cs	72471d15d2e5edd7bc60b26312b42e7a
+test/data/dart/sample.dart	d7e620e44b08f8604d8a4701f4212622
+test/data/go/simple.go	023593e88b081922eef09ec3544b57a1
+test/data/hcl/simple.tf	1d6245be6fab0ac5ecf23a07208bca16
+test/data/javascript/simple.js	872d387fb87b85be8eaf5b692dc0ec75
+test/data/json/simple.json	9fe1d96d179fcb4eafa0fd06ba2d7676
+test/data/kotlin/simple.kt	a9fec6ec3b8c43ce39b17e7191736e23
+test/data/languages/c/test.c	c8d8c487ac42b8748f0b3ed39428d872
+test/data/languages/css/test.css	1937a1cdd631c09cd2fd62f2e5dd5227
+test/data/languages/html/test.html	8f1e1b762a5ed4315f46a0fdce153d16
+test/data/languages/java/Test.java	303bfa4a16f57717403efca3d8145a49
+test/data/languages/markdown/test.md	229b782ffa6c0529fa58a48a9c14192c
+test/data/languages/php/Inheritance.php	138b1faa9530e0fd1d38453043ac7cbb
+test/data/lua/simple.lua	253c25bbc649df5132222fbdeccc9834
+test/data/python/macros/blocks_empty.py	55ea52cd8bc4ef3f8875d77f1e1f140c
+test/data/python/macros/patch_unicode.py	8cb866e9f4b9714f490a986a47ec186a
+test/data/python/macros/source_no_newline.py	13053e83ccc0e5093dba0bd39fea8844
+test/data/python/sample_app.py	63289d97bb18153731199bfd3a640152
+test/data/r/simple.r	899d4858071b560bf4edeae285b22e00
+test/data/ruby/visibility.rb	da50e52eea8f100e89dd92a4554be620
+test/data/rust/simple.rs	46196878b23b68fd3415f54171afb191
+test/data/sql/example.sql	2df030212c661da80c866e9ac003d2f1
+test/data/swift/simple.swift	9d2e455f07586ca77ade459e270eb2a0
+test/data/toml/sample.toml	48b302d0b7b90986caed7d494030ea59
+test/data/tsx/shapes.tsx	396b26d1f198eb6ba909d73e2e3f308c
+test/data/typescript_test.ts	acf959e7567153897267394d7778ac8a
+test/data/unparse_leaf_text/sample.graphql	87c39eafaefbaf23fe9153cbe5fc35cc
+test/data/yaml/simple.yaml	22580d004d49ce3bdf22a192efd86599
+test/data/zig/sample.zig	2ba148709701121c78963cb0f0d65936
