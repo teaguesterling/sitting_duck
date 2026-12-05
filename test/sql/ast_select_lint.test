@@ -394,7 +394,7 @@ statement ok
 CREATE TEMP MACRO mirror_list(path, list) AS TABLE
     SELECT unnest(regexp_extract_all(
                regexp_extract(content, '(?s)' || list || '\(name\) AS \(\s*VALUES(.*?)\n\s*\),', 1),
-               '''([a-z-]+)''', 1)) AS name
+               '''([^'']+)''', 1)) AS name
     FROM read_text(path);
 
 # The extraction reads every quoted name, not only lower-case letters and
