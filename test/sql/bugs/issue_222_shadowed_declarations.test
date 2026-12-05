@@ -195,9 +195,12 @@ SELECT (SELECT count(*) FROM ast_type_map('javascript') WHERE named) AS js,
 # inherits TypeScriptAdapter's. Pinned here because this file is where the
 # sibling rule is checked, and tsx is a THIRD consumer of javascript's file --
 # via typescript's #include, one level further than #232 had to consider.
+#
+# #223 moves tsx with typescript, 301 -> 304: the three DEF_TYPE_ANON rows
+# (named = false) come with the inherited table.
 query III
 SELECT (SELECT count(*) FROM ast_type_map('tsx')) AS tsx,
        (SELECT count(*) FROM ast_type_map('tsx')) = (SELECT count(*) FROM ast_type_map('typescript')) AS matches_typescript,
        (SELECT count(*) FROM ast_type_map('tsx') WHERE node_type = 'using_declaration') AS has_using_declaration;
 ----
-301	true	1
+304	true	1
