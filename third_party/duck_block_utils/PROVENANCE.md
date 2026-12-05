@@ -3,13 +3,13 @@
 These files are a **vendored copy** — do not edit here; re-sync from upstream.
 
 - **Source repo:** teaguesterling/duckdb_duck_block_utils
-- **Commit:** `c978e07` (tag `v4.2.0`, 2026-11-20). Both files are taken from this
-  commit with `git show <sha>:<path>`. Until this sync, this field still said `079123d`
-  (1.3), although the vocabulary header was at `95a84e6` (1.4) and the conformance SQL
-  was byte-identical to `1c5f2a6`.
-- **SPEC_VERSION:** `1.4` (public; supersedes the retired internal `6.6` line — see the
+- **Commit:** `bf87dc4` (`bf87dc48a7706c53a9aa4f4b3f90b0fac103e9d3`, synced 2026-12-04):
+  spec 1.6, PR #98 merge; no tag yet. Both files are taken from this commit with
+  `git show <sha>:<path>`. The conformance SQL is byte-identical between `c978e07`
+  (`v4.2.0`, the previous pin) and `bf87dc4`; only the vocabulary header changed.
+- **SPEC_VERSION:** `1.6` (public; supersedes the retired internal `6.6` line — see the
   "TWO NUMBER LINES" note in `duck_block_vocabulary.hpp`. sitting_duck previously
-  vendored `1.3` = commit `079123d`, `1.2` = commit `1c5f2a6`, and before that `6.5` =
+  vendored `1.4` = commit `c978e07`, `1.3` = commit `079123d`, `1.2` = commit `1c5f2a6`, and before that `6.5` =
   public `1.1`.)
 - **Files:** `duck_block_vocabulary.hpp` (type/encoding vocabulary + SPEC_VERSION +
   `ImplicitParentOf`/`RequiresAncestor`; from upstream `src/include/`),
@@ -19,6 +19,16 @@ These files are a **vendored copy** — do not edit here; re-sync from upstream.
 sitting_duck's `ast_to_blocks` emits duck_blocks conforming to this version; the
 conformance test in `test/sql/duck_blocks_conformance.test` runs the validator here
 over real `ast_to_blocks` output so producer/spec drift is caught (see tracker/bugs/014).
+
+**1.6 note (PR #98, still unreleased at this pin):** additive over 1.4; 38 names added,
+none removed or renamed. 1.5 declares twelve `section` roles for record streams (chat
+log and log hierarchy). 1.6 lets `attributes['role']` sit on any element type and
+declares the source-code roles: heading `function`/`class`/`variable`/`module`/`type`,
+code `body`, metadata `source_file`, and the span token roles (`comment`, `keyword`,
+`string`, `number`, `constant`, `name.definition`, `name.parameter`, `name`,
+`type.ref`, `operator`, `punctuation`). It also declares `ATTR_CLASS`.
+`PREDICATE_REVISION` is unchanged and the validator is byte-identical, so this bump
+changes no `ast_to_blocks` output and no conformance rule.
 
 **v4.2.0 note (still SPEC_VERSION 1.4):** the conformance SQL changes behaviour once
 (upstream `332353b`, #62). `duck_block_is_valid` now admits `level = 0` for
