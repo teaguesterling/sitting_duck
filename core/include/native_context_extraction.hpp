@@ -79,6 +79,8 @@ template <NativeExtractionStrategy Strategy>
 struct CSharpNativeExtractor;
 template <NativeExtractionStrategy Strategy>
 struct LuaNativeExtractor;
+template <NativeExtractionStrategy Strategy>
+struct ZigNativeExtractor;
 
 // Language adapter traits - each adapter defines its extractor type
 template <typename AdapterType>
@@ -110,6 +112,7 @@ class CSSAdapter;
 class HTMLAdapter;
 class DartAdapter;
 class LuaAdapter;
+class ZigAdapter;
 
 // #64: per-adapter "bare name-binding" contexts. A plain identifier is generically a
 // NAME_REFERENCE, but in some parent contexts (e.g. a bare parameter — an identifier
@@ -485,6 +488,30 @@ inline bool IsDeclaratorOfEnclosingFunction<CPPAdapter>(TSNode self) {
 	return false;
 }
 
+// #314 -- a node whose descendants are inside a function, by its own type.
+//
+// The walker's usual test is an ancestor that is an IS_SCOPE DEFINITION_FUNCTION
+// node. That covers every grammar whose function node CONTAINS its parameters
+// and body. Dart's does not: `function_signature` (the name and the parameter
+// list) and `function_body` are SIBLINGS under `program`, `class_body`,
+// `enum_body` or `extension_body`. So no ancestor of a Dart local or parameter
+// is the function that declares it, and both kept IS_EXPORTED where the same
+// shape in Python loses it.
+//
+// So a language may name those nodes itself. Default: none, so no other
+// language's answer can move. Dart names its two body forms (the block body,
+// and the arrow body of a function expression) and its parameter list, which
+// sits under the signature rather than under the body.
+template <class AdapterType>
+inline bool OpensFunctionScope(const char * /*node_type*/) {
+	return false;
+}
+template <>
+inline bool OpensFunctionScope<DartAdapter>(const char *node_type) {
+	return std::strcmp(node_type, "function_body") == 0 || std::strcmp(node_type, "function_expression_body") == 0 ||
+	       std::strcmp(node_type, "formal_parameter_list") == 0;
+}
+
 template <>
 struct NativeExtractionTraits<JavaAdapter> {
 	template <NativeExtractionStrategy Strategy>
@@ -555,6 +582,14 @@ template <>
 struct NativeExtractionTraits<LuaAdapter> {
 	template <NativeExtractionStrategy Strategy>
 	using ExtractorType = LuaNativeExtractor<Strategy>;
+};
+
+// #322: zig declared no native strategy and had no extractor, so a zig
+// function's parameter list was always empty.
+template <>
+struct NativeExtractionTraits<ZigAdapter> {
+	template <NativeExtractionStrategy Strategy>
+	using ExtractorType = ZigNativeExtractor<Strategy>;
 };
 
 template <>
@@ -767,3 +802,4 @@ string ExtractNodeText(TSNode node, const string &content);
 #include "dart_native_extractors.hpp"
 #include "csharp_native_extractors.hpp"
 #include "lua_native_extractors.hpp"
+#include "zig_native_extractors.hpp"

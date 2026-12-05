@@ -174,9 +174,11 @@ SELECT
 # function_declarator is itself a DEFINITION_FUNCTION child of
 # function_definition (tracker/bugs/056).
 #
-# The fix is per-adapter: OpensFunctionBody<DartAdapter> names function_body
-# and function_expression_body as nodes that open a body. Every other adapter
-# keeps the default (false), so only Dart can move.
+# The fix is per-adapter: OpensFunctionScope<DartAdapter> names function_body,
+# function_expression_body and formal_parameter_list as nodes whose
+# descendants are inside a function. The parameter list is needed because it
+# sits under the signature, not under the body: measured on f5d9308, `p` below
+# was exported. Every other adapter keeps the default (false).
 #
 # `greet` in anonymous_functions.dart is a local inside a top-level Dart
 # function, so it is no longer exported.
@@ -197,8 +199,9 @@ LIMIT 1;
 ----
 greet	internal	no-enclosing-fn
 
-# No local inside a body is exported, in either body form: a block body and
-# an arrow body (function_expression_body / lambda).
+# No local or parameter of a function is exported, in either body form: a
+# block body and a function expression. On f5d9308 this counted 4: `p` and
+# `localA`, each on the wrapper and on its name.
 query I
 SELECT count(*) FILTER (WHERE is_exported(flags))
 FROM parse_ast(E'int top(int p) {\n  var localA = 1;\n  int nested() { var localB = 2; return localB; }\n  return localA + nested();\n}\nvar arrow = (int q) { var localC = 3; return localC; };\n', 'dart')

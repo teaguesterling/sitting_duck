@@ -71,6 +71,19 @@ string SwiftAdapter::ExtractNodeName(TSNode node, const string &content) const {
 				string identifier = FindChildByType(node, content, "simple_identifier");
 				return identifier.empty() ? "init" : identifier;
 			}
+			if (node_type == "parameter") {
+				// #356: `func move(by amount: Int)` -- `by` is the argument label (field
+				// `external_name`) and `amount` the local name (field `name`). Both are
+				// simple_identifier children, and the label comes first, so a first-child
+				// search names the parameter after its label. The body binds only the
+				// local name, and IsBareNameDefinitionField<SwiftAdapter> already gives
+				// the definition role to that same field.
+				TSNode local_name = ts_node_child_by_field_name(node, "name", 4);
+				if (!ts_node_is_null(local_name)) {
+					return ExtractNodeText(local_name, content);
+				}
+				return FindChildByType(node, content, "simple_identifier");
+			}
 			if (node_type == "deinit_declaration") {
 				return "deinit";
 			}
