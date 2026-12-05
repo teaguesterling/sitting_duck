@@ -76,11 +76,17 @@ public:
 	 * Loops until all bytes are consumed and errors on premature EOF, so a
 	 * short read from the filesystem cannot silently truncate the content.
 	 *
+	 * The size is taken once, from the open handle, and the read stops there:
+	 * with max_bytes set, no more than max_bytes are ever allocated, even if
+	 * the file grows while it is read.
+	 *
 	 * @param fs Filesystem to read through
 	 * @param path Path to the file
+	 * @param max_bytes Refuse (InvalidInputException) a file larger than this;
+	 *                  0 or negative means no limit
 	 * @return string Complete file content
 	 */
-	static string ReadFileToString(FileSystem &fs, const string &path);
+	static string ReadFileToString(FileSystem &fs, const string &path, int64_t max_bytes = 0);
 
 	/**
 	 * @brief Check if a path has a URI scheme (e.g., "git://", "s3://", "http://")

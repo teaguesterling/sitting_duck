@@ -311,6 +311,58 @@ SELECT * FROM ast_to_blocks_from('src_stale', style := 'source');
 ----
 the file changed since it was parsed
 
+# #406: a changed file that KEEPS its line count. same_lines.py is
+# blocks_demo.py with one line made longer (12 lines each, 180 vs 174 bytes).
+# It is written here, not kept in test/data, because other tests glob
+# test/data and count what they find. A line-count check alone passes it and
+# tiles the new bytes under the old parse's headings. A table parsed with
+# source := 'full' carries the root's end_byte, so the macro can check the
+# byte size too.
+statement ok
+COPY (SELECT encode(replace(content, 'CONST = 1' || chr(10), 'CONST = 1000000' || chr(10))) AS b
+      FROM read_text('test/data/python/macros/blocks_demo.py'))
+TO '__TEST_DIR__/same_lines.py' (FORMAT blob);
+
+query II
+SELECT octet_length(content), len(string_split(decode(content), chr(10)))
+FROM read_blob('__TEST_DIR__/same_lines.py');
+----
+180	13
+
+statement ok
+CREATE TABLE src_same_lines AS
+SELECT * REPLACE ('__TEST_DIR__/same_lines.py' AS file_path)
+FROM read_ast('test/data/python/macros/blocks_demo.py', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('src_same_lines', style := 'source');
+----
+does not have the byte size of its parse: the file changed since it was parsed
+
+# The same stale table without byte columns (the default source := 'lines')
+# has only the line count to check against. This pins the limit, so that a
+# later change to it is a decision and not an accident.
+statement ok
+CREATE TABLE src_same_lines_nobytes AS
+SELECT * REPLACE ('__TEST_DIR__/same_lines.py' AS file_path)
+FROM read_ast('test/data/python/macros/blocks_demo.py');
+
+query I
+SELECT count(*) > 0 FROM ast_to_blocks_from('src_same_lines_nobytes', style := 'source');
+----
+true
+
+# The path form parses with source := 'full', so its byte check is always on.
+# A fresh file passes it (the md5 law at the top of this file covers 28
+# languages through the path form).
+query I
+SELECT md5(string_agg(block.content, '' ORDER BY element_order))
+       = (SELECT md5(content) FROM read_text('__TEST_DIR__/same_lines.py'))
+FROM ast_to_blocks('__TEST_DIR__/same_lines.py', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
 # The positive twin of both: the full, fresh table tiles.
 statement ok
 CREATE TABLE src_full AS SELECT * FROM read_ast('test/data/python/macros/blocks_demo.py');
