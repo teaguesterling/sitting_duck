@@ -1,0 +1,161 @@
+# name: test/sql/bugs/issue_158_361_cpp_template_use_sites.test
+# description: #158 — a C++ name with template arguments is a use site, not a function definition; #361 — argument_list declares no parameters
+# group: [bugs]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# ---------------------------------------------------------------------------
+# #158. In tree-sitter-cpp, `template_function` and `template_method` are a
+# NAME WITH EXPLICIT TEMPLATE ARGUMENTS: `twice<int>`, `static_cast<int>`,
+# `b.get<int>`. They are almost always use sites. A templated DEFINITION is a
+# function_definition under a template_declaration, which is mapped on its
+# own. cpp_types.def used to map both use-site types to DEFINITION_FUNCTION
+# with NAME_DEFINITION | IS_SCOPE, so every templated call was a function
+# definition that introduced its name and opened a scope:
+#
+#   - `.fn` listed make_unique, twice, static_cast and get as functions
+#     defined on the line that calls them;
+#   - the call_expression over a bare template_function callee had no name,
+#     so `.call#twice` and `.call#static_cast` found nothing.
+#
+# Now: both types are NAME_IDENTIFIER with no flags (the identifier leaf
+# under them already carries NAME_REFERENCE, as under qualified_identifier),
+# and the call takes its name from the callee's name leaf. The template
+# arguments are never the callee: `twice<N>(2)` is a call of twice, not of N.
+#
+# The C++ fixtures under test/data/cpp held no templated call site at all
+# (measured 2026-10-15 on #158), so nothing could catch this. The source
+# below is that fixture.
+# ---------------------------------------------------------------------------
+
+statement ok
+CREATE TABLE src AS SELECT * FROM parse_ast('template <typename T> T twice(T x) { return x + x; }
+struct Box { template <typename U> U get() const { return U(); } };
+int main() {
+  Box b;
+  const int N = 2;
+  auto p = std::make_unique<int>(1);
+  return twice<int>(2) + static_cast<int>(3.0) + b.get<int>() + twice<N>(2) + b.get<N>();
+}', 'cpp');
+
+# --- the use sites are names, not definitions ----------------------------------
+query ITTTII
+SELECT start_line, type, name, semantic_type_to_string(semantic_type), flags,
+       is_definition(semantic_type)::INT
+FROM src WHERE type IN ('template_function', 'template_method') ORDER BY node_id;
+----
+6	template_function	make_unique	NAME_IDENTIFIER	0	0
+7	template_function	twice	NAME_IDENTIFIER	0	0
+7	template_function	static_cast	NAME_IDENTIFIER	0	0
+7	template_method	get	NAME_IDENTIFIER	0	0
+7	template_function	twice	NAME_IDENTIFIER	0	0
+7	template_method	get	NAME_IDENTIFIER	0	0
+
+# --- .fn lists the three real functions and nothing on the call line -----------
+query ITT
+SELECT start_line, type, name FROM ast_select_from('src', '.fn') ORDER BY node_id;
+----
+1	function_definition	twice
+2	function_definition	get
+3	function_definition	main
+
+# --- every templated call is named after its callee ----------------------------
+query IT
+SELECT start_line, name FROM src WHERE type = 'call_expression' ORDER BY node_id;
+----
+2	U
+6	make_unique
+7	twice
+7	static_cast
+7	get
+7	twice
+7	get
+
+query I
+SELECT count(*) FROM ast_select_from('src', '.call#twice');
+----
+2
+
+query I
+SELECT count(*) FROM ast_select_from('src', '.call#static_cast');
+----
+1
+
+query I
+SELECT count(*) FROM ast_select_from('src', '.call#get');
+----
+2
+
+query I
+SELECT count(*) FROM ast_select_from('src', '.call#make_unique');
+----
+1
+
+# A template argument is never the callee.
+query I
+SELECT count(*) FROM ast_select_from('src', '.call#N');
+----
+0
+
+# --- an explicit specialization is a definition, named through its declarator --
+# `template <> void foo<int>() {}` is the one place a template_function sits
+# on a definition's declarator path. The declarator walk follows its `name`
+# field, so the function_definition is named `foo`. Before, the walk stopped
+# at template_function and the definition had an empty name; only the
+# template_function row, then a DEFINITION_FUNCTION, carried `foo`.
+statement ok
+CREATE TABLE sp AS SELECT * FROM parse_ast('template <typename T> void foo() {}
+template <> void foo<int>() {}', 'cpp');
+
+query ITT
+SELECT start_line, type, name FROM ast_select_from('sp', '.fn') ORDER BY node_id;
+----
+1	function_definition	foo
+2	function_definition	foo
+
+query I
+SELECT count(*) FROM ast_select_from('sp', '.fn#foo');
+----
+2
+
+# --- the declaration, pinned ---------------------------------------------------
+query TTTT
+SELECT node_type, semantic_type, name_strategy, is_scope::VARCHAR
+FROM ast_type_map() WHERE language = 'cpp'
+  AND node_type IN ('template_function', 'template_method') ORDER BY node_type;
+----
+template_function	NAME_IDENTIFIER	find_identifier	false
+template_method	NAME_IDENTIFIER	find_identifier	false
+
+# ---------------------------------------------------------------------------
+# #361. cpp_types.def declared the FUNCTION_WITH_PARAMS native strategy on
+# argument_list. Arguments are not parameters: a call's arguments reach SQL
+# through the call's FUNCTION_CALL extractor. The strategy always returned an
+# empty list there, so the declaration changed no output, but it told a
+# reader of the .def file that argument lists carry parameters, and a later
+# change to the strategy could start to fill `parameters` on call sites.
+# Now: NONE, as template_argument_list has.
+# ---------------------------------------------------------------------------
+
+query TT
+SELECT node_type, native_strategy FROM ast_type_map()
+WHERE language = 'cpp' AND node_type = 'argument_list';
+----
+argument_list	none
+
+# The output it never had: no argument_list carries parameters, here or in
+# the C++ fixtures.
+query II
+SELECT count(*), count(*) FILTER (WHERE len(parameters) > 0)
+FROM src WHERE type = 'argument_list';
+----
+7	0
+
+query I
+SELECT count(*) FILTER (WHERE len(parameters) > 0)
+FROM read_ast('test/data/cpp/*.cpp') WHERE type = 'argument_list';
+----
+0
