@@ -436,7 +436,7 @@ DEF_TYPE("argument_part", ORGANIZATION_LIST | SemanticRefinements::Organization:
 DEF_TYPE("named_argument", DEFINITION_VARIABLE | SemanticRefinements::Variable::PARAMETER, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
 
 /// @brief Selector - `.member` or `[index]`
-DEF_TYPE("selector", COMPUTATION_ACCESS, NONE, NONE, 0)
+DEF_TYPE("selector", COMPUTATION_ACCESS, CUSTOM, NONE, 0) // #250: a selector with argument_part is a call (refined in native_context_extraction.hpp), named by the callee in DartAdapter::ExtractNodeName
 
 /// @brief Cascade section - `..method()`
 DEF_TYPE("cascade_section", COMPUTATION_ACCESS, NONE, NONE, 0)

@@ -1,0 +1,78 @@
+# name: test/sql/bugs/issue_250_dart_graphql_calls.test
+# description: dart and graphql classify ordinary calls as COMPUTATION_CALL, named after the callee
+# group: [bugs]
+
+# Issue #250: `.call` and `.call#name` returned nothing for an ordinary call in
+# either language. The conformance kit read the gap as `void` (fixture
+# thinness); it was a classification gap.
+#
+# dart: there is no node spanning `add(1, 2)`. The callee and the arguments
+# are SIBLINGS: `identifier add` then `selector > argument_part`. The call is
+# the selector that holds an argument_part, and its callee is the sibling
+# before it -- an identifier, or a member selector whose name is the method.
+#
+# graphql: `field` spans the whole thing and carries the name, but one node type
+# covers `user(id: $id)` and `name`. A field WITH an arguments child is a
+# resolver call; a field without one stays an access, so `.access#name` still
+# finds plain fields.
+
+require sitting_duck
+
+# ---------------------------------------------------------------------------
+# 1. dart
+# ---------------------------------------------------------------------------
+
+query II
+SELECT name, peek FROM read_ast('test/data/conformance/dart_calls.dart')
+WHERE is_semantic_type(semantic_type, 'CALL') AND NOT is_syntax_only(flags)
+ORDER BY node_id;
+----
+add	(1, 2)
+print	(x)
+method	(3)
+c	(4)
+m	(6)
+
+# A selector that is a member access, not a call, keeps COMPUTATION_ACCESS.
+query I
+SELECT count(*) FROM read_ast('test/data/conformance/dart_calls.dart')
+WHERE type = 'selector' AND semantic_type_to_string(semantic_type) = 'COMPUTATION_ACCESS';
+----
+4
+
+# The issue's own example, through the selector it was written against.
+query I
+SELECT name FROM ast_select('test/data/conformance/dart_calls.dart', '.call#add');
+----
+add
+
+# A call whose callee is itself a call result has no single callee name.
+query II
+SELECT semantic_type_to_string(semantic_type), coalesce(name, '')
+FROM parse_ast('void main() { foo()(5); }', 'dart')
+WHERE type = 'selector'
+ORDER BY node_id;
+----
+COMPUTATION_CALL	foo
+COMPUTATION_CALL	(empty)
+
+# ---------------------------------------------------------------------------
+# 2. graphql
+# ---------------------------------------------------------------------------
+
+query II
+SELECT name, semantic_type_to_string(semantic_type)
+FROM read_ast('test/data/conformance/graphql_calls.graphql')
+WHERE type = 'field'
+ORDER BY node_id;
+----
+user	COMPUTATION_CALL
+name	COMPUTATION_ACCESS
+posts	COMPUTATION_CALL
+title	COMPUTATION_ACCESS
+
+query I
+SELECT name FROM ast_select('test/data/conformance/graphql_calls.graphql', '.call') ORDER BY node_id;
+----
+user
+posts
