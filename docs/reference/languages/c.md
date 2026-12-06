@@ -96,7 +96,7 @@ C distinguishes between declarations (prototypes) and definitions (implementatio
 | `type_definition` | DEFINITION_CLASS | FIND_IDENTIFIER | Type definition (alternate form) |
 | `field_declaration` | DEFINITION_VARIABLE \| Variable::FIELD | FIND_IDENTIFIER | Field in struct/union: `type name;` |
 | `enumerator` | DEFINITION_VARIABLE \| Variable::FIELD | FIND_IDENTIFIER | Enumerator: `NAME` or `NAME = value` in enum |
-| `parameter_declaration` | DEFINITION_VARIABLE \| Variable::PARAMETER | FIND_IDENTIFIER | Function parameter: `type name` in parameter list |
+| `parameter_declaration` | DEFINITION_VARIABLE \| Variable::PARAMETER | FIND_IN_DECLARATOR | Function parameter: `type name` in parameter list |
 | `init_declarator` | DEFINITION_VARIABLE \| Variable::MUTABLE | FIND_IDENTIFIER | Initializing declarator: `name = value` in declaration |
 
 ## Type Specifiers

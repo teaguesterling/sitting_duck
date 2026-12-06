@@ -1,0 +1,113 @@
+# name: test/sql/bugs/258_guard_precedence.test
+# group: [bugs]
+
+# Issue #258: when a selector trips more than one validation guard, which
+# message is raised must not depend on evaluation order.
+#
+# Before the fix, sixteen guard CTEs each called error() and were folded into
+# one AND. SQL gives no operand order for AND, so for an input that two guards
+# match, either message was a legal result. malformed_selectors.test:39 failed
+# once on windows_amd64_mingw for that reason.
+#
+# Contract after the fix:
+#   - Each guard computes a message, or NULL, and raises nothing itself.
+#   - One guard (selector_guard) raises the FIRST non-NULL message, in a fixed
+#     precedence order. COALESCE picks by position, not by evaluation order.
+#   - Precedence, most fundamental first:
+#       1. parse completeness (the parse does not cover the text)
+#       2. vocabulary: retired :scope, unknown pseudo-class, unknown
+#          ::pseudo-element, unknown [attribute], unknown .class
+#       3. structure: combinator chains, selector lists, :not() and :has()
+#          contents
+#       4. argument shape: zero-arity, :calls() names, :is-scope/:in-scope
+#          arguments, :nth-child()/:nth-of-type() arguments
+#       5. the source data: peek column, call-name binding
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# --- The structural property: one raising site, not sixteen ---
+# A raising operand in a conjunction is what made the message order-dependent.
+# Count error( calls on code lines (comments excluded) of the selector macro.
+query I
+SELECT count(*)
+FROM (SELECT unnest(string_split(content, chr(10))) AS l
+      FROM read_text('core/sql_macros/css_selectors.sql'))
+WHERE regexp_matches(l, '\berror\(') AND NOT regexp_matches(l, '^\s*--');
+----
+1
+
+# --- Precedence between two guards that both match one input ---
+
+# 1 before 3: trailing junk after a 3-step chain (the original flake).
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn#main extra junk!!');
+----
+malformed selector
+
+# 1 before 4.
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:typed(x) extra junk!!');
+----
+malformed selector
+
+# 2 before 3: an unknown pseudo-class in a 3-step chain.
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:zzz extra junk');
+----
+unknown pseudo-class ":zzz"
+
+# 2 before 3: an unknown .class in a 3-step chain.
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.frob extra junk');
+----
+unknown semantic class ".frob"
+
+# 2 before 3: an unknown pseudo-class beside an attribute inside :not().
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:not([name=x]):zzz');
+----
+unknown pseudo-class ":zzz"
+
+# 2 before 4: an unknown pseudo-class beside a zero-arity one given an argument.
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:zzz:typed(x)');
+----
+unknown pseudo-class ":zzz"
+
+# Within 2: the retired :scope keeps its own message, not "unknown pseudo-class".
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:scope');
+----
+:scope is not a pseudo-class
+
+# Within 4: zero-arity before the :nth-child() argument.
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:typed(x):nth-child(n+)');
+----
+:typed takes no argument
+
+# --- Controls: each guard alone still raises its own message ---
+
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn#main extra junk');
+----
+combinator chains of more than two steps
+
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:typed(x)');
+----
+:typed takes no argument
+
+statement error
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:nth-child(n+)');
+----
+:nth-child(n+) is not supported
+
+# A well-formed selector raises nothing, and still matches.
+query I
+SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn');
+----
+20

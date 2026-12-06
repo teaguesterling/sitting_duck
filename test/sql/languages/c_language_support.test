@@ -32,10 +32,10 @@ true
 # ===============================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/c/test.c')
+SELECT COUNT(*) FROM read_ast('test/data/languages/c/test.c')
 WHERE type = 'function_definition' OR type = 'declaration';
 ----
-true
+31
 
 # Test 5: C identifiers
 # =====================

@@ -89,18 +89,18 @@ true
 # Test 7: Function call extraction validation  
 # ===========================================
 query I
-SELECT COUNT(*) >= 0 as has_function_calls
+SELECT COUNT(*) as has_function_calls
 FROM read_ast('test/data/javascript/simple.js', 'javascript', context := 'native')
 WHERE type = 'call_expression';
 ----
-true
+6
 
 query I
-SELECT COUNT(*) >= 0 as has_function_calls_ts
+SELECT COUNT(*) as has_function_calls_ts
 FROM read_ast('test/data/javascript/typed_example.ts', 'typescript', context := 'native')
 WHERE type = 'call_expression';
 ----
-true
+12
 
 # Test 8: Native extraction enum validation
 # =========================================

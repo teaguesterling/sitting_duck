@@ -188,8 +188,10 @@ CREATE OR REPLACE MACRO duck_blocks_errors(blocks) AS TABLE (
     SELECT el.element_order, 'level',
            CASE WHEN el.level IS NULL
                 THEN 'level is NULL; every element carries an explicit depth, top level is 1'
-                ELSE 'level ' || el.level || ' is below 1; top level is 1' END
-      FROM e WHERE el.level IS NULL OR el.level < 1
+                ELSE 'level ' || el.level || ' is below 1; top level is 1, and level 0 is only the document '
+                     || 'root: a kind=' || chr(39) || 'block' || chr(39) || ' element_type=' || chr(39)
+                     || 'document' || chr(39) || ' element' END
+      FROM e WHERE el.level IS NULL OR (el.level < 1 AND NOT coalesce(el.level = 0 AND el.kind = 'block' AND el.element_type = 'document', false))
     UNION ALL
     SELECT el.element_order, 'level',
            'level jumps from ' || prev || ' to ' || lvl

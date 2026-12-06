@@ -1,0 +1,40 @@
+# name: test/sql/parser_kind_predicates.test
+# description: #203. is_parser_specific(semantic_type) is true for the PARSER_SPECIFIC
+#   kind (PARSER_CONSTRUCT, PARSER_DELIMITER, PARSER_PUNCTUATION, PARSER_SYNTAX), and
+#   is_punctuation(semantic_type) for PARSER_DELIMITER and PARSER_PUNCTUATION only, with
+#   any refinement bits (docs/reference/utility-functions.md).
+# group: [sql]
+
+require sitting_duck
+
+# The documented example: in a call, the parentheses and the comma are punctuation; the
+# call, its name and its argument list are not.
+query T
+SELECT type FROM parse_ast('f(a, b)', 'python')
+WHERE is_punctuation(semantic_type) ORDER BY node_id;
+----
+(
+,
+)
+
+# Over every one of the 256 codes, each predicate agrees with the kind name it claims
+# to test. 16 codes are PARSER_SPECIFIC (4 kinds x 4 refinements), 8 are punctuation,
+# and punctuation is a subset of PARSER_SPECIFIC.
+query IIIIII
+SELECT count(*) FILTER (WHERE is_parser_specific(x::UTINYINT)),
+       count(*) FILTER (WHERE is_punctuation(x::UTINYINT)),
+       count(*) FILTER (WHERE is_parser_specific(x::UTINYINT)
+                              <> starts_with(semantic_type_to_string(x::UTINYINT), 'PARSER_')),
+       count(*) FILTER (WHERE is_punctuation(x::UTINYINT)
+                              <> (semantic_type_to_string(x::UTINYINT) IN ('PARSER_DELIMITER', 'PARSER_PUNCTUATION'))),
+       count(*) FILTER (WHERE is_punctuation(x::UTINYINT) AND NOT is_parser_specific(x::UTINYINT)),
+       count(*)
+FROM range(256) t(x);
+----
+16	8	0	0	0	256
+
+# NULL in, NULL out.
+query TT
+SELECT is_parser_specific(NULL::UTINYINT), is_punctuation(NULL::UTINYINT);
+----
+NULL	NULL

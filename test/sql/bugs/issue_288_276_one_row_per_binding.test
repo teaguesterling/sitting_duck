@@ -163,6 +163,26 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # fixture test/data/python/macros/source_no_newline.py has 6 definitions (A, m,
 # self, y, f, x; measured with ast_definitions on that file alone). No macro or
 # parser change in #398 touches definitions. 3752 measured on the merged build.
+# 3752 -> 3730 with #356 (v1.22.0 Q3): a labelled Swift parameter row is now
+# named after its local name, so its binding leaf collapses into the same-name
+# parameter row. 22 simple_identifier definitions go (swift/simple.swift 20,
+# call_extraction/calls.swift 1, variadic/sample.swift 1); the 22 parameter
+# rows are renamed, not lost. Diffed per row against the base build.
+#
+# 3752 -> 3755 with #355: a C parameter_declaration is named after its
+# declarator, not its first identifier. Per row over the pinned files: 4 added
+# (calls.c:12 r, calls.c:19 r, test.c:34 argv, test.c:156 msg; each had no
+# name), 1 removed (calls.c:5, the unnamed `FILE *` of a function pointer,
+# named after its type before), 7 renamed (test.c Node -> head x6,
+# operation_t -> op). 4 - 1 = 3.
+#
+# 3730 -> 3733 with #355 merged onto #356 (dev/v1.22.0 43b2cf2): the two changes
+# touch different rows, so the deltas add: 3752 - 22 (#356, Swift) + 3 (#355, C).
+# Diffed per row against a 43b2cf2 build: the same 4 C rows added and 1 removed
+# as above, and 6 renames (test.c Node -> head). Every changed row is a C
+# parameter_declaration. test.c:167 was `op` on both sides, so it is not a
+# rename here. #342 (C++ return types) changes no pinned definition row.
+# 3733 measured on the merged build.
 #
 # #389: the count is over a PINNED FILE LIST, not over all of test/data/**.
 # The count is meant to show that the binding rule did not change; a new
@@ -189,7 +209,7 @@ query I
 SELECT count(*) FROM corpus_defs
 WHERE replace(file_path, '\', '/') IN (SELECT path FROM pinned_files);
 ----
-3752
+3733
 
 # No surviving row has a same-name parent that also survived.
 query I

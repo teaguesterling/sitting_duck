@@ -1,0 +1,84 @@
+# name: test/sql/bugs/issue_223_type_map_named.test
+# description: ast_type_map() reports both halves of a #215 collision, told apart by a `named` column
+# group: [bugs]
+
+# Issue #223: #215 gave the anonymous half of a colliding type string its own
+# declaration (DEF_TYPE_ANON, a second map per adapter), but ast_type_map()
+# read only the named map. The keyword token's declaration could not be
+# inspected from SQL at all.
+#
+# The fix appends a `named BOOLEAN` column and reports a row per declaration:
+#   named = true   a DEF_TYPE row. It applies to named nodes, and to an unnamed
+#                  node whose type has no anonymous declaration.
+#   named = false  a DEF_TYPE_ANON row. It applies to unnamed nodes only.
+#
+# The column is APPENDED: the ten existing columns keep their names, types and
+# positions, so positional readers and duckeye are unaffected.
+
+require sitting_duck
+
+# ---------------------------------------------------------------------------
+# 1. The issue's own query: ruby `if` is the statement AND the keyword token.
+# ---------------------------------------------------------------------------
+
+query TTTTT
+SELECT node_type, semantic_type, is_syntax, named, kind
+FROM ast_type_map('ruby') WHERE node_type = 'if'
+ORDER BY named DESC;
+----
+if	FLOW_CONDITIONAL	false	true	flow
+if	FLOW_CONDITIONAL	true	false	flow
+
+# ---------------------------------------------------------------------------
+# 2. The schema: ten columns unchanged, `named` appended as the eleventh.
+# ---------------------------------------------------------------------------
+
+query TT
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM ast_type_map());
+----
+language	VARCHAR
+node_type	VARCHAR
+semantic_type	VARCHAR
+kind	VARCHAR
+name_role	VARCHAR
+is_scope	BOOLEAN
+is_syntax	BOOLEAN
+name_strategy	VARCHAR
+native_strategy	VARCHAR
+flags	UTINYINT
+named	BOOLEAN
+
+# ---------------------------------------------------------------------------
+# 3. Every anonymous declaration is reported, per language.
+# ---------------------------------------------------------------------------
+
+# Counted from the DEF_TYPE_ANON entries in languages/*/*_types.def. tsx has no
+# table of its own: TSXAdapter inherits TypeScriptAdapter's, both halves.
+query II
+SELECT language, count(*) FROM ast_type_map() WHERE NOT named GROUP BY 1 ORDER BY 1;
+----
+dart	2
+graphql	2
+html	1
+kotlin	1
+php	3
+ruby	17
+rust	1
+tsx	3
+typescript	3
+
+# An anonymous declaration never shadows a named one: each has a named twin.
+query I
+SELECT count(*) FROM ast_type_map() a
+WHERE NOT a.named
+  AND NOT EXISTS (SELECT 1 FROM ast_type_map() n
+                  WHERE n.named AND n.language = a.language AND n.node_type = a.node_type);
+----
+0
+
+# (language, node_type, named) is a key.
+query I
+SELECT count(*) FROM (
+  SELECT language, node_type, named FROM ast_type_map() GROUP BY ALL HAVING count(*) > 1);
+----
+0
