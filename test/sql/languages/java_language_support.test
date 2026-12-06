@@ -32,28 +32,28 @@ true
 # ==============================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/java/Test.java')
+SELECT COUNT(*) FROM read_ast('test/data/languages/java/Test.java')
 WHERE type = 'class_declaration';
 ----
-true
+2
 
 # Test 5: Java method declarations
 # ================================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/java/Test.java')
+SELECT COUNT(*) FROM read_ast('test/data/languages/java/Test.java')
 WHERE type = 'method_declaration';
 ----
-true
+7
 
 # Test 6: Java identifiers
 # ========================
 
 query I
-SELECT COUNT(*) >= 0 FROM read_ast('test/data/languages/java/Test.java')
+SELECT COUNT(*) FROM read_ast('test/data/languages/java/Test.java')
 WHERE type = 'identifier' AND name IS NOT NULL;
 ----
-true
+82
 
 # Test 7: Java tree structure validation
 # ======================================

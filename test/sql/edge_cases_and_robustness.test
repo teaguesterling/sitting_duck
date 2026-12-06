@@ -154,7 +154,10 @@ SELECT COUNT(*) FROM read_ast('test/data/python/simple.py', 'python', context :=
 # Test 15: Complex nested queries with error recovery
 # ===================================================
 query I
-SELECT COUNT(*) >= 0 as handles_complex_nested
+-- #202: was COUNT(*) >= 0. Each node joins its one parent (or none), so the
+-- LEFT JOIN keeps exactly one row per node of the file.
+SELECT COUNT(*) = (SELECT COUNT(*) FROM read_ast('test/data/python/simple.py', 'python', context := 'native'))
+       AND COUNT(*) > 0 as handles_complex_nested
 FROM (
     SELECT 
         child.node_id,

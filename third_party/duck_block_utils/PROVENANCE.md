@@ -3,10 +3,15 @@
 These files are a **vendored copy** — do not edit here; re-sync from upstream.
 
 - **Source repo:** teaguesterling/duckdb_duck_block_utils
-- **Commit:** `bf87dc4` (`bf87dc48a7706c53a9aa4f4b3f90b0fac103e9d3`, synced 2026-12-04):
-  spec 1.6, PR #98 merge; no tag yet. Both files are taken from this commit with
-  `git show <sha>:<path>`. The conformance SQL is byte-identical between `c978e07`
-  (`v4.2.0`, the previous pin) and `bf87dc4`; only the vocabulary header changed.
+- **Source repo tag / commit:** `v4.3.0` = `5c0ffad` (`5c0ffad6b692628dde492ace132c9cffda8e12a6`,
+  tagged 2026-12-05, synced 2026-12-06). Both files are taken from this commit with
+  `git show <sha>:<path>`. The conformance SQL is the upstream file byte for byte. The
+  vocabulary header is the upstream file plus a 5-line provenance banner (lines 3-7).
+  Since `bf87dc4` (the previous pin, 9 commits) only the conformance SQL changed.
+  The vocabulary header is unchanged apart from the banner line.
+  Earlier pin: `bf87dc4` (`bf87dc48a7706c53a9aa4f4b3f90b0fac103e9d3`, synced 2026-12-04):
+  spec 1.6, PR #98 merge; no tag yet. The conformance SQL is byte-identical between
+  `c978e07` (`v4.2.0`) and `bf87dc4`; only the vocabulary header changed.
 - **SPEC_VERSION:** `1.6` (public; supersedes the retired internal `6.6` line — see the
   "TWO NUMBER LINES" note in `duck_block_vocabulary.hpp`. sitting_duck previously
   vendored `1.4` = commit `c978e07`, `1.3` = commit `079123d`, `1.2` = commit `1c5f2a6`, and before that `6.5` =
@@ -20,7 +25,13 @@ sitting_duck's `ast_to_blocks` emits duck_blocks conforming to this version; the
 conformance test in `test/sql/duck_blocks_conformance.test` runs the validator here
 over real `ast_to_blocks` output so producer/spec drift is caught (see tracker/bugs/014).
 
-**1.6 note (PR #98, still unreleased at this pin):** additive over 1.4; 38 names added,
+**v4.3.0 note (still SPEC_VERSION 1.6):** `duck_blocks_errors` in the conformance SQL
+(upstream `6bdc998`, `fb2350b`) allows `level = 0` for one element only, the document root
+(`kind = 'block'`, `element_type = 'document'`), and its error text says so: "level N is
+below 1; top level is 1, and level 0 is only the document root: a kind='block'
+element_type='document' element". No other rule changed.
+
+**1.6 note (PR #98, unreleased at the `bf87dc4` pin; released in `v4.3.0`):** additive over 1.4; 38 names added,
 none removed or renamed. 1.5 declares twelve `section` roles for record streams (chat
 log and log hierarchy). 1.6 lets `attributes['role']` sit on any element type and
 declares the source-code roles: heading `function`/`class`/`variable`/`module`/`type`,

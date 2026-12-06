@@ -67,6 +67,12 @@
 # +1 table macro, outside the split: ast_select_lint (design 060,
 # core/sql_macros/css_selector_lint.sql), the selector linter. 61 -> 62 table
 # macros, 106 -> 107 rows; the scalar count stays 45.
+#
+# +3 scalar macros, outside the split (#359, css_selectors.sql): the name
+# lists of the document-order pseudo-classes, ast_selector_nth_seen_names,
+# ast_selector_nth_in_doc_names and ast_selector_doc_order_names. They keep
+# each name in one place. 45 -> 48 scalar macros, 107 -> 110 rows; the table
+# count stays 62.
 
 require sitting_duck
 
@@ -77,7 +83,20 @@ SELECT
   count(*)
 FROM duckdb_functions() WHERE database_name = 'memory';
 ----
-45	62	107
+48	62	110
+
+# The three #359 scalar macros, named for the same reason as the ones below.
+query II
+SELECT function_name, function_type
+FROM duckdb_functions()
+WHERE database_name = 'memory'
+  AND function_name IN ('ast_selector_nth_seen_names', 'ast_selector_nth_in_doc_names',
+                        'ast_selector_doc_order_names')
+ORDER BY function_name;
+----
+ast_selector_doc_order_names	macro
+ast_selector_nth_in_doc_names	macro
+ast_selector_nth_seen_names	macro
 
 # The five `_from` variants are registered, and registered as table macros.
 # The count above moves by five whichever five arrive; this names them.
