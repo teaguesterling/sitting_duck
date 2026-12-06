@@ -674,7 +674,7 @@ S	type.ref
 # `pub struct Marker;`, has no body and is still a definition.
 query II
 SELECT block.content, block.attributes['role']
-FROM ast_to_blocks('test/data/rust/unit_struct.rs', style := 'source', inlines := 'tree')
+FROM ast_to_blocks('test/data/blocks_roles/unit_struct.rs', style := 'source', inlines := 'tree')
 WHERE block.element_type = 'span' AND block.content = 'Marker'
 ORDER BY element_order;
 ----
