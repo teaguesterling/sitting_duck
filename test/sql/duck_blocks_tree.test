@@ -633,6 +633,55 @@ Iterator	type.ref
 Fib	type.ref
 Fib	name
 
+# A C or C++ struct, union, enum or class specifier with no body is a type
+# use, not a definition: its TYPE leaf is type.ref. Only the specifier with a
+# body binds (PR #400 fix round 2 read of the TYPE-leaf rows).
+#   calls.c  :3 struct reader { .. }, :12 and :19 (struct reader *r), :27 struct reader r;
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/call_extraction/calls.c', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'reader'
+ORDER BY element_order;
+----
+reader	name.definition
+reader	type.ref
+reader	type.ref
+reader	type.ref
+
+#   test.c  :10 typedef struct Node {, :12 struct Node* next;, :13 } Node;
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/languages/c/test.c', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'Node'
+ORDER BY element_order
+LIMIT 3;
+----
+Node	name.definition
+Node	type.ref
+Node	name.definition
+
+#   only_offsetof.c  :5 struct S { .. };, :6 offsetof(struct S, b)
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/selector_guards/only_offsetof.c', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'S'
+ORDER BY element_order;
+----
+S	name.definition
+S	type.ref
+
+# The no-body rule is for C and C++ specifiers only. A Rust unit struct,
+# `pub struct Marker;`, has no body and is still a definition.
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/rust/unit_struct.rs', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content = 'Marker'
+ORDER BY element_order;
+----
+Marker	name.definition
+Marker	type.ref
+Marker	name
+
 # Every role used is a spec 1.6 role for span.
 query I
 SELECT count(*) FROM tree_blocks

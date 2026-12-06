@@ -7584,6 +7584,11 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         --     each of its TYPE leaves stays type.ref. read_ast has no column
         --     for the tree-sitter field (`name:` vs `type:`/`trait:`), so the
         --     node type is the only mark.
+        --     A C or C++ struct, union, enum or class specifier with no body
+        --     (no list child: `struct reader *r`, `offsetof(struct S, b)`) is
+        --     a type use, so its TYPE leaf stays type.ref too. This is for the
+        --     C specifiers only: a Rust unit struct (`struct Foo;`) has no
+        --     body and is still a definition.
         tree_binders AS (
             SELECT file_path, leaf_id, max(def_id) AS binder_id
             FROM (SELECT d.file_path, d.node_id AS def_id, min(l.node_id) AS leaf_id
@@ -7599,6 +7604,12 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     AND (get_kind(l.semantic_type) = 'NAME'
                          OR (get_kind(l.semantic_type) = 'TYPE' AND l.parent_id = d.node_id
                              AND d.type <> 'impl_item'
+                             AND NOT (d.type IN ('struct_specifier', 'union_specifier',
+                                                 'enum_specifier', 'class_specifier')
+                                      AND NOT EXISTS (SELECT 1 FROM tree_nodes body
+                                                      WHERE body.file_path = d.file_path
+                                                        AND body.parent_id = d.node_id
+                                                        AND is_list(body.semantic_type)))
                              AND (is_class_definition(d.semantic_type)
                                   OR is_type_definition(d.semantic_type))))
                     AND NOT (is_function_call(lp.semantic_type) AND lp.parent_id <> d.node_id)
@@ -7691,6 +7702,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 CAST(-1 AS BIGINT) AS sort_node,
                 0 AS sort_part,
                 'metadata' AS element_type,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 'file_path: ' || f.file_path || chr(10) ||
                 'language: ' || coalesce(f.language, 'unknown') || chr(10) ||
                 'definitions: ' || (SELECT count(*) FROM defs d
@@ -7704,9 +7718,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 1 AS level,
                 'yaml' AS encoding,
                 MAP([], [])::MAP(VARCHAR, VARCHAR) AS attributes
-
-)SQLMACRO"
-        R"SQLMACRO(
             FROM files f
             WHERE include_metadata
 
