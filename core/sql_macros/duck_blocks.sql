@@ -545,7 +545,12 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         --   * A class or type definition may bind a TYPE-kind leaf that is its
         --     own child (Kotlin `class Calculator`, Swift `struct Rectangle`
         --     name themselves with a type_identifier), so a later call of the
-        --     same name cannot take the binding.
+        --     same name cannot take the binding. A Rust impl_item is left out:
+        --     read_ast classes it DEFINITION_CLASS, but it defines no type,
+        --     and its name is a type defined elsewhere (`impl T for X`), so
+        --     each of its TYPE leaves stays type.ref. read_ast has no column
+        --     for the tree-sitter field (`name:` vs `type:`/`trait:`), so the
+        --     node type is the only mark.
         tree_binders AS (
             SELECT file_path, leaf_id, max(def_id) AS binder_id
             FROM (SELECT d.file_path, d.node_id AS def_id, min(l.node_id) AS leaf_id
@@ -560,6 +565,7 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     AND l.descendant_count = 0
                     AND (get_kind(l.semantic_type) = 'NAME'
                          OR (get_kind(l.semantic_type) = 'TYPE' AND l.parent_id = d.node_id
+                             AND d.type <> 'impl_item'
                              AND (is_class_definition(d.semantic_type)
                                   OR is_type_definition(d.semantic_type))))
                     AND NOT (is_function_call(lp.semantic_type) AND lp.parent_id <> d.node_id)

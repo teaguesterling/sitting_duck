@@ -596,6 +596,43 @@ ORDER BY element_order;
 init	name.definition
 speak	name.definition
 
+# A Rust impl block defines no type: it names one defined elsewhere. Each
+# TYPE leaf of an impl_item is a reference (type.ref), both the trait in
+# `impl T for X` and X in `impl X` and `impl T for X` (PR #400 re-review,
+# Finding 1). Only `struct User` (:5) and `trait Validate` (:31) bind.
+#   :5 struct User, :11 impl User, :13 User { .. }, :31 trait Validate,
+#   :35 impl Validate for User, :41 -> Result<User, ..>, :46 User::new
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/rust/simple.rs', style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('User', 'Validate')
+ORDER BY element_order;
+----
+User	name.definition
+User	type.ref
+User	type.ref
+Validate	name.definition
+Validate	type.ref
+User	type.ref
+User	type.ref
+User	name
+
+# `impl Iterator for Fib`: Iterator is a std trait, defined in no file here.
+#   :3 struct Fib, :8 impl Fib, :10 Fib { .. }, :14 impl Iterator for Fib
+query II
+SELECT block.content, block.attributes['role']
+FROM ast_to_blocks('test/data/rosetta/Lang/Rust/Fibonacci-sequence/fibonacci-sequence-6.rs',
+                   style := 'source', inlines := 'tree')
+WHERE block.element_type = 'span' AND block.content IN ('Fib', 'Iterator')
+ORDER BY element_order;
+----
+Fib	name.definition
+Fib	type.ref
+Fib	type.ref
+Iterator	type.ref
+Fib	type.ref
+Fib	name
+
 # Every role used is a spec 1.6 role for span.
 query I
 SELECT count(*) FROM tree_blocks
