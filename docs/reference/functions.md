@@ -28,13 +28,13 @@ read_ast(file_patterns LIST(VARCHAR), language VARCHAR) -> TABLE
 |-----------|------|---------|-------------|
 | `file_path` | VARCHAR | required | File path or glob pattern |
 | `file_patterns` | LIST(VARCHAR) | required | Array of file paths or glob patterns |
-| `language` | VARCHAR | `'auto'` | Language name or `'auto'` for detection |
+| `language` | VARCHAR | `'auto'` | Language name or `'auto'` for detection. Positional (second argument) or named (`language := 'python'`), not both |
 | `ignore_errors` | BOOLEAN | `false` | Continue on parse errors |
 | `context` | VARCHAR | `'native'` | `'none'`, `'node_types_only'`, `'normalized'`, `'native'` |
 | `source` | VARCHAR | `'lines'` | `'none'`, `'path'`, `'lines_only'`, `'lines'`, `'full'` |
 | `structure` | VARCHAR | `'full'` | `'none'`, `'minimal'`, `'full'` |
 | `peek` | ANY | `'smart'` | `'none'`, `'smart'`, `'full'`, or integer size |
-| `peek_size` | INTEGER | `120` | Legacy. Sets the size for `peek_mode := 'custom'`, and overrides a numeric `peek` or `peek_mode` size. Alone, it has no effect. Prefer `peek := '<n>'` |
+| `peek_size` | INTEGER | `120` | Legacy. Alone, the peek is this many characters (since v1.21.0). Also sets the size for `peek_mode := 'custom'`, and overrides a numeric `peek` or `peek_mode` size. No effect beside a named level such as `'smart'`. Prefer `peek := '<n>'` |
 | `peek_mode` | VARCHAR | `'smart'` | Legacy. `'none'`, `'smart'`, `'full'`, `'custom'`, or a numeric size such as `'200'`; any of these with `'+schema'` appended. Overrides `peek`. Prefer `peek` |
 | `batch_size` | INTEGER | - | Batch size for streaming |
 
@@ -329,11 +329,35 @@ ast_type_map(language VARCHAR) -> TABLE
 | `name_strategy` | VARCHAR | Name extraction strategy, e.g. `'find_identifier'`, `'node_text'`, `'none'` |
 | `native_strategy` | VARCHAR | Native context extraction strategy, e.g. `'function_with_params'`, `'variable_with_type'`, `'none'`. This is what drives `parameters`, `signature_type` and `modifiers` |
 | `flags` | UTINYINT | The raw node property flag byte |
+| `named` | BOOLEAN | `true` for a `DEF_TYPE` declaration: it applies to named nodes, and to an unnamed node whose type has no anonymous declaration. `false` for a `DEF_TYPE_ANON` declaration: it applies to unnamed (anonymous token) nodes only |
 
 The two strategy columns are the third and fourth `DEF_TYPE` arguments, and the
 table reports the **loaded** declaration map rather than any source file — so it
 answers for a language module whose table is assembled by the preprocessor, or
 that ships no sources at all.
+
+A type string can name two grammar symbols: ruby `if` is both the if-statement
+rule and the bare `if` keyword token. Such a type has two rows, one per
+declaration, told apart by `named`. `(language, node_type, named)` is a key;
+`(language, node_type)` is not.
+
+```sql
+SELECT node_type, semantic_type, is_syntax, named
+FROM ast_type_map('ruby') WHERE node_type = 'if';
+-- if | FLOW_CONDITIONAL | false | true    the if-statement
+-- if | FLOW_CONDITIONAL | true  | false   the keyword token
+```
+
+A few node types are refined at parse time by their position in the tree, which
+a declaration keyed on the type string cannot express. A row here is the
+declaration, not the final answer for those types:
+
+| Language | Node type | Declared | At parse time |
+|----------|-----------|----------|---------------|
+| python | `@` | `OPERATOR_ARITHMETIC` | `METADATA_ANNOTATION` under a `decorator` |
+| python | `in` | `OPERATOR_COMPARISON` | `FLOW_LOOP`, syntax only, under `for_statement` or `for_in_clause` |
+| dart | `selector` | `COMPUTATION_ACCESS` | `COMPUTATION_CALL` when it holds an `argument_part` |
+| graphql | `field` | `COMPUTATION_ACCESS` | `COMPUTATION_CALL` when it holds `arguments` |
 
 ### Examples
 

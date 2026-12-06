@@ -218,7 +218,7 @@ Dart call syntax: - `function(args)` - `obj.method(args)` - `obj?.method(args)` 
 | `argument` | ORGANIZATION_BLOCK | NONE | Argument - single argument |
 | `argument_part` | ORGANIZATION_LIST \| Organization::COLLECTION | NONE | Argument part |
 | `named_argument` | DEFINITION_VARIABLE \| Variable::PARAMETER | FIND_IDENTIFIER | Named argument - `name: value` |
-| `selector` | COMPUTATION_ACCESS | NONE | Selector - `.member` or `[index]` |
+| `selector` | COMPUTATION_ACCESS | CUSTOM | Selector - `.member` or `[index]` |
 | `cascade_section` | COMPUTATION_ACCESS | NONE | Cascade section - `..method()` |
 | `cascade_selector` | COMPUTATION_ACCESS | NONE | Cascade selector |
 | `index_selector` | COMPUTATION_ACCESS | NONE | Index selector - `[index]` |

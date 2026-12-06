@@ -22,7 +22,8 @@
 #
 # And instances where the parameter is dropped entirely rather than misnamed:
 # #315 (cpp defaults -- FIXED, and now pinned correct in section 1), #319 (java
-# varargs), #321 (csharp params, upstream), #322 (every zig parameter).
+# varargs), #321 (csharp params, upstream), #322 (every zig parameter -- FIXED,
+# now pinned correct in section 3).
 #
 # EVERY PROBE IS THE SAME SHAPE. One function called `probe`, whose parameters
 # cover a bare name, a typed name, a defaulted name, a decorated name and a
@@ -294,15 +295,27 @@ WHERE type = 'function_declaration';
 # This one is NOT a dispatch gap. tree-sitter-c-sharp emits ONE `parameter`
 # node for the two parameters below, with `params`, `array_type` and
 # `identifier` as loose siblings of it under `parameter_list`, and it reports
-# ZERO error nodes while doing so. `ref` is also absent from the type.
-# Like the C++ pointer pack in #283, there is nothing for an extractor to
-# bind, so this is an upstream shape rather than our defect.
+# ZERO error nodes while doing so. Like the C++ pointer pack in #283, there is
+# nothing for an extractor to bind, so `d` is an upstream gap and stays absent.
+#
+# The `ref` half of #321 IS fixed: `ref int` is a different type from `int`,
+# the same judgement #283 made for C++ qualifiers, so `b` keeps it.
 query I
 SELECT list_transform(parameters, lambda p: coalesce(nullif(p.name,''),'<e>') || ' : ' || coalesce(nullif(p.type,''),'-'))::VARCHAR
 FROM parse_ast(E'class K {\n  void probe(int a, ref int b, string c = "x", params int[] d) {}\n}\n', 'csharp', context := 'native')
 WHERE type = 'method_declaration';
 ----
-['a : int', 'b : int', 'c : string']
+['a : int', 'b : ref int', 'c : string']
+
+# `out` and `in` are the same by-reference question as `ref` and were dropped
+# the same way (tracker/features/059 section 8). `this` marks an extension
+# method's receiver; it is not a passing mode, so it does not enter the type.
+query I
+SELECT list_transform(parameters, lambda p: coalesce(nullif(p.name,''),'<e>') || ' : ' || coalesce(nullif(p.type,''),'-'))::VARCHAR
+FROM parse_ast(E'static class C {\n  static void M(this string s, ref int x, out int y, in int z, int w) {}\n}\n', 'csharp', context := 'native')
+WHERE type = 'method_declaration';
+----
+['s : string', 'x : ref int', 'y : out int', 'z : in int', 'w : int']
 
 # The measurement behind that claim: one `parameter` node for two parameters,
 # and no ERROR. Removing `params` restores the second node, which is the
@@ -321,16 +334,33 @@ FROM parse_ast(E'class K {\n  void probe(int a, int[] d) {}\n}\n', 'csharp');
 ----
 2	0
 
-# --- #322: no zig parameter reaches the list at all -----------------------
-# `parameter` is declared at zig_types.def:91 with a name strategy, and the
-# AST rows ARE named. Nothing populates the function's list, so this is the
-# #263 shape: a declared capability delivering nothing.
+# --- #322: every zig parameter reaches the list ---------------------------
+# FIXED. zig's function_declaration declared NONE and no zig native extractor
+# existed, so the list was always empty while both `parameter` rows were named.
+# It now declares FUNCTION_WITH_PARAMS, backed by zig_native_extractors.hpp.
 query II
 SELECT 2 AS declared, len(parameters) AS reported
 FROM parse_ast(E'fn probe(a: i32, b: []const u8) void {}\n', 'zig', context := 'native')
 WHERE type = 'function_declaration';
 ----
-2	0
+2	2
+
+# Each parameter carries its own name and its declared type, never one for
+# the other: the type text is the `type` field, the name the `name` field.
+query I
+SELECT list_transform(parameters, lambda p: coalesce(nullif(p.name,''),'<e>') || ' : ' || coalesce(nullif(p.type,''),'-'))::VARCHAR
+FROM parse_ast(E'pub fn probe(a: i32, b: []const u8, comptime T: type) void {}\n', 'zig', context := 'native')
+WHERE type = 'function_declaration';
+----
+['a : i32', 'b : []const u8', 'T : type']
+
+# A function with no parameters reports an empty list, not a failure.
+query I
+SELECT len(parameters)
+FROM parse_ast(E'fn noargs() void {}\n', 'zig', context := 'native')
+WHERE type = 'function_declaration';
+----
+0
 
 # The control: the nodes exist and are named, so only the list is empty.
 query TT

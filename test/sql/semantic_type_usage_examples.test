@@ -51,8 +51,11 @@ return_statement	FLOW_JUMP
 return	FLOW_JUMP
 for_in_clause	FLOW_LOOP
 for	FLOW_LOOP
+in	FLOW_LOOP
 
 # Example 4: Build a summary of code structure
+# #131: the `in` of `for ... in` is FLOW_LOOP, not an operator, so one node
+# moves from COMPUTATION (12 -> 11) to CONTROL_EFFECTS (12 -> 13).
 query II
 SELECT 
     get_super_kind(semantic_type) as category,
@@ -61,10 +64,10 @@ FROM code_ast
 GROUP BY category
 ORDER BY node_count DESC, category;
 ----
-COMPUTATION	12
-CONTROL_EFFECTS	12
+CONTROL_EFFECTS	13
 DATA_STRUCTURE	12
 META_EXTERNAL	12
+COMPUTATION	11
 
 # Example 5: Find specific types by name
 query I
@@ -82,10 +85,12 @@ FROM code_ast
 WHERE semantic_type = ANY(get_searchable_types())
   AND name IS NOT NULL;
 
+# #131: 25 -> 26. The `in` of `for ... in` (node 45) is now FLOW_LOOP, which
+# get_searchable_types() includes; as an operator it was not.
 query I
 SELECT COUNT(*) FROM code_index;
 ----
-25
+26
 
 # Example 7: Analyze code patterns
 query II

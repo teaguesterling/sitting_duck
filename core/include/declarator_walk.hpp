@@ -64,6 +64,39 @@ inline TSNode FindDeclaratorIdNode(TSNode declarator) {
 	return none;
 }
 
+// #387. The declarator inside a parenthesized_declarator.
+//
+// The grammar is `'(' optional(ms_call_modifier) declarator ')'`, so in
+// `int (__cdecl *fp(int a))(char)` the FIRST named child is the modifier, and
+// a walk that takes named child 0 stops there. A comment, an extra, can also
+// sit inside the parentheses. Skip both. Returns a null node when no other
+// named child exists.
+inline TSNode ParenthesizedDeclaratorInner(TSNode parenthesized) {
+	uint32_t count = ts_node_named_child_count(parenthesized);
+	for (uint32_t i = 0; i < count; i++) {
+		TSNode child = ts_node_named_child(parenthesized, i);
+		const char *child_type = ts_node_type(child);
+		if (child_type && std::strcmp(child_type, "ms_call_modifier") != 0 &&
+		    std::strcmp(child_type, "comment") != 0) {
+			return child;
+		}
+	}
+	TSNode none = {};
+	return none;
+}
+
+// #387. tree-sitter-cpp parses a member pointer on a declarator path,
+// `int (S::*mp(int a))(char)`, as
+//
+//     parenthesized_declarator
+//       qualified_identifier              S::*mp(int a)
+//         name: pointer_type_declarator   *mp(int a)
+//           declarator: function_declarator  mp(int a)
+//
+// A walk crosses it by following the qualified_identifier's `name` field, and
+// then treats pointer_type_declarator as a pointer. Any other `name`, such as
+// the identifier of `A::f`, has no link rule and ends the walk as before.
+
 // #360. The function_declarator that belongs to a function_definition: the
 // one that holds the function's OWN name and parameters.
 //
@@ -94,13 +127,22 @@ inline TSNode FindFunctionDeclaratorNode(TSNode definition) {
 			current = ts_node_child_by_field_name(current, "declarator", 10);
 			continue;
 		}
-		if (std::strcmp(node_type, "pointer_declarator") == 0 || std::strcmp(node_type, "array_declarator") == 0) {
+		if (std::strcmp(node_type, "pointer_declarator") == 0 ||
+		    std::strcmp(node_type, "pointer_type_declarator") == 0 ||
+		    std::strcmp(node_type, "array_declarator") == 0) {
 			current = ts_node_child_by_field_name(current, "declarator", 10);
 			continue;
 		}
-		if (std::strcmp(node_type, "reference_declarator") == 0 ||
-		    std::strcmp(node_type, "parenthesized_declarator") == 0) {
+		if (std::strcmp(node_type, "qualified_identifier") == 0) {
+			current = ts_node_child_by_field_name(current, "name", 4);
+			continue;
+		}
+		if (std::strcmp(node_type, "reference_declarator") == 0) {
 			current = ts_node_named_child(current, 0);
+			continue;
+		}
+		if (std::strcmp(node_type, "parenthesized_declarator") == 0) {
+			current = ParenthesizedDeclaratorInner(current);
 			continue;
 		}
 		break;
@@ -121,9 +163,13 @@ inline TSNode FindFunctionDeclaratorNode(TSNode definition) {
 // the outer list is the declared function's own. FindFunctionDeclaratorNode
 // does not make this distinction; it serves function_definition (#360).
 //
-// Known gap: a macro-named declarator behind a pointer,
-// `int (*PRIVATE(modp))(mbedtls_mpi *)`, looks like a returned function
-// pointer, and the walk takes it.
+// Accepted regression (#387 item 1, decided): a macro-named declarator behind
+// a pointer, `int (*MBEDTLS_PRIVATE(modp))(mbedtls_mpi *)`, has the same
+// syntax as a function returning a function pointer with one unnamed
+// parameter, `int (*f(T))(char)`, so the walk takes it. A .h header read as
+// cpp then reports [modp] for a macro-wrapped member; before #324 it reported
+// [mbedtls_mpi *] (5 rows in mbedtls). The C extractor does not use this walk.
+// Pinned in test/sql/bugs/324_cpp_returned_function_parameters.test.
 //
 // Returns `declarator` itself when no nested function_declarator qualifies.
 inline TSNode FindReturnedPointerOwnerDeclarator(TSNode declarator) {
@@ -147,7 +193,8 @@ inline TSNode FindReturnedPointerOwnerDeclarator(TSNode declarator) {
 			current = ts_node_child_by_field_name(current, "declarator", 10);
 			continue;
 		}
-		if (std::strcmp(node_type, "pointer_declarator") == 0) {
+		if (std::strcmp(node_type, "pointer_declarator") == 0 ||
+		    std::strcmp(node_type, "pointer_type_declarator") == 0) {
 			through_pointer = true;
 			current = ts_node_child_by_field_name(current, "declarator", 10);
 			continue;
@@ -156,13 +203,17 @@ inline TSNode FindReturnedPointerOwnerDeclarator(TSNode declarator) {
 			current = ts_node_child_by_field_name(current, "declarator", 10);
 			continue;
 		}
+		if (std::strcmp(node_type, "qualified_identifier") == 0) {
+			current = ts_node_child_by_field_name(current, "name", 4);
+			continue;
+		}
 		if (std::strcmp(node_type, "reference_declarator") == 0) {
 			through_pointer = true;
 			current = ts_node_named_child(current, 0);
 			continue;
 		}
 		if (std::strcmp(node_type, "parenthesized_declarator") == 0) {
-			current = ts_node_named_child(current, 0);
+			current = ParenthesizedDeclaratorInner(current);
 			continue;
 		}
 		break;

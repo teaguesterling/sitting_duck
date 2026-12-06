@@ -355,9 +355,8 @@ ASTResult UnifiedASTBackend::ParseToASTResultTemplated(const AdapterType *adapte
 				//
 				// entry.inside_function is carried down the traversal. It replaced a scan
 				// of scope_node_stack, which made this answer depend on `structure :=` and
-				// on `prune :=` -- see tracker/bugs/056. Dart is NOT covered: its
-				// function_signature is a SIBLING of function_body, so no ancestor test
-				// reaches a Dart function body.
+				// on `prune :=` -- see tracker/bugs/056. Dart's function_signature is a
+				// SIBLING of function_body, so Dart is covered by OpensFunctionScope (#314).
 				//
 				// Checked here, before the prune check below, so that prune_internal reads
 				// the same answer as :exported, is_exported() and ast_exports().
@@ -386,9 +385,14 @@ ASTResult UnifiedASTBackend::ParseToASTResultTemplated(const AdapterType *adapte
 			// IS_SCOPE is load-bearing. In C++ `function_declarator` is itself a
 			// DEFINITION_FUNCTION child of `function_definition`, so without IS_SCOPE
 			// every top-level C++ function would look nested inside itself.
+			//
+			// OpensFunctionScope covers a grammar whose function node does not contain
+			// its parameters and body: Dart's are siblings of its name (#314).
 			const bool child_inside_function =
-			    entry.inside_function || ((ast_node.universal_flags & ASTNodeFlags::IS_SCOPE) &&
-			                              (ast_node.semantic_type & 0xFC) == SemanticTypes::DEFINITION_FUNCTION);
+			    entry.inside_function ||
+			    ((ast_node.universal_flags & ASTNodeFlags::IS_SCOPE) &&
+			     (ast_node.semantic_type & 0xFC) == SemanticTypes::DEFINITION_FUNCTION) ||
+			    OpensFunctionScope<AdapterType>(ts_node_type(entry.node));
 
 			// === PRUNE CHECK ===
 			// Must happen AFTER property extraction (semantic_type, flags, name needed
@@ -657,6 +661,9 @@ void PopulateSemanticFieldsTemplated(ASTNode &node, const AdapterType *adapter, 
 		// STRUCTURED FIELDS: Set semantic info in context
 		node.semantic_type = node_config->semantic_type;
 		node.universal_flags = node_config->flags;
+		// #131 / #250: a declaration keys on the type string; refine by parent/child
+		// where the grammar reuses one string for two roles.
+		RefineSemanticTypeByContext<AdapterType>(ts_node, node_is_named, node.semantic_type, node.universal_flags);
 
 		// Mask off language-specific refinement bits for semantic type comparison
 		uint8_t base_semantic = node.semantic_type & 0xFC;

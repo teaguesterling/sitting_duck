@@ -93,10 +93,11 @@
 #   CALL-NAMED     control/unnamed_calls.sh is pure `$(...)` substitution, so
 #                  no call node can carry a callee name; a language forced to
 #                  declare call naming over it must FAIL.
-#   NATIVE-DECL    zig's `function_declaration` is added to the function-shaped
-#                  declaration list, although nothing serves it; its corpus has
-#                  7 functions that take a parameter in source, so
-#                  "declared => delivered" must FAIL for that one node type.
+#   NATIVE-DECL    graphql's `operation_definition` is added to the
+#                  function-shaped declaration list, although nothing serves
+#                  it; its corpus has 1 operation that takes a variable in
+#                  source, so "declared => delivered" must FAIL for that one
+#                  node type.
 #   NATIVE-DECL-   python's `function_definition` is listed in a planted
 #   BASE           baseline as a known failure although it delivers; the
 #                  check must report the entry as no longer reproducing. This
@@ -1714,12 +1715,24 @@ fi
 # direction (NATIVE-DECL had a column and no control; DECL-UNIQ-FLAGS has a
 # control and no column, being folded into DECL-UNIQUE by #216).
 #
-# zig declares `function_declaration` with native strategy NONE
-# (languages/zig/zig_types.def), so it appears in no function-shaped
-# declaration list, and its corpus holds 10 function definitions of which 7
-# take a parameter in source. Adding that one pair to the list is therefore
-# 042's L5 shape -- a declaration nothing can serve -- and the real check has
-# to report that nothing was delivered.
+# graphql declares `operation_definition` (DEFINITION_FUNCTION) with native
+# strategy NONE (languages/graphql/graphql_types.def), and graphql declares no
+# function-shaped strategy on any node type, so its unplanted list is empty.
+# Its corpus holds 1 operation_definition, `query GetUser($id: ID!)` in
+# sample.graphql, which takes a variable in source and delivers no parameters
+# (measured 2026-12-05 at 6847174: seen=1 src_params=1 delivered=0). Adding
+# that one pair to the list is therefore a declaration nothing serves, and the
+# real check has to report that nothing was delivered.
+#
+# The subject was zig's `function_declaration` until #322 made zig declare and
+# deliver parameters (zig_types.def), which left the plant with nothing to
+# plant. graphql was chosen by measurement: of the corpus languages, only
+# graphql, hcl, json, markdown, toml and yaml declare no function-shaped
+# strategy (ast_type_map(), measured). graphql's operation_definition is a
+# definition whose source takes parameters; the parentheses in the hcl
+# fixtures are function calls, and the other four are data and markup formats.
+# One node is a thin subject; a graphql fixture with more operations would make
+# it sturdier.
 #
 # The plant is in the DECLARATION LIST, which is where this check now reads
 # from. It was a def-table plant for one commit, before step 3 changed the
@@ -1730,12 +1743,12 @@ fi
 # unplanted list must say n/a first. Without that half, a check that returned
 # FAIL unconditionally would pass as a fired control.
 planted_native="${workdir}/planted_native.tsv"
-native_decl_list zig >"${planted_native}"
+native_decl_list graphql >"${planted_native}"
 planted_native_before=$(wc -l <"${planted_native}" | tr -d ' ')
-if [ -n "${corpus_files[zig]+x}" ] && [ "${planted_native_before}" -eq 0 ]; then
-    baseline_native=$(check_native_declared zig "${planted_native}")
-    printf 'function_declaration\tFUNCTION_WITH_PARAMS\n' >>"${planted_native}"
-    r=$(check_native_declared zig "${planted_native}")
+if [ -n "${corpus_files[graphql]+x}" ] && [ "${planted_native_before}" -eq 0 ]; then
+    baseline_native=$(check_native_declared graphql "${planted_native}")
+    printf 'operation_definition\tFUNCTION_WITH_PARAMS\n' >>"${planted_native}"
+    r=$(check_native_declared graphql "${planted_native}")
     cv="${r%%$'\t'*}"
     if [ "${cv}" = "FAIL" ] && [ "${baseline_native%%$'\t'*}" = "n/a" ]; then
         control_note "NATIVE-DECL" fired "a declaration nothing can serve" "${r#*$'\t'}"
@@ -1746,13 +1759,13 @@ if [ -n "${corpus_files[zig]+x}" ] && [ "${planted_native_before}" -eq 0 ]; then
 elif [ "${decl_pairs}" -eq 0 ]; then
     control_note "NATIVE-DECL" skipped "" "ast_type_map() reports no function-shaped declaration anywhere"
 elif [ "${planted_native_before}" -ne 0 ]; then
-    # zig now declares one itself, so the baseline half cannot be n/a and the
-    # plant is no longer a plant. Reported rather than worked around: the
+    # graphql now declares one itself, so the baseline half cannot be n/a and
+    # the plant is no longer a plant. Reported rather than worked around: the
     # subject of a control has to be chosen, not assumed.
-    control_note "NATIVE-DECL" notfired "zig to declare no function-shaped strategy" \
-        "zig now declares ${planted_native_before}; pick another subject"
+    control_note "NATIVE-DECL" notfired "graphql to declare no function-shaped strategy" \
+        "graphql now declares ${planted_native_before}; pick another subject"
 else
-    control_note "NATIVE-DECL" notfired "a zig fixture in the corpus" "missing"
+    control_note "NATIVE-DECL" notfired "a graphql fixture in the corpus" "missing"
 fi
 
 # --- NATIVE-DECL-BASE: a baseline entry that no longer reproduces ------------

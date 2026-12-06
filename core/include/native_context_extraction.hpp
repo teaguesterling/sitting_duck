@@ -3,6 +3,7 @@
 #include "duckdb.hpp"
 #include "node_config.hpp"
 #include "ast_type.hpp" // For ParameterInfo and NativeContext definitions
+#include "semantic_types.hpp"
 #include <tree_sitter/api.h>
 #include <vector>
 #include <type_traits>
@@ -79,6 +80,8 @@ template <NativeExtractionStrategy Strategy>
 struct CSharpNativeExtractor;
 template <NativeExtractionStrategy Strategy>
 struct LuaNativeExtractor;
+template <NativeExtractionStrategy Strategy>
+struct ZigNativeExtractor;
 
 // Language adapter traits - each adapter defines its extractor type
 template <typename AdapterType>
@@ -110,6 +113,8 @@ class CSSAdapter;
 class HTMLAdapter;
 class DartAdapter;
 class LuaAdapter;
+class GraphQLAdapter;
+class ZigAdapter;
 
 // #64: per-adapter "bare name-binding" contexts. A plain identifier is generically a
 // NAME_REFERENCE, but in some parent contexts (e.g. a bare parameter — an identifier
@@ -200,6 +205,85 @@ inline bool IsBareNameDefinitionParent<KotlinAdapter>(const char *parent_type) {
 template <>
 inline bool IsBareNameDefinitionParent<DartAdapter>(const char *parent_type) {
 	return std::strcmp(parent_type, "formal_parameter") == 0;
+}
+
+// #131 / #250: per-adapter context refinement of a node's semantic type. A .def
+// declaration keys on the type string alone; some grammars reuse one type string
+// for two roles that only the parent or a child tells apart. Called right after
+// the declaration is applied; returns true if it changed semantic_type/flags.
+// Default no-op: only the adapters below specialize it.
+template <class AdapterType>
+inline bool RefineSemanticTypeByContext(TSNode /*node*/, bool /*is_named*/, uint8_t & /*semantic_type*/,
+                                        uint8_t & /*flags*/) {
+	return false;
+}
+
+inline bool HasDirectChildOfType(TSNode node, const char *type) {
+	uint32_t count = ts_node_named_child_count(node);
+	for (uint32_t i = 0; i < count; i++) {
+		if (std::strcmp(ts_node_type(ts_node_named_child(node, i)), type) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Python reuses the anonymous `@` token for the decorator sigil and matrix
+// multiply, and `in` for the loop keyword and the membership test. The operator
+// declarations stay the default; the non-operator parents are refined here.
+template <>
+inline bool RefineSemanticTypeByContext<PythonAdapter>(TSNode node, bool is_named, uint8_t &semantic_type,
+                                                       uint8_t &flags) {
+	if (is_named) {
+		return false;
+	}
+	const char *type = ts_node_type(node);
+	const bool is_at = std::strcmp(type, "@") == 0;
+	const bool is_in = !is_at && std::strcmp(type, "in") == 0;
+	if (!is_at && !is_in) {
+		return false;
+	}
+	TSNode parent = ts_node_parent(node);
+	if (ts_node_is_null(parent)) {
+		return false;
+	}
+	const char *parent_type = ts_node_type(parent);
+	if (is_at && std::strcmp(parent_type, "decorator") == 0) {
+		// As kotlin declares its `@`.
+		semantic_type = SemanticTypes::METADATA_ANNOTATION;
+		return true;
+	}
+	if (is_in && (std::strcmp(parent_type, "for_statement") == 0 || std::strcmp(parent_type, "for_in_clause") == 0)) {
+		// As #231 declared javascript's `of`.
+		semantic_type = SemanticTypes::FLOW_LOOP;
+		flags |= ASTNodeFlags::IS_KEYWORD;
+		return true;
+	}
+	return false;
+}
+
+// Dart has no node spanning a call: `f(x)` is `identifier f` then a sibling
+// `selector > argument_part`. A selector that holds an argument_part is the call.
+template <>
+inline bool RefineSemanticTypeByContext<DartAdapter>(TSNode node, bool is_named, uint8_t &semantic_type,
+                                                     uint8_t & /*flags*/) {
+	if (!is_named || std::strcmp(ts_node_type(node), "selector") != 0 || !HasDirectChildOfType(node, "argument_part")) {
+		return false;
+	}
+	semantic_type = SemanticTypes::COMPUTATION_CALL;
+	return true;
+}
+
+// GraphQL `field` covers both `user(id: $id)` and `name`. A field with arguments
+// is a resolver call; a field without stays an access.
+template <>
+inline bool RefineSemanticTypeByContext<GraphQLAdapter>(TSNode node, bool is_named, uint8_t &semantic_type,
+                                                        uint8_t & /*flags*/) {
+	if (!is_named || std::strcmp(ts_node_type(node), "field") != 0 || !HasDirectChildOfType(node, "arguments")) {
+		return false;
+	}
+	semantic_type = SemanticTypes::COMPUTATION_CALL;
+	return true;
 }
 
 // #64 Phase 3 — FIELD-precise binding contexts. For languages where a defaulted param's
@@ -485,6 +569,30 @@ inline bool IsDeclaratorOfEnclosingFunction<CPPAdapter>(TSNode self) {
 	return false;
 }
 
+// #314 -- a node whose descendants are inside a function, by its own type.
+//
+// The walker's usual test is an ancestor that is an IS_SCOPE DEFINITION_FUNCTION
+// node. That covers every grammar whose function node CONTAINS its parameters
+// and body. Dart's does not: `function_signature` (the name and the parameter
+// list) and `function_body` are SIBLINGS under `program`, `class_body`,
+// `enum_body` or `extension_body`. So no ancestor of a Dart local or parameter
+// is the function that declares it, and both kept IS_EXPORTED where the same
+// shape in Python loses it.
+//
+// So a language may name those nodes itself. Default: none, so no other
+// language's answer can move. Dart names its two body forms (the block body,
+// and the arrow body of a function expression) and its parameter list, which
+// sits under the signature rather than under the body.
+template <class AdapterType>
+inline bool OpensFunctionScope(const char * /*node_type*/) {
+	return false;
+}
+template <>
+inline bool OpensFunctionScope<DartAdapter>(const char *node_type) {
+	return std::strcmp(node_type, "function_body") == 0 || std::strcmp(node_type, "function_expression_body") == 0 ||
+	       std::strcmp(node_type, "formal_parameter_list") == 0;
+}
+
 template <>
 struct NativeExtractionTraits<JavaAdapter> {
 	template <NativeExtractionStrategy Strategy>
@@ -555,6 +663,14 @@ template <>
 struct NativeExtractionTraits<LuaAdapter> {
 	template <NativeExtractionStrategy Strategy>
 	using ExtractorType = LuaNativeExtractor<Strategy>;
+};
+
+// #322: zig declared no native strategy and had no extractor, so a zig
+// function's parameter list was always empty.
+template <>
+struct NativeExtractionTraits<ZigAdapter> {
+	template <NativeExtractionStrategy Strategy>
+	using ExtractorType = ZigNativeExtractor<Strategy>;
 };
 
 template <>
@@ -767,3 +883,4 @@ string ExtractNodeText(TSNode node, const string &content);
 #include "dart_native_extractors.hpp"
 #include "csharp_native_extractors.hpp"
 #include "lua_native_extractors.hpp"
+#include "zig_native_extractors.hpp"
