@@ -1,0 +1,68 @@
+# name: test/sql/bugs/355_c_pointer_parameter_names.test
+# description: #355 -- a C pointer parameter is named after its declarator, not its type
+# group: [bugs]
+
+# tree-sitter-c parses `Node *n` as
+#
+#     parameter_declaration
+#       type: type_identifier          Node
+#       declarator: pointer_declarator
+#         declarator: identifier       n
+#
+# languages/c/c_types.def gave parameter_declaration FIND_IDENTIFIER, which
+# takes the first identifier-like child: the TYPE. C++ uses FIND_IN_DECLARATOR,
+# the declarator walk from #318 (core/include/declarator_walk.hpp), and gives
+# `n` for the same source. Measured on dev/v1.22.0 f5d9308: `Node *n` named
+# `Node`, `struct Node *n` named '' (the struct_specifier hides the identifier).
+
+require sitting_duck
+
+# The parameter is named after its declarator at every depth. The function
+# pointer `cb` holds a nested, unnamed parameter of its own, `(int)`, which
+# is the (empty) row after it.
+query I
+SELECT name
+FROM parse_ast('void f(Node *n, int k, struct Node *s, const char **argv, int (*cb)(int), int arr[3]){}', 'c')
+WHERE type = 'parameter_declaration'
+ORDER BY node_id;
+----
+n
+k
+s
+argv
+cb
+(empty)
+arr
+
+# C and C++ agree on the same source. This is the oracle the issue names.
+query I
+SELECT count(*)
+FROM (
+    SELECT name FROM parse_ast('void f(Node *n, Node **pp, const Node *c){}', 'c')
+    WHERE type = 'parameter_declaration'
+    EXCEPT ALL
+    SELECT name FROM parse_ast('void f(Node *n, Node **pp, const Node *c){}', 'cpp')
+    WHERE type = 'parameter_declaration'
+);
+----
+0
+
+# An abstract parameter has no name. The type is NOT reported as one.
+query I
+SELECT name
+FROM parse_ast('void f(Node *, int){}', 'c')
+WHERE type = 'parameter_declaration'
+ORDER BY node_id;
+----
+(empty)
+(empty)
+
+# The defining name reaches ast_definitions_from(), and the type does not.
+# The issue: since #354 this returned `Node` for the parameter and never `n`.
+statement ok
+CREATE TABLE ast355 AS SELECT * FROM parse_ast('void f(Node *n){}', 'c');
+
+query I
+SELECT name FROM ast_definitions_from('ast355') WHERE name IN ('n', 'Node') ORDER BY name;
+----
+n

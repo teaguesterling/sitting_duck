@@ -1,0 +1,99 @@
+# name: test/sql/bugs/342_cpp_pointer_reference_return_types.test
+# description: #342 -- a C++ function returning a pointer or a reference keeps the `*` or `&` in its return type
+# group: [bugs]
+
+# tree-sitter-cpp puts the `*` and `&` of a return type in the DECLARATOR,
+# not in the type:
+#
+#     int* f() {}
+#
+#     function_definition
+#       type: primitive_type             int
+#       declarator: pointer_declarator   * f()
+#         declarator: function_declarator
+#
+# The return-type read looked only at the type node, so `int* f()` and
+# `int& g()` both reported `int`. Measured on dev/v1.22.0 f5d9308.
+#
+# The pointer and reference levels are taken from the declarator path between
+# the definition and the function's OWN function_declarator (#360,
+# FindFunctionDeclaratorNode). They are written with no space, `int*`, the
+# form the issue expects, whatever the source spacing.
+#
+# Not in scope here: a leading `const`, as in `const char* f()`, is a
+# type_qualifier that the return-type read skips today, with or without a
+# pointer. That is not pinned by this file.
+
+require sitting_duck
+
+query II
+SELECT name, signature_type
+FROM parse_ast('int* f() { return 0; }
+int& g() { static int x; return x; }
+int *h() { return 0; }
+char** pp() { return 0; }
+int&& rr() { static int x; return static_cast<int&&>(x); }
+int plain() { return 0; }', 'cpp', context := 'native')
+WHERE type = 'function_definition'
+ORDER BY node_id;
+----
+f	int*
+g	int&
+h	int*
+pp	char**
+rr	int&&
+plain	int
+
+# A method defined out of line, and a template type, keep the levels too.
+query II
+SELECT name, signature_type
+FROM parse_ast('struct A { int* get(); };
+int* A::get() { return 0; }
+std::vector<int>& vec() { static std::vector<int> v; return v; }', 'cpp', context := 'native')
+WHERE type = 'function_definition'
+ORDER BY node_id;
+----
+get	int*
+vec	std::vector<int>&
+
+# A function returning a function pointer is NOT a function returning `int*`.
+# The `*` on its path belongs to the returned pointer, so the levels are not
+# taken there; its return type stays what it was before this change.
+# (Its name column is empty in C++, a separate defect, so it is not selected.)
+query I
+SELECT signature_type
+FROM parse_ast('int (*fp(int a))(char) { return 0; }', 'cpp', context := 'native')
+WHERE type = 'function_definition';
+----
+int
+
+# A declaration has the same shape: the function_declarator row sits INSIDE the
+# pointer_declarator, so the type is not its parent's child. Measured on
+# f5d9308: these rows reported NULL, not even `int`. `int plain();` is the
+# control that already worked.
+query II
+SELECT name, signature_type
+FROM parse_ast('int* f();
+int& g();
+int plain();
+struct A { int* m(); char** n(); };', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+f	int*
+g	int&
+plain	int
+m	int*
+n	char**
+
+# The returned-function-pointer declaration keeps its #324 shape: the outer
+# row reports `int`, the inner row (fp's own) reports no return type. The `*`
+# between them belongs to the returned pointer, so neither row takes it.
+query II
+SELECT name, signature_type
+FROM parse_ast('int (*fp(int a))(char);', 'cpp', context := 'native')
+WHERE type = 'function_declarator'
+ORDER BY node_id;
+----
+(empty)	int
+fp	NULL
