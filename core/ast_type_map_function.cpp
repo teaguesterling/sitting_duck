@@ -49,6 +49,7 @@ struct TypeMapGlobalState : public GlobalTableFunctionState {
 		bool is_syntax;
 		string name_strategy;
 		string native_strategy;
+		bool named; // #223: false for a DEF_TYPE_ANON declaration
 	};
 
 	vector<Row> rows;
@@ -199,11 +200,13 @@ static unique_ptr<FunctionData> TypeMapBind(ClientContext &context, TableFunctio
 	// together. Appending it after flags would have kept positional callers
 	// working, but it would also have put the fourth argument of DEF_TYPE after
 	// the fifth, which is the kind of ordering nobody can explain later.
-	names = {"language",  "node_type",     "semantic_type",   "kind", "name_role", "is_scope",
-	         "is_syntax", "name_strategy", "native_strategy", "flags"};
-	return_types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR,
-	                LogicalType::VARCHAR, LogicalType::BOOLEAN, LogicalType::BOOLEAN, LogicalType::VARCHAR,
-	                LogicalType::VARCHAR, LogicalType::UTINYINT};
+	names = {"language",  "node_type",     "semantic_type",   "kind",  "name_role", "is_scope",
+	         "is_syntax", "name_strategy", "native_strategy", "flags", "named"};
+	return_types = {LogicalType::VARCHAR, LogicalType::VARCHAR,  LogicalType::VARCHAR, LogicalType::VARCHAR,
+	                LogicalType::VARCHAR, LogicalType::BOOLEAN,  LogicalType::BOOLEAN, LogicalType::VARCHAR,
+	                LogicalType::VARCHAR, LogicalType::UTINYINT, LogicalType::BOOLEAN};
+	// #223: `named` is APPENDED, not placed by meaning, so the ten existing
+	// columns keep their positions for positional readers (duckeye among them).
 
 	return std::move(bind_data);
 }
@@ -225,27 +228,33 @@ static unique_ptr<GlobalTableFunctionState> TypeMapInit(ClientContext &context, 
 		if (!adapter)
 			continue;
 
-		const auto &configs = adapter->GetNodeConfigs();
-		for (const auto &entry : configs) {
-			TypeMapGlobalState::Row row;
-			row.language = lang;
-			row.node_type = entry.first;
-			row.semantic_type_byte = entry.second.semantic_type;
-			row.semantic_type_name = SemanticTypes::GetSemanticTypeName(entry.second.semantic_type & 0xFC);
-			row.kind = GetKindName(entry.second.semantic_type);
-			row.flags = entry.second.flags;
-			row.name_role = GetNameRoleString(entry.second.flags);
-			row.is_scope = (entry.second.flags & ASTNodeFlags::IS_SCOPE) != 0;
-			row.is_syntax = (entry.second.flags & ASTNodeFlags::IS_SYNTAX_ONLY) != 0;
-			row.name_strategy = GetExtractionStrategyName(entry.second.name_strategy);
-			// The capability scripts/conformance_kit.sh had to derive by reading
-			// languages/*/*_types.def, because nothing exposed it at run time.
-			// That scan attributes a row to a language by the file's own
-			// basename, so it cannot see a table the preprocessor assembles:
-			// typescript_types.def #includes javascript's, and the scan found 5
-			// of the 13 function-shaped declarations this map holds.
-			row.native_strategy = GetNativeExtractionStrategyName(entry.second.native_strategy);
-			state->rows.push_back(std::move(row));
+		// #223: report both maps. A DEF_TYPE_ANON declaration (#215) applies to
+		// unnamed nodes only and shares its type string with a named twin, so
+		// `named` tells the two rows apart.
+		for (const bool named : {true, false}) {
+			const auto &configs = named ? adapter->GetNodeConfigs() : adapter->GetAnonNodeConfigs();
+			for (const auto &entry : configs) {
+				TypeMapGlobalState::Row row;
+				row.language = lang;
+				row.node_type = entry.first;
+				row.semantic_type_byte = entry.second.semantic_type;
+				row.semantic_type_name = SemanticTypes::GetSemanticTypeName(entry.second.semantic_type & 0xFC);
+				row.kind = GetKindName(entry.second.semantic_type);
+				row.flags = entry.second.flags;
+				row.name_role = GetNameRoleString(entry.second.flags);
+				row.is_scope = (entry.second.flags & ASTNodeFlags::IS_SCOPE) != 0;
+				row.is_syntax = (entry.second.flags & ASTNodeFlags::IS_SYNTAX_ONLY) != 0;
+				row.name_strategy = GetExtractionStrategyName(entry.second.name_strategy);
+				// The capability scripts/conformance_kit.sh had to derive by reading
+				// languages/*/*_types.def, because nothing exposed it at run time.
+				// That scan attributes a row to a language by the file's own
+				// basename, so it cannot see a table the preprocessor assembles:
+				// typescript_types.def #includes javascript's, and the scan found 5
+				// of the 13 function-shaped declarations this map holds.
+				row.native_strategy = GetNativeExtractionStrategyName(entry.second.native_strategy);
+				row.named = named;
+				state->rows.push_back(std::move(row));
+			}
 		}
 	}
 
@@ -256,7 +265,9 @@ static unique_ptr<GlobalTableFunctionState> TypeMapInit(ClientContext &context, 
 			          return a.language < b.language;
 		          if (a.kind != b.kind)
 			          return a.kind < b.kind;
-		          return a.node_type < b.node_type;
+		          if (a.node_type != b.node_type)
+			          return a.node_type < b.node_type;
+		          return a.named > b.named;
 	          });
 
 	return std::move(state);
@@ -279,6 +290,7 @@ static void TypeMapFunction(ClientContext &context, TableFunctionInput &data_p, 
 		output.SetValue(7, count, Value(row.name_strategy));
 		output.SetValue(8, count, Value(row.native_strategy));
 		output.SetValue(9, count, Value::UTINYINT(row.flags));
+		output.SetValue(10, count, Value::BOOLEAN(row.named));
 
 		count++;
 		state.current_row++;

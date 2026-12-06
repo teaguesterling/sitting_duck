@@ -98,14 +98,25 @@ DEF_TYPE("function_declarator", DEFINITION_FUNCTION | SemanticRefinements::Funct
 DEF_TYPE("lambda_expression", DEFINITION_FUNCTION | SemanticRefinements::Function::LAMBDA, FIND_ASSIGNMENT_TARGET, ARROW_FUNCTION, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 
 /**
- * @brief Template function definition
+ * @brief Name with explicit template arguments: `twice<int>`, `static_cast<int>`
+ *
+ * #158. Not a definition. In tree-sitter-cpp this node is a USE site of a
+ * template, almost always a call's callee (`make_uniq<T>(...)`). A templated
+ * definition is a function_definition under a template_declaration, and an
+ * explicit specialization `template <> void foo<int>() {}` takes its name from
+ * the template_function's `name` field, through the template_function branch
+ * in CPPAdapter::ExtractCppCustomName (cpp_adapter.cpp). No flags: the identifier leaf under
+ * it already carries NAME_REFERENCE, as under qualified_identifier.
  */
-DEF_TYPE("template_function", DEFINITION_FUNCTION, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("template_function", NAME_IDENTIFIER, FIND_IDENTIFIER, NONE, 0)
 
 /**
- * @brief Template method definition
+ * @brief Member name with explicit template arguments: `obj.get<int>`
+ *
+ * #158. A use site, as template_function. The field_identifier leaf carries
+ * NAME_REFERENCE.
  */
-DEF_TYPE("template_method", DEFINITION_FUNCTION, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("template_method", NAME_IDENTIFIER, FIND_IDENTIFIER, NONE, 0)
 
 /**
  * @brief Preprocessor function-like macro
@@ -775,8 +786,11 @@ DEF_TYPE("parameter_list", ORGANIZATION_LIST, NONE, FUNCTION_WITH_PARAMS, 0)
 
 /**
  * @brief Function argument list
+ *
+ * #361. No native strategy: arguments are not parameters. A call's arguments
+ * reach SQL through the call's FUNCTION_CALL extractor.
  */
-DEF_TYPE("argument_list", ORGANIZATION_LIST, NONE, FUNCTION_WITH_PARAMS, 0)
+DEF_TYPE("argument_list", ORGANIZATION_LIST, NONE, NONE, 0)
 
 /**
  * @brief Template parameter list

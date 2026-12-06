@@ -115,7 +115,7 @@ Swift variable declarations: - `let` - immutable (constant) - `var` - mutable - 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
 | `property_declaration` | DEFINITION_VARIABLE \| Variable::FIELD | CUSTOM | Property declaration - class/struct property |
-| `parameter` | DEFINITION_VARIABLE \| Variable::PARAMETER | FIND_IDENTIFIER | Function parameter |
+| `parameter` | DEFINITION_VARIABLE \| Variable::PARAMETER | CUSTOM | Function parameter. Named after its `name` field, the local name, not the |
 
 ## Type Definitions
 

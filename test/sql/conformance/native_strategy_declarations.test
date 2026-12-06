@@ -54,10 +54,11 @@ WHERE column_name = 'native_strategy' AND column_type = 'VARCHAR';
 # python assignment           -- python_types.def:89, the declaration behind
 #                                042's first wrong value (the annotation path
 #                                that never reads an annotation).
-# zig function_declaration    -- zig_types.def:82, declared NONE, and the row
-#                                the NATIVE-DECL negative control re-declares
-#                                FUNCTION_WITH_PARAMS to prove the check can
-#                                fail.
+# zig function_declaration    -- zig_types.def:82. Declared NONE until #322
+#                                (v1.22.0), which gave zig an extractor and
+#                                declared FUNCTION_WITH_PARAMS. It was the
+#                                subject of the kit's NATIVE-DECL negative
+#                                control, which now needs another subject.
 
 query III
 SELECT language, node_type, native_strategy
@@ -68,7 +69,7 @@ ORDER BY language, node_type;
 ----
 python	assignment	variable_with_type
 python	function_definition	function_with_params
-zig	function_declaration	none
+zig	function_declaration	function_with_params
 
 # =============================================================================
 # 3. The include chain, which is the reason this surface has to exist

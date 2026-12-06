@@ -1,0 +1,42 @@
+# name: test/sql/ast_pattern_list.test
+# description: #203. ast_pattern_list(pattern, language) is ast_pattern(pattern, language)
+#   packed into one LIST of STRUCTs, for ast_match to unnest. Its consumers unnest it, so
+#   the test compares the element set, not the element order (the macro has no ORDER BY).
+# group: [sql]
+
+require sitting_duck
+
+# One element per pattern node: call, its name, the argument list and its three children.
+query I
+SELECT len(ast_pattern_list('foo(__X__)', 'python'));
+----
+6
+
+# The wildcard keeps its capture name, and only the wildcard is marked as one.
+query TTT
+SELECT e.pattern_type, e.pattern_name, e.capture_name
+FROM (SELECT unnest(ast_pattern_list('foo(__X__)', 'python')) AS e)
+WHERE e.is_wildcard;
+----
+identifier	__X__	X
+
+# The list holds exactly the rows of ast_pattern, field for field.
+statement ok
+CREATE TABLE l AS
+SELECT e.rel_depth, e.sibling_index, e.pattern_type, e.pattern_name,
+       e.pattern_semantic_type, e.pattern_descendant_count, e.is_wildcard, e.capture_name,
+       e.is_syntax, e.wraps_wildcard, e.parent_is_wildcard, e.is_recursive
+FROM (SELECT unnest(ast_pattern_list('foo(__X__)', 'python')) AS e);
+
+statement ok
+CREATE TABLE p AS
+SELECT rel_depth, sibling_index, pattern_type, pattern_name, pattern_semantic_type,
+       descendant_count, is_wildcard, capture_name, is_syntax, wraps_wildcard,
+       parent_is_wildcard, is_recursive
+FROM ast_pattern('foo(__X__)', 'python');
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM l EXCEPT ALL SELECT * FROM p)),
+       (SELECT count(*) FROM (SELECT * FROM p EXCEPT ALL SELECT * FROM l));
+----
+0	0

@@ -84,12 +84,13 @@ WHERE definition_type = 'function' ORDER BY node_id;
 # Headings of functions only (a heading with a parameter list). Each function
 # once, and `make` keeps its parameter: before, only the declarator row had it,
 # so dropping that row alone would have printed `make() -> int`.
+# #342: `make` returns `int *`, so its heading says `-> int*` (was `-> int`).
 query T
 SELECT block.content FROM ast_to_blocks_from('src')
 WHERE block.element_type = 'heading' AND block.content LIKE '%(%' ORDER BY element_order;
 ----
 add(a: int, b: int) -> int
-make(n: int) -> int
+make(n: int) -> int*
 f(x: int) -> void
 g(y: int) -> int
 f(x: int) -> void

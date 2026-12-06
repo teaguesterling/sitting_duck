@@ -591,7 +591,9 @@ string LanguageAdapter::ExtractByStrategy(TSNode node, const string &content, Ex
 				if (is_callee_identifier(ct)) {
 					return ExtractNodeText(c, content);
 				}
-				if (is_argument_container(ct)) {
+				// #158. A template argument is never the callee: `twice<N>(2)`
+				// calls twice, and `b.get<N>()` calls get.
+				if (is_argument_container(ct) || ct == "template_argument_list") {
 					continue;
 				}
 				string r = find_rightmost_identifier(c, depth + 1);
@@ -662,7 +664,12 @@ string LanguageAdapter::ExtractByStrategy(TSNode node, const string &content, Ex
 		    first_child_type == "qualified_identifier" || first_child_type == "navigation_expression" ||
 		    first_child_type == "member_access_expression" || first_child_type == "method_index_expression" ||
 		    first_child_type == "dot_index_expression" || first_child_type == "variable_name" ||
-		    first_child_type == "namespace_operator") {
+		    first_child_type == "namespace_operator" || first_child_type == "template_function") {
+			// C++ `twice<int>(2)` puts a template_function (an identifier and a
+			// template_argument_list) in the callee position (#158). Its name is
+			// the identifier, which the rightmost-identifier fallback below
+			// finds because it skips the template arguments.
+			//
 			// R `pkg::f()` / `pkg:::f()` is a namespace_operator (lhs, `::` or
 			// `:::`, rhs). Like rust's scoped_identifier it names the bare
 			// callee, the rightmost identifier: `base::paste` -> paste.

@@ -1,6 +1,6 @@
 // clang-format off
 #pragma once
-// Vendored at upstream commit: bf87dc4 (SPEC_VERSION 1.6), synced 2026-12-05.
+// Vendored at upstream tag v4.3.0, commit: 5c0ffad (SPEC_VERSION 1.6), synced 2026-12-06.
 // Taken from a pinned git object (`git show <sha>:<path>`), not a branch URL, and
 // verified byte-identical to it. Replace this line on every re-vendor: provenance has
 // to travel WITH the file, because a fork, a copy or a squash sees this header and not

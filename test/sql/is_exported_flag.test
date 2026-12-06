@@ -52,9 +52,11 @@ true
 # :exported pseudo-class uses the flag
 # =============================================================================
 
-# :exported should return nodes with IS_EXPORTED flag set
-query I
-SELECT COUNT(*) >= 0 FROM ast_select('test/data/python/sample_app.py', ':exported');
+# :exported should return nodes with IS_EXPORTED flag set (#202: was
+# COUNT(*) >= 0). The pseudo-class and the flag select the same 22 nodes.
+query II
+SELECT (SELECT COUNT(*) FROM ast_select('test/data/python/sample_app.py', ':exported')),
+       (SELECT COUNT(*) FROM read_ast('test/data/python/sample_app.py') WHERE is_exported(flags));
 ----
-true
+22	22
 

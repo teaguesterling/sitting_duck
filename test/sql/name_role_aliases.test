@@ -1,0 +1,66 @@
+# name: test/sql/name_role_aliases.test
+# description: #203. is_declaration_only, has_body, is_embodied and is_name_declaration
+#   read the NAME_ROLE bits (1-2) of flags. A signature without a body is a declaration;
+#   a definition with a body is not. has_body and is_embodied are aliases of
+#   is_name_definition, is_declaration_only an alias of is_name_declaration
+#   (docs/reference/output-schema.md, NAME_ROLE row).
+# group: [sql]
+
+require sitting_duck
+
+# A Rust trait method signature has no body: it is declaration-only. The impl method
+# has a body: it is embodied. The two rows must not agree, or the predicates cannot
+# tell an interface from an implementation.
+query TTTTTT
+SELECT type, is_declaration_only(flags), is_name_declaration(flags),
+       has_body(flags), is_embodied(flags), is_name_definition(flags)
+FROM parse_ast('trait Shape { fn area(&self) -> f64; }
+impl Shape for Sq { fn area(&self) -> f64 { 1.0 } }', 'rust')
+WHERE name = 'area' AND type IN ('function_signature_item', 'function_item')
+ORDER BY node_id;
+----
+function_signature_item	true	true	false	false	false
+function_item	false	false	true	true	true
+
+# The same split in TypeScript: an abstract method signature is declaration-only.
+query TT
+SELECT is_declaration_only(flags), has_body(flags)
+FROM parse_ast('abstract class A { abstract run(): void; }', 'typescript')
+WHERE type = 'abstract_method_signature';
+----
+true	false
+
+# Only the role bits count. Bit 0 (IS_SYNTAX_ONLY) and the higher bits do not change
+# the answer: 4 and 5 are declarations, 6 and 7 definitions, 0 2 and 1 neither.
+query ITTTT
+SELECT x, is_declaration_only(x), is_name_declaration(x), has_body(x), is_embodied(x)
+FROM (VALUES (0::UTINYINT), (1), (2), (4), (5), (6), (7), (230)) t(x)
+ORDER BY x;
+----
+0	false	false	false	false
+1	false	false	false	false
+2	false	false	false	false
+4	true	true	false	false
+5	true	true	false	false
+6	false	false	true	true
+7	false	false	true	true
+230	false	false	true	true
+
+# The aliases agree with the functions they alias on every row of a real file, and the
+# file has rows of both kinds, so the agreement is not vacuous.
+query IIII
+SELECT count(*) FILTER (WHERE is_declaration_only(flags) <> is_name_declaration(flags)),
+       count(*) FILTER (WHERE has_body(flags) <> is_name_definition(flags)
+                            OR is_embodied(flags) <> is_name_definition(flags)),
+       count(*) FILTER (WHERE is_declaration_only(flags)) > 0,
+       count(*) FILTER (WHERE has_body(flags)) > 0
+FROM read_ast('test/data/dart/sample.dart', 'dart');
+----
+0	0	1	1
+
+# NULL in, NULL out.
+query TTTT
+SELECT is_declaration_only(NULL::UTINYINT), has_body(NULL::UTINYINT),
+       is_embodied(NULL::UTINYINT), is_name_declaration(NULL::UTINYINT);
+----
+NULL	NULL	NULL	NULL
