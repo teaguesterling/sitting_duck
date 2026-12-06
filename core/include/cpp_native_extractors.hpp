@@ -497,6 +497,17 @@ private:
 		// This happens when extracting from standalone declarations like:
 		//   void foo();  -- declaration node contains: type + function_declarator
 		if (strcmp(node_type, "function_declarator") == 0) {
+			// #342. `int* f();` puts this row inside a pointer_declarator, so
+			// the type is a child of the pointer's parent, not of this row's.
+			TSNode levels_top = node;
+			string levels = ReturnTypeLevelsAbove(node, levels_top);
+			TSNode levels_parent = ts_node_parent(levels_top);
+			if (!levels.empty() && !ts_node_is_null(levels_parent) && !IsDeclaratorNode(levels_parent)) {
+				string base_type = ExtractReturnTypeFromParent(levels_parent, levels_top, content);
+				if (!base_type.empty()) {
+					return base_type + levels;
+				}
+			}
 			TSNode parent = ts_node_parent(node);
 			if (!ts_node_is_null(parent)) {
 				string parent_return_type = ExtractReturnTypeFromParent(parent, node, content);
@@ -513,6 +524,19 @@ private:
 
 		// Debug: Track what we find
 		string function_name;
+
+		// #342. The `*` and `&` of `int* f()` are in the declarator, not in the
+		// type node read below. They count only when the climb from the
+		// function's own declarator ends at this definition.
+		string levels;
+		TSNode own_declarator = FindFunctionDeclaratorNode(node);
+		if (!ts_node_is_null(own_declarator)) {
+			TSNode levels_top = own_declarator;
+			string climbed = ReturnTypeLevelsAbove(own_declarator, levels_top);
+			if (ts_node_eq(ts_node_parent(levels_top), node)) {
+				levels = climbed;
+			}
+		}
 
 		// First pass: find function name and look for explicit return type
 		for (uint32_t i = 0; i < child_count; i++) {
@@ -535,7 +559,7 @@ private:
 					string type_text = content.substr(start, end - start);
 					// Skip modifiers like "static", "const" that are not the actual return type
 					if (!IsModifierKeyword(type_text)) {
-						return type_text;
+						return type_text + levels;
 					}
 				}
 			}
@@ -543,6 +567,52 @@ private:
 
 		// If no explicit return type found, check if this is a constructor or destructor
 		return CheckConstructorDestructor(function_name);
+	}
+
+	// #342. The pointer and reference levels of a return type, read from the
+	// declarators that wrap a function's own function_declarator:
+	//
+	//     int** f()      pointer_declarator(pointer_declarator(f()))   "**"
+	//     int*& f()      pointer_declarator(reference_declarator(f())) "*&"
+	//
+	// Climbs from `function_declarator` while the parent is a
+	// pointer_declarator or reference_declarator, and sets `top` to the last
+	// node reached. The levels are written outermost first, which is source
+	// order, with no space: `int *f()` and `int* f()` both give `int*`.
+	//
+	// The climb stops at anything else. In `int (*fp(int a))(char)` it stops
+	// at the parenthesized_declarator: that `*` belongs to the RETURNED
+	// function pointer (#324), so a caller checks what is above `top` before
+	// it uses the levels. Qualifiers on a level, `int* const f()`, are not kept.
+	static string ReturnTypeLevelsAbove(TSNode function_declarator, TSNode &top) {
+		string levels;
+		top = function_declarator;
+		for (uint32_t guard = 0; guard < 32; guard++) {
+			TSNode parent = ts_node_parent(top);
+			if (ts_node_is_null(parent)) {
+				break;
+			}
+			const char *parent_type = ts_node_type(parent);
+			if (strcmp(parent_type, "pointer_declarator") == 0) {
+				levels.insert(0, "*");
+			} else if (strcmp(parent_type, "reference_declarator") == 0) {
+				// The first child is the anonymous `&` or `&&` token.
+				TSNode token = ts_node_child(parent, 0);
+				levels.insert(0, ts_node_is_null(token) ? "&" : ts_node_type(token));
+			} else {
+				break;
+			}
+			top = parent;
+		}
+		return levels;
+	}
+
+	// A declarator node: the climb above stopped INSIDE a declarator chain,
+	// not at the declaration that holds the type.
+	static bool IsDeclaratorNode(TSNode node) {
+		const char *node_type = ts_node_type(node);
+		size_t len = strlen(node_type);
+		return len >= 11 && strcmp(node_type + len - 11, "_declarator") == 0;
 	}
 
 	// Check if a node type represents a type construct

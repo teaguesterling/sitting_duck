@@ -1,0 +1,45 @@
+# name: test/sql/bugs/issue_356_swift_parameter_local_name.test
+# description: a Swift parameter row is named after its local name, not its argument label (#356)
+# group: [bugs]
+
+# WHY THIS FILE EXISTS
+#
+# tree-sitter-swift's `parameter` has three fields: `external_name` (the
+# argument label a caller writes), `name` (the local name the body binds) and
+# `type`. FIND_IDENTIFIER took the first simple_identifier child, which is the
+# label whenever one is written. So `func move(by amount: Int)` gave a
+# parameter row named `by`.
+#
+# The name role was already right (PR #354: only the `name` field carries the
+# definition role). This file pins the wrapper row's `name` column, which is
+# what ast_definitions() lists.
+
+require sitting_duck
+
+# The label `by`, the suppressed label `_`, and no label at all.
+query T
+SELECT name FROM parse_ast('func move(by amount: Int, _ x: Int, y: Int){}', 'swift')
+WHERE type = 'parameter'
+ORDER BY node_id;
+----
+amount
+x
+y
+
+# The local name is the one the body reads. A label that happens to equal a
+# local name elsewhere must not win: `from` is the label, `to` the local.
+query T
+SELECT name FROM parse_ast('func f(from to: Int) { print(to) }', 'swift')
+WHERE type = 'parameter';
+----
+to
+
+# The definition row and the binding leaf now agree, so the labelled
+# parameter is one definition, not two (the issue's double-row symptom).
+query T
+SELECT name FROM parse_ast('func move(by amount: Int){}', 'swift')
+WHERE is_name_definition(flags) AND type IN ('parameter', 'simple_identifier')
+ORDER BY node_id;
+----
+amount
+amount

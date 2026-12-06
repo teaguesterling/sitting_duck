@@ -354,6 +354,8 @@ jobs:
         run: python3 -I scripts/verify_macro_boundary.py
       - name: Verify the macro manifest drives the generator
         run: python3 -I scripts/test_embed_manifest.py
+      - name: Verify every language resolves to a real declaration table (#347)
+        run: python3 -I scripts/test_resolve_config_source.py
 
   # The taxonomy tables — the semantic_type codes and names, the node flag byte,
   # and the name/native extraction strategy enums — are generated from

@@ -1,0 +1,60 @@
+# name: test/sql/parse_ast_hierarchical.test
+# description: #203. parse_ast_hierarchical(code, language) returns the same nodes as
+#   parse_ast(code, language), regrouped into source / structure / context STRUCTs.
+#   A row or field that one gives and the other does not is a defect in one of them.
+# group: [sql]
+
+require sitting_duck
+
+statement ok
+CREATE MACRO code() AS 'class A:
+    def add(self, a, b=1):
+        return a + b
+';
+
+# The STRUCT columns, by name. A rename here breaks every caller that unpacks them.
+query TT
+SELECT column_name, column_type LIKE 'STRUCT(%' FROM (DESCRIBE SELECT * FROM parse_ast_hierarchical(code(), 'python'));
+----
+node_id	false
+type	false
+source	true
+structure	true
+context	true
+peek	false
+
+statement ok
+CREATE TABLE h AS
+SELECT node_id, type, source.start_line AS start_line, source.end_line AS end_line,
+       structure.parent_id AS parent_id, structure.depth AS depth,
+       structure.sibling_index AS sibling_index, structure.children_count AS children_count,
+       structure.descendant_count AS descendant_count,
+       nullif(context.name, '') AS name, context.semantic_type::UTINYINT AS semantic_type,
+       context.flags AS flags, peek
+FROM parse_ast_hierarchical(code(), 'python');
+
+# parse_ast gives '' and parse_ast_hierarchical gives NULL for a node without a name.
+# Both are read as "no name" here; this test does not choose between them.
+statement ok
+CREATE TABLE f AS
+SELECT node_id, type, start_line, end_line, parent_id, depth, sibling_index,
+       children_count, descendant_count, nullif(name, '') AS name,
+       semantic_type::UTINYINT AS semantic_type, flags, peek
+FROM parse_ast(code(), 'python');
+
+# Same row count, and no row in either that the other lacks.
+query III
+SELECT (SELECT count(*) FROM h),
+       (SELECT count(*) FROM (SELECT * FROM h EXCEPT ALL SELECT * FROM f)),
+       (SELECT count(*) FROM (SELECT * FROM f EXCEPT ALL SELECT * FROM h));
+----
+28	0	0
+
+# The tree in the structure STRUCT is whole: the root's descendant_count covers every
+# other row, and the method is named in context.
+query IT
+SELECT structure.descendant_count, (SELECT context.name FROM parse_ast_hierarchical(code(), 'python')
+                                    WHERE type = 'function_definition')
+FROM parse_ast_hierarchical(code(), 'python') WHERE structure.parent_id IS NULL;
+----
+27	add

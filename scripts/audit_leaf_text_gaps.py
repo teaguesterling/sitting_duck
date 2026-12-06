@@ -104,21 +104,47 @@ def language_dir(language: str) -> Path:
     return LANGUAGES_DIR / language
 
 
+# Languages whose adapter takes ANOTHER language's declaration table at run
+# time, and declares none of its own (#347). Named explicitly rather than
+# inferred: an adapter with no entries is otherwise indistinguishable from a
+# table that is missing.
+#   tsx  languages/tsx/tsx_adapter.cpp: "Everything but the grammar is
+#        TypeScript's: node configs, names and native extraction."
+INHERITED_TABLES = {"tsx": "typescript"}
+
+
 def resolve_config_source(language: str) -> Path | None:
     """Locate the DEF_TYPE table for a language.
 
-    Most languages keep it in ``languages/<lang>/<lang>_types.def``, but ``sql``
-    and ``duckdb`` declare their tables inline in the adapter translation unit
-    instead. Both spellings use the same DEF_TYPE macro, so the same parser
-    reads either.
+    Three conventions:
+
+    1. ``languages/<lang>/<lang>_types.def`` -- most languages.
+    2. Inline DEF_TYPE entries in ``languages/<lang>/<lang>_adapter.cpp`` --
+       ``sql`` and ``duckdb``. Same macro, so the same parser reads either.
+    3. Another language's table, taken at run time -- see INHERITED_TABLES.
+
+    An adapter file with no DEF_TYPE entry is not a table, and resolves to None
+    (#347). Before that, tsx resolved to its empty adapter, and every audit
+    reported it as a language with zero declarations instead of as unresolved.
     """
     def_path = language_dir(language) / f"{language}_types.def"
     if def_path.exists():
         return def_path
+    if language in INHERITED_TABLES:
+        return resolve_config_source(INHERITED_TABLES[language])
     adapter_path = language_dir(language) / f"{language}_adapter.cpp"
-    if adapter_path.exists():
+    if adapter_path.exists() and _has_def_type_entry(adapter_path):
         return adapter_path
     return None
+
+
+def _has_def_type_entry(path: Path) -> bool:
+    """True if path holds at least one DEF_TYPE entry with a quoted raw_type.
+
+    An adapter that only #defines the macro (`DEF_TYPE(raw_type, ...)`) to
+    #include a .def holds no entry of its own, so the quote is required.
+    """
+    return any(arglist.lstrip().startswith('"') for arglist in iter_macro_arglists(preprocess_def(path)))
 
 
 def iter_definition_tables():

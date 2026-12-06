@@ -795,13 +795,18 @@ arguments	ORGANIZATION_LIST
 # ACCESS REFINEMENTS
 # =============================================================================
 
-# Test: Selector should be COMPUTATION_ACCESS
+# Test: a member or index selector is COMPUTATION_ACCESS. #250: a selector that
+# holds an argument_part is the call, COMPUTATION_CALL. The first selector in
+# sample.dart (line 18, `(map['x'] ?? 0, ...)`) is that call, so it is pinned as
+# the call; the next one (`['x']`) is the access.
 query IT
 SELECT type, semantic_type_to_string(semantic_type) as sem_type
 FROM read_ast('test/data/dart/sample.dart')
 WHERE type = 'selector'
-LIMIT 1;
+ORDER BY node_id
+LIMIT 2;
 ----
+selector	COMPUTATION_CALL
 selector	COMPUTATION_ACCESS
 
 # Test: Cascade section should be COMPUTATION_ACCESS
