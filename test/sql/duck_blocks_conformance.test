@@ -6,7 +6,7 @@
 # Runs the duck_block_utils conformance validator over real ast_to_blocks output,
 # so producer/spec drift is caught (tracker/bugs/014). The macros below are copied
 # VERBATIM from third_party/duck_block_utils/duck_block_conformance.sql
-# (SPEC_VERSION 1.4, upstream c978e07 = v4.2.0) — resync BOTH together when the
+# (SPEC_VERSION 1.6, upstream 5c0ffad = v4.3.0) — resync BOTH together when the
 # vendored copy is bumped. See third_party/duck_block_utils/PROVENANCE.md.
 #
 # v4.2.0 (upstream 332353b): duck_block_is_valid admits level 0 for the explicit
@@ -83,8 +83,10 @@ CREATE OR REPLACE MACRO duck_blocks_errors(blocks) AS TABLE (
     SELECT el.element_order, 'level',
            CASE WHEN el.level IS NULL
                 THEN 'level is NULL; every element carries an explicit depth, top level is 1'
-                ELSE 'level ' || el.level || ' is below 1; top level is 1' END
-      FROM e WHERE el.level IS NULL OR el.level < 1
+                ELSE 'level ' || el.level || ' is below 1; top level is 1, and level 0 is only the document '
+                     || 'root: a kind=' || chr(39) || 'block' || chr(39) || ' element_type=' || chr(39)
+                     || 'document' || chr(39) || ' element' END
+      FROM e WHERE el.level IS NULL OR (el.level < 1 AND NOT coalesce(el.level = 0 AND el.kind = 'block' AND el.element_type = 'document', false))
     UNION ALL
     SELECT el.element_order, 'level',
            'level jumps from ' || prev || ' to ' || lvl
