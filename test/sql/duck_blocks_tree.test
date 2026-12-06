@@ -738,7 +738,9 @@ SELECT count(*) FROM (
 # =============================================================================
 
 # md5 of every block of every file, for the default style and for 'source',
-# measured on the 131fe9f build. inlines defaults to 'none'.
+# measured on the 131fe9f build, then re-pinned after merging dev/v1.22.0: one row of
+# cpp/simple.cpp (line 44, `operator+=`) now ends `Calculator&` (#342, PR #424).
+# inlines defaults to 'none'.
 query II
 SELECT
     (SELECT md5(string_agg(file_path || '|' || element_order::VARCHAR || '|' || block::VARCHAR,
@@ -751,7 +753,7 @@ SELECT
                          'test/data/go/simple.go', 'test/data/python/macros/blocks_demo.py'],
                         style := 'source'));
 ----
-053232578b2eaa1c64bed0b5dee1001a	b20ee307b403bc2bfbe66e5530dd900d
+b8f6698b140a634d394716ec4c428d9a	c7c837b9ea36b4d9f32d1ba39ab7a6d4
 
 # =============================================================================
 # Honest failure (issue #89)
