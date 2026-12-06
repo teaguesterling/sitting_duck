@@ -133,10 +133,13 @@ template_method	NAME_IDENTIFIER	find_identifier	false
 # ---------------------------------------------------------------------------
 # #361. cpp_types.def declared the FUNCTION_WITH_PARAMS native strategy on
 # argument_list. Arguments are not parameters: a call's arguments reach SQL
-# through the call's FUNCTION_CALL extractor. The strategy always returned an
-# empty list there, so the declaration changed no output, but it told a
-# reader of the .def file that argument lists carry parameters, and a later
-# change to the strategy could start to fill `parameters` on call sites.
+# through the call's FUNCTION_CALL extractor. The strategy returned an empty
+# `parameters` list there, but it also set `signature_type` to the return
+# type it found, and on an argument list that is a qualified argument:
+# `f(LogicalType::VARCHAR)` gave signature_type `LogicalType::VARCHAR`.
+# Removing the strategy removes that junk value. Measured on the sitting_duck
+# core/ sources: 247 of 9240 argument_list rows change, all to NULL; the
+# fixtures under test/data/cpp have none, so only the source below shows it.
 # Now: NONE, as template_argument_list has.
 # ---------------------------------------------------------------------------
 
@@ -159,3 +162,18 @@ SELECT count(*) FILTER (WHERE len(parameters) > 0)
 FROM read_ast('test/data/cpp/*.cpp') WHERE type = 'argument_list';
 ----
 0
+
+# An argument list with a qualified argument has no signature_type. Before
+# #361 each of these three rows carried its argument as a "return type".
+statement ok
+CREATE TABLE qa AS SELECT * FROM parse_ast('void g() {
+  f(A::B);
+  f(LogicalType::VARCHAR);
+  h(1, ns::k);
+}', 'cpp');
+
+query II
+SELECT count(*), count(*) FILTER (WHERE signature_type IS NOT NULL)
+FROM qa WHERE type = 'argument_list';
+----
+3	0

@@ -103,8 +103,9 @@ DEF_TYPE("lambda_expression", DEFINITION_FUNCTION | SemanticRefinements::Functio
  * #158. Not a definition. In tree-sitter-cpp this node is a USE site of a
  * template, almost always a call's callee (`make_uniq<T>(...)`). A templated
  * definition is a function_definition under a template_declaration, and an
- * explicit specialization `template <> void foo<int>() {}` is named through
- * its declarator (declarator_walk.hpp). No flags: the identifier leaf under
+ * explicit specialization `template <> void foo<int>() {}` takes its name from
+ * the template_function's `name` field, through the template_function branch
+ * in CPPAdapter::ExtractCppCustomName (cpp_adapter.cpp). No flags: the identifier leaf under
  * it already carries NAME_REFERENCE, as under qualified_identifier.
  */
 DEF_TYPE("template_function", NAME_IDENTIFIER, FIND_IDENTIFIER, NONE, 0)
