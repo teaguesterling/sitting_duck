@@ -1,0 +1,89 @@
+# name: test/sql/bugs/issue_413_source_from_rows.test
+# description: Bug #413 - ast_to_blocks style 'source' cuts from the rows when they hold the full text (peek := 'full'), and does not open the file
+# group: [bugs]
+
+# Before the fix, style 'source' always re-read the file (ast_source_bytes), so it
+# failed on parse_ast rows (no file) and on a deleted file. Now, when the root
+# row carries the whole file text, the blocks are cut from it. Rows without it
+# (the default peek) still re-read the file and keep the #406 checks; those are
+# pinned in test/sql/duck_blocks_source.test (src_stale, src_same_lines,
+# src_same_lines_nobytes).
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# The same text, as a file and as a parse_ast literal.
+statement ok
+COPY (SELECT encode($$import os
+def f(x):
+    return x + 1
+class C:
+    def m(self):
+        return 2
+y = f(3)
+$$) AS b) TO '__TEST_DIR__/s413.py' (FORMAT blob);
+
+statement ok
+CREATE TABLE inline_rows AS
+SELECT * FROM parse_ast($$import os
+def f(x):
+    return x + 1
+class C:
+    def m(self):
+        return 2
+y = f(3)
+$$, 'python', peek := 'full');
+
+# 1. parse_ast rows (file_path '<inline>', no file) give 'source' blocks, equal
+#    in count and in text to the blocks cut from the same text read through read_ast.
+query II
+SELECT (SELECT count(*) FROM ast_to_blocks_from('inline_rows', style := 'source')
+        WHERE block.element_type <> 'metadata')
+     = (SELECT count(*) FROM ast_to_blocks('__TEST_DIR__/s413.py', style := 'source')
+        WHERE block.element_type <> 'metadata'),
+       (SELECT md5(string_agg(block.content, chr(1) ORDER BY element_order))
+        FROM ast_to_blocks_from('inline_rows', style := 'source')
+        WHERE block.element_type <> 'metadata')
+     = (SELECT md5(string_agg(block.content, chr(1) ORDER BY element_order))
+        FROM ast_to_blocks('__TEST_DIR__/s413.py', style := 'source')
+        WHERE block.element_type <> 'metadata');
+----
+true	true
+
+# The tiles are the file: the code blocks join back to the exact bytes.
+query I
+SELECT md5(string_agg(block.content, '' ORDER BY element_order))
+     = (SELECT md5(content) FROM read_text('__TEST_DIR__/s413.py'))
+FROM ast_to_blocks_from('inline_rows', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+# 2. A read_ast(peek := 'full') table whose file is gone still gives the blocks.
+statement ok
+CREATE TABLE gone_rows AS
+SELECT * REPLACE ('__TEST_DIR__/s413_gone.py' AS file_path)
+FROM read_ast('__TEST_DIR__/s413.py', peek := 'full');
+
+query II
+SELECT count(*) > 0,
+       md5(string_agg(block.content, '' ORDER BY element_order))
+     = (SELECT md5(content) FROM read_text('__TEST_DIR__/s413.py'))
+FROM ast_to_blocks_from('gone_rows', style := 'source')
+WHERE block.element_type = 'code';
+----
+true	true
+
+# 3. Rows without the full text (default peek) still re-read the file: with the
+#    file gone, they refuse, as before.
+statement ok
+CREATE TABLE gone_default AS
+SELECT * REPLACE ('__TEST_DIR__/s413_gone.py' AS file_path)
+FROM read_ast('__TEST_DIR__/s413.py');
+
+statement error
+SELECT * FROM ast_to_blocks_from('gone_default', style := 'source');
+----
+was not readable

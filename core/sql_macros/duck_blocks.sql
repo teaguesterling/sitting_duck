@@ -334,22 +334,49 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- below falls back to the line count alone.
         source_roots AS (
             SELECT file_path, any_value(end_line) AS root_end_line,
-                   any_value(end_byte)::BIGINT AS root_end_byte
+                   any_value(end_byte)::BIGINT AS root_end_byte,
+                   any_value(start_line) AS root_start_line,
+                   any_value(start_column) AS root_start_column,
+                   any_value(start_byte) AS root_start_byte,
+                   any_value(peek) AS root_peek
             FROM (SELECT * FROM ast WHERE depth = 0
                   UNION ALL BY NAME
-                  SELECT NULL::BIGINT AS end_byte WHERE false)
+                  SELECT NULL::BIGINT AS end_byte, NULL::BIGINT AS start_byte,
+                         NULL::BIGINT AS start_column WHERE false)
             GROUP BY file_path
+        ),
+        -- #413: the rows carry the whole file when the root's peek is it:
+        -- peek := 'full', the root starts at the first byte (the peek begins
+        -- at the root, so a file with leading blank lines or an indented first
+        -- line is not whole), and its line count (and byte size, when the
+        -- table has one) is the parse's. Then the blocks are cut from the rows
+        -- and the file is not opened. A smart peek is cut short, so it fails
+        -- this test and the file is re-read, with the checks below. Limit: a
+        -- table without start_column (not source := 'full') cannot show an
+        -- indent on the root's first line, which the peek then lacks.
+        source_rows_text AS (
+            SELECT file_path, root_peek
+            FROM source_roots
+            WHERE root_peek IS NOT NULL
+              AND root_start_line = 1
+              AND coalesce(root_start_column, 0) = 0
+              AND coalesce(root_start_byte, 0) = 0
+              AND len(string_split(root_peek, chr(10))) = root_end_line
+              AND (root_end_byte IS NULL OR octet_length(encode(root_peek)) = root_end_byte)
         ),
         source_files AS (
             -- cblob: the bytes as a BLOB, which inlines := 'tree' cuts by
             -- byte offset.
             SELECT file_path, cblob, decode(cblob) AS text, octet_length(cblob) AS n_bytes,
-                   root_end_line, root_end_byte
+                   root_end_line, root_end_byte, from_rows
             FROM (SELECT f.file_path,
-                         ast_source_bytes(f.file_path) AS cblob,
-                         r.root_end_line, r.root_end_byte
+                         CASE WHEN rt.file_path IS NOT NULL THEN encode(rt.root_peek)
+                              ELSE ast_source_bytes(f.file_path) END AS cblob,
+                         r.root_end_line, r.root_end_byte,
+                         rt.file_path IS NOT NULL AS from_rows
                   FROM files f
                   LEFT JOIN source_roots r ON r.file_path = f.file_path
+                  LEFT JOIN source_rows_text rt ON rt.file_path = f.file_path
                   WHERE style = 'source')
         ),
         -- Honest failure (#89): no tiles from a partial or stale table. Line
@@ -368,19 +395,19 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     ''' was not readable (parse_ast output has no file). '
                     'Parse from a file with read_ast.')
                 WHEN EXISTS (SELECT 1 FROM source_files
-                             WHERE len(string_split(text, chr(10))) <> root_end_line) THEN error(
+                             WHERE NOT from_rows AND len(string_split(text, chr(10))) <> root_end_line) THEN error(
                     'ast_to_blocks: ''' ||
                     (SELECT min(file_path) FROM source_files
-                     WHERE len(string_split(text, chr(10))) <> root_end_line) ||
+                     WHERE NOT from_rows AND len(string_split(text, chr(10))) <> root_end_line) ||
                     ''' does not have the line count of its parse: the file changed since it '
                     'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
                     'which parses and reads in one statement.')
                 -- #406: a change that keeps the line count. Checked only when
                 -- the parse recorded its byte size (source := 'full').
                 WHEN EXISTS (SELECT 1 FROM source_files
-                             WHERE n_bytes <> root_end_byte) THEN error(
+                             WHERE NOT from_rows AND n_bytes <> root_end_byte) THEN error(
                     'ast_to_blocks: ''' ||
-                    (SELECT min(file_path) FROM source_files WHERE n_bytes <> root_end_byte) ||
+                    (SELECT min(file_path) FROM source_files WHERE NOT from_rows AND n_bytes <> root_end_byte) ||
                     ''' does not have the byte size of its parse: the file changed since it '
                     'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
                     'which parses and reads in one statement.')
