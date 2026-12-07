@@ -1,0 +1,82 @@
+# name: test/sql/bugs/issue_427_explicit_language_any_suffix.test
+# description: Issue #427 - read_ast with an explicit language must keep an explicitly named file whose suffix names no language
+# group: [bugs]
+
+# Rule pinned here:
+#   - A named file (not a glob match, not a directory expansion) given with an
+#     explicit language is parsed when its suffix is missing or names no known
+#     language. noext_py and noext_js are such files.
+#   - A named file whose suffix names a DIFFERENT known language is still
+#     refused (test/sql/core/error_handling.test and macro_from_parity_* pin this).
+#   - A glob or directory expansion with a language still filters by suffix, so
+#     it never starts to parse unrelated files.
+#   - With no language, a file without a suffix still gives "Could not detect language".
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# Python: same row count as the .py twin
+query I
+SELECT (SELECT count(*) FROM read_ast('test/data/no_suffix/noext_py', 'python'))
+     = (SELECT count(*) FROM read_ast('test/data/no_suffix/twin_py.py', 'python'));
+----
+true
+
+query I
+SELECT (SELECT count(*) FROM read_ast('test/data/no_suffix/noext_py', 'python')) > 10;
+----
+true
+
+# Python: same rows (hash skips node 0, the module node, whose name is the file path)
+query I
+SELECT (SELECT hash(list(row(type, name, start_line, end_line) ORDER BY node_id))
+        FROM read_ast('test/data/no_suffix/noext_py', 'python') WHERE node_id > 0)
+     = (SELECT hash(list(row(type, name, start_line, end_line) ORDER BY node_id))
+        FROM read_ast('test/data/no_suffix/twin_py.py', 'python') WHERE node_id > 0);
+----
+true
+
+# JavaScript: same row count as the .js twin
+query I
+SELECT (SELECT count(*) FROM read_ast('test/data/no_suffix/noext_js', 'javascript'))
+     = (SELECT count(*) FROM read_ast('test/data/no_suffix/twin_js.js', 'javascript'));
+----
+true
+
+query I
+SELECT (SELECT count(*) FROM read_ast('test/data/no_suffix/noext_js', 'javascript')) > 10;
+----
+true
+
+# A list of named files keeps the suffix-less one too
+query I
+SELECT count(DISTINCT file_path)
+FROM read_ast(['test/data/no_suffix/noext_py', 'test/data/no_suffix/twin_py.py'], 'python');
+----
+2
+
+# Glob plus language keeps filtering by suffix: only the .py twin matches
+query I
+SELECT count(DISTINCT file_path) FROM read_ast('test/data/no_suffix/*', 'python');
+----
+1
+
+# Directory plus language keeps filtering by suffix
+query I
+SELECT count(DISTINCT file_path) FROM read_ast('test/data/no_suffix', 'python');
+----
+1
+
+# No language: a file without a suffix is still undetectable
+statement error
+SELECT * FROM read_ast('test/data/no_suffix/noext_py');
+----
+Could not detect language
+
+# A suffix that names another known language is still refused
+statement error
+SELECT * FROM read_ast('test/data/no_suffix/twin_py.py', 'javascript');
+----
+read_ast needs at least one file to read
