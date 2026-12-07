@@ -198,4 +198,4 @@ Include:
 
 ## License
 
-Contributions are licensed under the MIT License.
+Contributions are licensed under the Apache License 2.0, the same license as the project. See the [LICENSE](https://github.com/teaguesterling/sitting_duck/blob/main/LICENSE) file.
