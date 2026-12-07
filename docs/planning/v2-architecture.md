@@ -279,17 +279,43 @@ during exactly the phase when the interface churns most.
   suite has duck_hunt/duck_tails for that. Grammar-language modules are in scope
   because they serve the on-demand pipeline.
 
-## Open questions
+## Open questions — settled 2026-12-07
 
-1. Pack payload mechanics: statically embed the grammar in the pack extension
-   (works everywhere, no dlopen) vs carry a `.so` asset through
-   `register_language` (simpler, native-only). Decide at the M3 flagship pack.
-2. Does `ast_match` (pattern matching) sit in duckling or proper? It is
-   language-agnostic at engine level but analysis-flavored; default: proper,
-   revisit if duckling users ask for it.
-3. Conformance capability declarations: how a module states "I don't populate
-   signatures" (e.g. bash) so the kit tests what's claimed rather than a fixed
-   bar — needs a small capability manifest in `module.cmake` or the `.def`.
-4. Whether `sitting_duck_languages` needs any CI beyond conformance-on-pinned-
-   duckling (proposal: no — recipes are exercised by proper's matrix and the
-   flagship pack).
+All four questions have a decision. Two were already settled by work on main;
+Teague decided the other two (Q1 and Q4) on 2026-12-07.
+
+1. **Pack payload mechanics — statically embed.** A pack extension statically
+   embeds its grammar and its type, name and flag config. It carries no
+   `adapter.cpp`, so it uses only layers 1 and 2 of the module ABI, as
+   `docs/reference/module-abi.md` already says for the pack door. Principle:
+   native semantics travel only by compilation into a composition. A language
+   that needs parameters, signatures or modifiers ships in proper, or in a
+   user's own duckling build, not as a pack. This narrows "Language module
+   anatomy": full native semantics come from compilation, not from a pack.
+   Carrying a `.so` through `register_language` was rejected, because each
+   user would have to enable `sitting_duck_enable_runtime_grammars` and set
+   `allowed_directories`, which defeats `INSTALL`. Still to verify at the M3
+   flagship pack: how a pack extension reaches duckling's registry across the
+   extension boundary. A CPP pack also loads only in the exact DuckDB version
+   it was built for (`tracker/features/053`).
+2. **`ast_match` placement — proper.** Settled by M2 stage 3, the macro split
+   (`691de8b`, `tracker/features/057`). `ast_match` is an add-on. It stays,
+   because it is the only surface that binds named captures. Its
+   `language := 'python'` default is a known wart.
+3. **Conformance capability declarations — no separate manifest.** Settled in
+   practice by the conformance kit. The declaration tables are the manifest:
+   the kit reads `ast_type_map()` (`name_strategy`, and `native_strategy`
+   since 2026-11-04), falls back to a `.def` scan in-tree, and accepts
+   `--force-capability` for out-of-tree modules, marked `*`. A capability that
+   a module does not declare is reported `n/a`, not failed. Two gaps remain
+   and do not block the split: `ast_supported_languages()` does not return a
+   module's capability set in one query, and the `duckdb` adapter has no
+   declaration source (5 UNDECL rows).
+4. **CI for `sitting_duck_languages` — conformance only, but required.** The
+   languages repo runs conformance against the pinned duckling and nothing
+   else. It is a required check: per PR for each changed `languages/<lang>/`,
+   and in full nightly. Principle: a module either passes conformance or it is
+   not a module, so the gate lives where modules change. Evidence: when
+   nothing ran the kit, it sat at `FAIL=2` with nobody noticing until
+   2026-11-18 (`tracker/features/044`). Proper's matrix sees a break only at
+   the next submodule bump, far from its cause.
