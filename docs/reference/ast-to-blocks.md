@@ -130,12 +130,18 @@ WHERE block.element_type = 'code';
 
 ### Limits of `'source'`
 
-- **It reads the file again.** The bytes come from `ast_source_bytes(file_path)`,
-  not from `peek`. The file must be on disk at `file_path` when the macro runs.
-- **`parse_ast` output is refused.** It has no file to read. The error is
+- **The rows are used when they hold the exact file.** That needs
+  `peek := 'full'` and `source := 'full'`, and a first node at byte 0.
+  `ast_to_blocks` parses with both. Then no file is opened, so `parse_ast`
+  output and a deleted file work.
+- **Otherwise it reads the file again** with `ast_source_bytes(file_path)`.
+  This includes every table without both options, and a file that starts with
+  blank lines or an indent (the root's `peek` does not hold them). `parse_ast`
+  output has no file, so there the error is
   `style 'source' re-reads the file, and '<inline>' was not readable (parse_ast
   output has no file). Parse from a file with read_ast.`
-- **A changed file is refused.** If the file's line count is not the parse's
+- **A changed file is refused when it is re-read.** Rows that hold the exact
+  file give the parsed text and do not look at the file. If the file's line count is not the parse's
   line count, the error says `the file changed since it was parsed`. Parse the
   file again.
 - **The byte size is checked too, when the parse has it.** `ast_to_blocks`
@@ -269,8 +275,8 @@ LIMIT 8;
   Without them the error says `needs byte offsets`.
 - **The table must be a whole tree.** A filtered table is an error, because the
   missing rows would go into the gaps without notice.
-- **The limits of `'source'` apply:** it reads the file again, and it refuses
-  `parse_ast` output, a changed file, and a file that is not UTF-8.
+- **The limits of `'source'` apply:** the text comes from the rows or the file
+  in the same way, and a changed file or one that is not UTF-8 is refused.
 - **It is large.** `sample_app.py` (4155 bytes) gives 1568 elements, and
   `simple.cpp` gives 681.
 - **Rendering needs duck_block_utils with spec 1.6.** Its ANSI renderer

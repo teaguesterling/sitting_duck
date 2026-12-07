@@ -7245,15 +7245,17 @@ CREATE OR REPLACE MACRO ast_find_references(
 --                  closing line are tiles of their own. A comment or decorator
 --                  line above a definition is outside the definition's lines,
 --                  so it ends the tile above rather than starting the next.
---   The bytes come from ast_source_bytes(file_path), not peek. The tiles are
---   cut by line numbers only, so any read_ast table works (no source := 'full'
---   needed), but it must hold each file's root row, and the file must still
---   have the parse's line count; otherwise the macro errors (#89). A table
---   parsed with source := 'full' (ast_to_blocks always does) is also checked
---   by byte size (#406). Two
---   definitions that share a line cannot be split by a whole-line cut: the
---   line goes to the later one. Not served: parse_ast output (no file to
---   re-read) and non-UTF-8 files (decode() errors).
+--   The bytes come from the rows when they hold the exact file (peek := 'full'
+--   and source := 'full', root at byte 0; ast_to_blocks always parses so), and
+--   then no file is opened. Otherwise they come from
+--   ast_source_bytes(file_path), and the file must still have the parse's line
+--   count, or the macro errors (#89); a table with byte columns is also checked
+--   by byte size (#406). The tiles are cut by line numbers only, so any
+--   read_ast table works while its file is there, but it must hold each file's
+--   root row. Two definitions that share a line cannot be split by a
+--   whole-line cut: the line goes to the later one. Not served: rows that
+--   neither hold the exact text nor name a readable file (parse_ast output
+--   without both options) and non-UTF-8 files.
 --
 -- Mapping (style := 'source', inlines := 'tree'; design D2-D4, 2026-12-03):
 --   file        -> the same metadata block, then ONE code block (level 1,
@@ -7284,8 +7286,8 @@ CREATE OR REPLACE MACRO ast_find_references(
 --                  "Binds" is local to the binding's subtree: `x = 2; x = 3`
 --                  gives two name.definition leaves, which is right.
 --   Needs byte offsets (read_ast(..., source := 'full')) and an unfiltered
---   table; ast_to_blocks parses so. Not served, as for 'source': parse_ast
---   output and non-UTF-8 files.
+--   table; ast_to_blocks parses so. The bytes come as for 'source' (#413), with
+--   the same limits.
 --
 -- Body content (outline, flat) is the definition's WHOLE source lines start_line..end_line,
 -- cut from the file's root-node text when the table holds the root row
@@ -7301,7 +7303,8 @@ CREATE OR REPLACE MACRO ast_find_references(
 -- only ('full' adds start_column/end_column/start_byte/end_byte). Exact
 -- source is available by slicing the file with those byte offsets, which is
 -- what ast_unparse_exact / ast_unparse_exact_from do; style 'source' uses
--- that route through ast_source_bytes. Outline and flat still cut from peek.
+-- that route through ast_source_bytes unless the rows hold the exact file
+-- (#413). Outline and flat still cut from peek.
 -- Consequences:
 --   * ast_to_blocks parses internally with peek := 'full'.
 --   * ast_to_blocks_from requires the table to carry peek text when bodies
@@ -7312,8 +7315,8 @@ CREATE OR REPLACE MACRO ast_find_references(
 --     truncates long definitions, and truncated-vs-full peek is not
 --     detectable per row — parse with peek := 'full' for complete bodies.
 --     (Exact source per node: ast_unparse_exact*, or source := 'full'
---     byte offsets.) Style 'source' does not read peek, so none of this
---     applies to it.
+--     byte offsets.) Style 'source' takes the root's peek only when it is the
+--     exact file, so none of this applies to it.
 
 -- =============================================================================
 -- ast_to_blocks_from: the converter engine, operates on a pre-parsed AST
@@ -7398,12 +7401,12 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 a.parameters,
                 CASE
                     WHEN is_function_definition(a.semantic_type) THEN 'function'
-                    WHEN is_class_definition(a.semantic_type) THEN 'class'
-                    WHEN is_variable_definition(a.semantic_type) THEN 'variable'
-                    WHEN is_module_definition(a.semantic_type) THEN 'module'
 
 )SQLMACRO"
         R"SQLMACRO(
+                    WHEN is_class_definition(a.semantic_type) THEN 'class'
+                    WHEN is_variable_definition(a.semantic_type) THEN 'variable'
+                    WHEN is_module_definition(a.semantic_type) THEN 'module'
                     WHEN is_type_definition(a.semantic_type) THEN 'type'
                     ELSE 'other'
                 END AS definition_kind
@@ -7497,9 +7500,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- Style 'source': the whole file, tiled into whole-line code blocks.
         -- Every CTE below yields no rows for the other styles.
         -- ---------------------------------------------------------------------
-        -- The file's bytes, re-read with ast_source_bytes (the substrate the
-        -- byte-exact unparse uses; peek is presentation, never the source of
-        -- record). root_end_line is the parse's line count: tree-sitter's root
+        -- The file's bytes: from the rows when they carry them exactly (#413,
+        -- below), else re-read with ast_source_bytes (the substrate the
+        -- byte-exact unparse uses). root_end_line is the parse's line count: tree-sitter's root
         -- ends at EOF, so its end_line is the file's newline count + 1 (measured
         -- on an empty file, a no-trailing-newline file and simple.cpp).
         -- root_end_byte is the parse's byte size, for the same reason (#406).
@@ -7509,34 +7512,25 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         source_roots AS (
             SELECT file_path, any_value(end_line) AS root_end_line,
                    any_value(end_byte)::BIGINT AS root_end_byte,
-                   any_value(start_line) AS root_start_line,
-                   any_value(start_column) AS root_start_column,
-                   any_value(start_byte) AS root_start_byte,
+                   any_value(start_byte)::BIGINT AS root_start_byte,
                    any_value(peek) AS root_peek
             FROM (SELECT * FROM ast WHERE depth = 0
                   UNION ALL BY NAME
-                  SELECT NULL::BIGINT AS end_byte, NULL::BIGINT AS start_byte,
-                         NULL::BIGINT AS start_column WHERE false)
+                  SELECT NULL::BIGINT AS end_byte, NULL::BIGINT AS start_byte WHERE false)
             GROUP BY file_path
         ),
-        -- #413: the rows carry the whole file when the root's peek is it:
-        -- peek := 'full', the root starts at the first byte (the peek begins
-        -- at the root, so a file with leading blank lines or an indented first
-        -- line is not whole), and its line count (and byte size, when the
-        -- table has one) is the parse's. Then the blocks are cut from the rows
-        -- and the file is not opened. A smart peek is cut short, so it fails
-        -- this test and the file is re-read, with the checks below. Limit: a
-        -- table without start_column (not source := 'full') cannot show an
-        -- indent on the root's first line, which the peek then lacks.
+        -- #413: the rows carry the exact file when the root starts at byte 0
+        -- and its peek has the parse's byte size. That needs peek := 'full'
+        -- (a smart peek is cut short) AND source := 'full' (for the byte
+        -- columns). Then the blocks are cut from the rows and the file is not
+        -- opened. The peek starts at the root node, not at the file, so an
+        -- indented or blank-led file has start_byte > 0 and is re-read; without
+        -- byte columns that cannot be seen, so such a table is re-read too.
         source_rows_text AS (
             SELECT file_path, root_peek
             FROM source_roots
-            WHERE root_peek IS NOT NULL
-              AND root_start_line = 1
-              AND coalesce(root_start_column, 0) = 0
-              AND coalesce(root_start_byte, 0) = 0
-              AND len(string_split(root_peek, chr(10))) = root_end_line
-              AND (root_end_byte IS NULL OR octet_length(encode(root_peek)) = root_end_byte)
+            WHERE root_start_byte = 0
+              AND strlen(root_peek) = root_end_byte
         ),
         source_files AS (
             -- cblob: the bytes as a BLOB, which inlines := 'tree' cuts by
@@ -7635,15 +7629,15 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             SELECT file_path,
                    any_value(tile_owner) AS tile_owner,
                    min(line_no) AS start_line,
-
-)SQLMACRO"
-        R"SQLMACRO(
                    max(line_no) AS end_line,
                    string_agg(text, '' ORDER BY line_no) AS content
             FROM source_runs
             GROUP BY file_path, run_no
         ),
         -- ---------------------------------------------------------------------
+
+)SQLMACRO"
+        R"SQLMACRO(
         -- inlines := 'tree' (needs style 'source'): ONE code block per file,
         -- whose inline children are the whole AST. Every read_ast row is a
         -- 'span' at level depth + 2 (the code block is level 1); the bytes
@@ -7847,12 +7841,12 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                    map_from_entries(list_filter([
                        {'key': 'x-sd-type',           'value': n.type},
                        {'key': 'x-sd-semantic-type',  'value': n.semantic_type::UTINYINT::VARCHAR},
-
-)SQLMACRO"
-        R"SQLMACRO(
                        {'key': 'x-sd-flags',          'value': n.flags::VARCHAR},
                        {'key': 'x-sd-name',           'value': n.name},
                        {'key': 'x-sd-qualified-name', 'value': CASE WHEN len(n.qualified_name) > 0
+
+)SQLMACRO"
+        R"SQLMACRO(
                                                                THEN list_transform(n.qualified_name, lambda q: {
                                                                    'semantic_type': q.semantic_type::UTINYINT,
                                                                    'name': q.name, 'index': q.index})::VARCHAR END},

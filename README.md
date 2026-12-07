@@ -763,9 +763,10 @@ extraction config — `peek := 'smart'` input yields truncated bodies (not
 detectable per row), and an all-NULL peek column (`peek := 'none'`) raises an
 error with a re-parse hint. No extraction configuration retains per-node
 source text (`source :=` controls location columns only); exact-source
-extraction is planned v2 work. Style `'source'` does not use peek: it re-reads
-the file, so it refuses `parse_ast` output and a file that changed since the
-parse. See [the `ast_to_blocks` reference](docs/reference/ast-to-blocks.md)
+extraction is planned v2 work. Style `'source'` takes the text from the rows
+only when they hold the whole file (`peek := 'full'` and `source := 'full'`,
+first node at byte 0). Otherwise it re-reads the file, and refuses a file that
+is gone or that changed since the parse. See [the `ast_to_blocks` reference](docs/reference/ast-to-blocks.md)
 for the round-trip property and the limits.
 
 ## Limitations

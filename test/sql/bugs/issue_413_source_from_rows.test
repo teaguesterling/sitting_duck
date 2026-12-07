@@ -3,11 +3,11 @@
 # group: [bugs]
 
 # Before the fix, style 'source' always re-read the file (ast_source_bytes), so it
-# failed on parse_ast rows (no file) and on a deleted file. Now, when the root
-# row carries the whole file text, the blocks are cut from it. Rows without it
-# (the default peek) still re-read the file and keep the #406 checks; those are
-# pinned in test/sql/duck_blocks_source.test (src_stale, src_same_lines,
-# src_same_lines_nobytes).
+# failed on parse_ast rows (no file) and on a deleted file. Now, when the rows
+# carry the exact text (peek := 'full' AND source := 'full', root at byte 0),
+# the blocks are cut from it. Every other table re-reads the file and keeps the
+# #406 checks; those are pinned in test/sql/duck_blocks_source.test (src_stale,
+# src_same_lines, src_same_lines_nobytes).
 
 require sitting_duck
 
@@ -34,7 +34,7 @@ class C:
     def m(self):
         return 2
 y = f(3)
-$$, 'python', peek := 'full');
+$$, 'python', peek := 'full', source := 'full');
 
 # 1. parse_ast rows (file_path '<inline>', no file) give 'source' blocks, equal
 #    in count and in text to the blocks cut from the same text read through read_ast.
@@ -61,11 +61,11 @@ WHERE block.element_type = 'code';
 ----
 true
 
-# 2. A read_ast(peek := 'full') table whose file is gone still gives the blocks.
+# 2. A read_ast(peek := 'full', source := 'full') table whose file is gone still gives the blocks.
 statement ok
 CREATE TABLE gone_rows AS
 SELECT * REPLACE ('__TEST_DIR__/s413_gone.py' AS file_path)
-FROM read_ast('__TEST_DIR__/s413.py', peek := 'full');
+FROM read_ast('__TEST_DIR__/s413.py', peek := 'full', source := 'full');
 
 query II
 SELECT count(*) > 0,
@@ -85,5 +85,52 @@ FROM read_ast('__TEST_DIR__/s413.py');
 
 statement error
 SELECT * FROM ast_to_blocks_from('gone_default', style := 'source');
+----
+was not readable
+
+# 4. parse_ast rows WITHOUT source := 'full' cannot show where the peek starts.
+#    They get the re-read error, not text that may be wrong.
+statement ok
+CREATE TABLE inline_nobytes AS
+SELECT * FROM parse_ast('x = 1', 'python', peek := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('inline_nobytes', style := 'source');
+----
+was not readable
+
+# 5. An indented first line. The root's peek starts at the root node, so it
+#    lacks the indent: these rows do not hold the file, and the file is re-read.
+statement ok
+COPY (SELECT encode('  int x;' || chr(10)) AS b) TO '__TEST_DIR__/s413_ind.c' (FORMAT blob);
+
+statement ok
+CREATE TABLE ind_default AS SELECT * FROM read_ast('__TEST_DIR__/s413_ind.c');
+
+statement ok
+CREATE TABLE ind_full AS
+SELECT * FROM read_ast('__TEST_DIR__/s413_ind.c', peek := 'full', source := 'full');
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = '  int x;' || chr(10)
+FROM ast_to_blocks_from('ind_default', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = '  int x;' || chr(10)
+FROM ast_to_blocks_from('ind_full', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+# With no file to read, the indented rows refuse rather than drop the indent.
+statement ok
+CREATE TABLE ind_gone AS
+SELECT * REPLACE ('__TEST_DIR__/s413_ind_gone.c' AS file_path) FROM ind_full;
+
+statement error
+SELECT * FROM ast_to_blocks_from('ind_gone', style := 'source');
 ----
 was not readable
