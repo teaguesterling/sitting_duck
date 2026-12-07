@@ -130,18 +130,17 @@ WHERE block.element_type = 'code';
 
 ### Limits of `'source'`
 
-- **The rows are used when they hold the exact file.** That needs
-  `peek := 'full'` and `source := 'full'`, and a first node at byte 0.
-  `ast_to_blocks` parses with both. Then no file is opened, so `parse_ast`
-  output and a deleted file work.
-- **Otherwise it reads the file again** with `ast_source_bytes(file_path)`.
-  This includes every table without both options, and a file that starts with
-  blank lines or an indent (the root's `peek` does not hold them). `parse_ast`
-  output has no file, so there the error is
-  `style 'source' re-reads the file, and '<inline>' was not readable (parse_ast
-  output has no file). Parse from a file with read_ast.`
-- **A changed file is refused when it is re-read.** Rows that hold the exact
-  file give the parsed text and do not look at the file. If the file's line count is not the parse's
+- **A readable file is read again** with `ast_source_bytes(file_path)`. The
+  text in the rows is not used.
+- **`parse_ast` output has no file, so the rows give the text.** Use
+  `parse_ast(text, language, peek := 'full', source := 'full')`. Without both
+  options, or when the text starts with blank space or a newline, the error says
+  `the rows do not hold the whole text`.
+- **A `read_ast` table whose file is gone is an error** (`was not readable`),
+  with any options. See [#448](https://github.com/teaguesterling/sitting_duck/issues/448).
+- **One parse for each `file_path`.** All `parse_ast` results are `<inline>`, so
+  a table with two of them is an error (`more than one root row`).
+- **A changed file is refused.** If the file's line count is not the parse's
   line count, the error says `the file changed since it was parsed`. Parse the
   file again.
 - **The byte size is checked too, when the parse has it.** `ast_to_blocks`
@@ -275,8 +274,9 @@ LIMIT 8;
   Without them the error says `needs byte offsets`.
 - **The table must be a whole tree.** A filtered table is an error, because the
   missing rows would go into the gaps without notice.
-- **The limits of `'source'` apply:** the text comes from the rows or the file
-  in the same way, and a changed file or one that is not UTF-8 is refused.
+- **The limits of `'source'` apply:** the text comes from the file, or from
+  `parse_ast` rows, in the same way, and a changed file or one that is not UTF-8
+  is refused.
 - **It is large.** `sample_app.py` (4155 bytes) gives 1568 elements, and
   `simple.cpp` gives 681.
 - **Rendering needs duck_block_utils with spec 1.6.** Its ANSI renderer
