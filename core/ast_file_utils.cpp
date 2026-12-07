@@ -186,10 +186,17 @@ vector<string> ASTFileUtils::ProcessSinglePath(ClientContext &context, const str
 	auto &fs = FileSystem::GetFileSystem(context);
 	vector<string> result;
 
+	// A file named directly (not a glob match) with an explicit language: keep it when its suffix is
+	// supported, or when the suffix names no known language (none, or unrecognized). A suffix that
+	// belongs to another language still excludes it. Issue #427.
+	auto IsNamedFileWanted = [&](const string &named, const vector<string> &exts) {
+		return IsFileExtensionSupported(named, exts) || DetectLanguageFromPath(named) == "auto";
+	};
+
 	// URI paths (e.g., "git://file.py@HEAD") are passed through directly
 	// to let DuckDB's virtual filesystem handle them without local fs checks
 	if (HasURIScheme(path)) {
-		if (supported_extensions.empty() || IsFileExtensionSupported(path, supported_extensions)) {
+		if (supported_extensions.empty() || IsNamedFileWanted(path, supported_extensions)) {
 			result.push_back(path);
 		}
 		return result;
@@ -197,8 +204,8 @@ vector<string> ASTFileUtils::ProcessSinglePath(ClientContext &context, const str
 
 	// Single file
 	if (fs.FileExists(path)) {
-		// Check if file extension is supported
-		if (supported_extensions.empty() || IsFileExtensionSupported(path, supported_extensions)) {
+		// An explicitly named file is kept unless its suffix names a different language (#427)
+		if (supported_extensions.empty() || IsNamedFileWanted(path, supported_extensions)) {
 			result.push_back(path);
 		}
 		// Single directory
