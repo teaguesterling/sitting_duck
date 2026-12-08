@@ -69,6 +69,77 @@ layers:
     registered_through: LanguageAdapterRegistry::RegisterLanguageFactory
     stability: adding a pure virtual is a MAJOR bump; adding a defaulted virtual is MINOR
 
+# PROPOSED, NOT IMPLEMENTED. The pack handshake: how a pack extension carries
+# full native extraction (layer 3) across an extension boundary. RFC #93 Q1
+# decided this on 2026-12-07; tracker 061 tested it on 2026-12-08 in a scratch
+# build, not on main. Nothing below exists in the sources yet, and no gate reads
+# this key. When it is implemented, `version` becomes 1.1.0: the handshake is an
+# OPTIONAL second path, so a pack that uses only layers 1 + 2 is unchanged.
+#
+# PRINCIPLE. The handshake is C. The payload may be C++ only when both sides
+# prove they were built against the same layer 3. Layer 1's rule ("no C++ type
+# crosses") still holds for everything up to the proof.
+pack_handshake:
+  status: proposed
+  target_version: 1.1.0
+
+  # How the pack finds the host. NOT a dynamic symbol: a distributed C++
+  # loadable is built with DuckDB linked in, hidden visibility and
+  # --exclude-libs, and DuckDB dlopens it RTLD_LOCAL. So the host's registry
+  # singleton is invisible to the pack by name, and that is the correct
+  # isolation. The meeting point is DuckDB itself.
+  host_table:
+    type: sd_pack_host_v1      # C struct: abi_version, layer3_fingerprint, register_module()
+    stored_in: DatabaseInstance ObjectCache
+    key: "sitting_duck.pack_host.v1"
+    # GetEstimatedCacheMemory() returns an invalid optional_idx, which puts the
+    # entry in DuckDB's non-evictable map (duckdb object_cache.hpp). Tested:
+    # it survived a 32 MB memory_limit that evicted an ordinary 16 MiB entry.
+    eviction: never
+    installed_by: sitting_duck's extension Load
+
+  # The pack pushes; the host never searches. The pack's own DuckDB init
+  # function looks up the host table and calls register_module() with this.
+  descriptor:
+    type: sd_pack_module_v1
+    returned_by: "const sd_pack_module_v1 *sitting_duck_module_v1(void)"
+    fields:
+      - {name: abi_version, type: uint32_t, note: "1"}
+      - {name: layer3_fingerprint, type: "const char *"}
+      - {name: language, type: "const char *", note: "canonical name"}
+      - {name: create_adapter, type: "void *(*)(void)", payload: "LanguageAdapter *"}
+      - {name: destroy_adapter, type: "void (*)(void *)", note: "the host frees through this, never with its own delete"}
+      - {name: parse_with_config, type: "void *", payload: "ASTResult (*)(const string &, const string &, const string &, const ExtractionConfig &)"}
+    # parse_with_config is required, not a convenience. read_ast's main path
+    # calls the registry with an ExtractionConfig, and
+    # LanguageAdapter::GetParsingFunction carries only the older
+    # (peek_size, peek_mode) signature. Without this field a pack's native
+    # extraction would never see the caller's context level.
+
+  fingerprint:
+    # A short hash over everything that decides the C++ payload's layout.
+    inputs:
+      - every header under core/include (layer 3 and the types it passes)
+      - compiler id and version
+      - DuckDB version
+    match: exact
+    on_mismatch: refuse at LOAD; the error names both fingerprints and says to rebuild the pack
+    # Exact match means a pack is rebuilt and released for every engine
+    # release. That is the cost of a templated hot loop in the pack.
+    consequence: packs release in lockstep with the engine
+
+  registration:
+    collisions: refused against built-in names, aliases, runtime languages and other packs
+    hot_loop: the pack's own copy of ParseToASTResultTemplated<Adapter>, so no virtual call per node
+    lifetime: DuckDB never unloads an extension, so pack code lives for the process
+
+  # Open before this can leave `proposed`.
+  open:
+    - "Process vs database: the registry is one per process, the host table one per database. A second database in the same process (the Python case) would see its pack registration collide. Not tested."
+    - "WASM: not tested; the scratch environment had no emcc."
+    - "The legacy path (CreateAdapter + GetParsingFunction) is wired to packs but was not exercised on its own."
+    - "Windows: separate C runtimes are why destroy_adapter exists; the test ran on Linux only."
+
 # Native context extraction. This is the half of the source layer that is NOT on
 # the base class: a module declares it through template specializations, so a
 # missing one is not a compile error -- it silently selects the empty default.

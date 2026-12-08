@@ -153,10 +153,85 @@ Four doors reach one registry, `LanguageAdapterRegistry`:
 |---|---|---|
 | compiled-in | `module.cmake` composition, per-language since #92 | 2 + 3 |
 | runtime `.so` | `register_language()` (#80) | 1 + 2 |
-| pack extension | `INSTALL sitting_duck_<lang>` | 1 + 2 |
+| pack extension | `INSTALL sitting_duck_<lang>` | 1 + 2, or 1 + 2 + 3 through the pack handshake (proposed) |
 | WASM engine | opt-in engine module, v2.x | 1 + 2 |
 
-Only the compiled-in door uses layer 3.
+Only the compiled-in door uses layer 3 today. The pack handshake below would give
+the pack door layer 3 as well.
+
+## The pack handshake (proposed)
+
+**Not implemented.** RFC #93 decided on 2026-12-07 that a pack carries full
+native extraction, not only layers 1 and 2. This section is the contract that
+decision needs. It is in the spec under `pack_handshake`, with
+`status: proposed`, and no gate reads it yet. When it is implemented, the ABI
+becomes 1.1.0. The handshake is an optional second path, so a pack that uses
+only layers 1 and 2 does not change.
+
+**The handshake is C. The payload may be C++ only when both sides prove they
+were built against the same layer 3.** Layer 1's rule, that no C++ type
+crosses, holds for everything up to that proof.
+
+### How the pack finds the host
+
+Not by symbol. A distributed C++ loadable links DuckDB in, hides its symbols
+and is opened `RTLD_LOCAL`, so the host's registry is invisible to the pack by
+name. That isolation is correct, and the handshake does not work around it.
+
+The host leaves a C table, `sd_pack_host_v1`, in DuckDB's object cache under
+`sitting_duck.pack_host.v1`. The entry reports no size estimate, which puts it
+in DuckDB's non-evictable map, so memory pressure cannot remove it. The pack
+pushes. Its own init function looks up the table and calls
+`register_module()` with its descriptor:
+
+```c
+typedef struct sd_pack_module_v1 {
+    uint32_t    abi_version;          /* 1 */
+    const char *layer3_fingerprint;
+    const char *language;
+    void *(*create_adapter)(void);    /* returns LanguageAdapter*  */
+    void  (*destroy_adapter)(void *); /* the host frees through this */
+    void *parse_with_config;          /* ASTResult(*)(content, language, path, const ExtractionConfig&) */
+} sd_pack_module_v1;
+
+const sd_pack_module_v1 *sitting_duck_module_v1(void);
+```
+
+`parse_with_config` is required. `read_ast` calls the registry with an
+`ExtractionConfig`, and `GetParsingFunction` has only the older
+`(peek_size, peek_mode)` signature, so without it a pack would never see the
+caller's context level. The pack's parse function runs its own copy of
+`ParseToASTResultTemplated<Adapter>`, so the hot loop still makes no virtual
+call per node.
+
+### The fingerprint
+
+A short hash over every header in `core/include`, the compiler id and version,
+and the DuckDB version. The host accepts an exact match only. On a mismatch it
+refuses the pack at `LOAD`, and the error names both fingerprints.
+
+The cost is stated plainly: **a pack is rebuilt for every engine release.**
+That is the price of a templated hot loop that lives in the pack.
+
+### Evidence
+
+Tracker 061 tested this on 2026-12-08 in a scratch build (DuckDB v2.0, Linux,
+GCC). A Go pack and the built-in Go adapter read the same 132 files, 715,414
+rows, and matched in every column except `language`, in both `native` and
+`normalized` context. valgrind memcheck found no errors and no definite leaks.
+A pack built with another fingerprint was refused at `LOAD`. The host table
+survived a 32 MB `memory_limit` run that evicted an ordinary 16 MiB entry.
+
+### Open before it leaves "proposed"
+
+- **Process versus database.** The registry is one per process. The host table
+  is one per database. A second database in the same process, as in Python,
+  would collide when its pack registers. Not tested.
+- **WASM.** Not tested.
+- **The legacy path** (`CreateAdapter` and `GetParsingFunction`) is wired to
+  packs but was not exercised on its own.
+- **Windows.** Separate C runtimes are why `destroy_adapter` exists. The test
+  ran on Linux only.
 
 ## Conformance
 
