@@ -279,17 +279,64 @@ during exactly the phase when the interface churns most.
   suite has duck_hunt/duck_tails for that. Grammar-language modules are in scope
   because they serve the on-demand pipeline.
 
-## Open questions
+## Open questions — settled 2026-12-08
 
-1. Pack payload mechanics: statically embed the grammar in the pack extension
-   (works everywhere, no dlopen) vs carry a `.so` asset through
-   `register_language` (simpler, native-only). Decide at the M3 flagship pack.
-2. Does `ast_match` (pattern matching) sit in duckling or proper? It is
-   language-agnostic at engine level but analysis-flavored; default: proper,
-   revisit if duckling users ask for it.
-3. Conformance capability declarations: how a module states "I don't populate
-   signatures" (e.g. bash) so the kit tests what's claimed rather than a fixed
-   bar — needs a small capability manifest in `module.cmake` or the `.def`.
-4. Whether `sitting_duck_languages` needs any CI beyond conformance-on-pinned-
-   duckling (proposal: no — recipes are exercised by proper's matrix and the
-   flagship pack).
+All four questions have a decision. Two were already settled by work on main.
+Teague decided the other two in review of this section, outside #93: Q4 on
+2026-12-07, and Q1 on 2026-12-08. The spike for Q1's mechanism ran on
+2026-12-08 (`tracker/features/061`).
+
+1. **Pack payload mechanics — native extraction, through an adapter
+   factory.** Packs support native extraction as a first-class door, even if
+   the module ABI must change. This keeps the "no degraded tier" rule in
+   "Language module anatomy". Principle: the handshake is C; the payload can
+   be C++ only when both sides prove they were built against the same
+   contract. Sketch, confirmed by a two-extension spike (061):
+   - Each pack exports one C symbol, `sitting_duck_module_v1()`. It returns a
+     C struct: a descriptor version, a fingerprint of the layer-3 headers, the
+     language name, and C pointers that create and destroy the
+     `LanguageAdapter`. The registry wraps the create pointer as its
+     `AdapterFactory`, which is a `std::function` and cannot cross as is.
+   - The loaded composition (duckling or proper) gives its registry to the
+     pack as a C function table through DuckDB, not as a C++ singleton. Each
+     extension is its own shared library with its own statics.
+   - The registry admits a pack only if the fingerprints match exactly. On a
+     mismatch it refuses with an error that names both versions (principle 1).
+   - The pack compiles its own hot loop against duckling's headers and hands
+     it over through a descriptor entry that takes the caller's
+     `ExtractionConfig` (`parse_with_config`), so packs keep the
+     zero-virtual-call path. `GetParsingFunction()` cannot do this: it has
+     only the legacy peek parameters.
+
+   Costs: the pack door moves from layers 1+2 to 1+2+3, and layer 3 gets a
+   version; a second required binary symbol is a MAJOR bump, an optional one
+   can be MINOR. Every layer-3 change rebuilds every pack, and a CPP pack loads
+   only in the DuckDB version it was built for (`tracker/features/053`).
+   The spike (061) passed two of its three premises. A registry home that
+   lives as long as the database exists: an `ObjectCache` entry with an
+   invalid size estimate is never evicted. C++ objects cross between two
+   extensions from the same toolchain: a Go pack matched the built-in output
+   row for row. The WASM side-module case is not tested. Not chosen: a pure-C
+   callback table for native extraction, which would survive toolchain
+   changes but give up the templated hot loop.
+2. **`ast_match` placement — proper.** Settled by M2 stage 3, the macro split
+   (`b0a93c0`, `tracker/features/057`). `ast_match` is an add-on. It stays,
+   because it is the only surface that binds named captures. Its
+   `language := 'python'` default is a known wart.
+3. **Conformance capability declarations — no separate manifest.** Settled in
+   practice by the conformance kit. The declaration tables are the manifest:
+   the kit reads `ast_type_map()` (`name_strategy`, and `native_strategy`
+   since 2026-11-04), falls back to a `.def` scan in-tree, and accepts
+   `--force-capability` for out-of-tree modules, marked `*`. A capability that
+   a module does not declare is reported `n/a`, not failed. Two gaps remain
+   and do not block the split: `ast_supported_languages()` does not return a
+   module's capability set in one query, and the `duckdb` adapter has no
+   declaration source (5 UNDECL rows).
+4. **CI for `sitting_duck_languages` — conformance only, but required.** The
+   languages repo runs conformance against the pinned duckling and nothing
+   else. It is a required check: per PR for each changed `languages/<lang>/`,
+   and in full nightly. Principle: a module either passes conformance or it is
+   not a module, so the gate lives where modules change. Evidence: when
+   nothing ran the kit, it sat at `FAIL=2` with nobody noticing until
+   2026-11-18 (`tracker/features/044`). Proper's matrix sees a break only at
+   the next submodule bump, far from its cause.
