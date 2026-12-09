@@ -279,18 +279,19 @@ during exactly the phase when the interface churns most.
   suite has duck_hunt/duck_tails for that. Grammar-language modules are in scope
   because they serve the on-demand pipeline.
 
-## Open questions — settled 2026-12-07
+## Open questions — settled 2026-12-08
 
-All four questions have a decision. Two were already settled by work on main;
-Teague decided the other two (Q1 and Q4) on 2026-12-07. Q1's mechanism still
-needs a spike.
+All four questions have a decision. Two were already settled by work on main.
+Teague decided the other two in review of this section, outside #93: Q4 on
+2026-12-07, and Q1 on 2026-12-08. The spike for Q1's mechanism ran on
+2026-12-08 (`tracker/features/061`).
 
 1. **Pack payload mechanics — native extraction, through an adapter
    factory.** Packs support native extraction as a first-class door, even if
    the module ABI must change. This keeps the "no degraded tier" rule in
    "Language module anatomy". Principle: the handshake is C; the payload can
    be C++ only when both sides prove they were built against the same
-   contract. Sketch, to confirm with a two-extension spike:
+   contract. Sketch, confirmed by a two-extension spike (061):
    - Each pack exports one C symbol, `sitting_duck_module_v1()`. It returns a
      C struct: a descriptor version, a fingerprint of the layer-3 headers, the
      language name, and C pointers that create and destroy the
@@ -302,20 +303,24 @@ needs a spike.
    - The registry admits a pack only if the fingerprints match exactly. On a
      mismatch it refuses with an error that names both versions (principle 1).
    - The pack compiles its own hot loop against duckling's headers and hands
-     it over through `GetParsingFunction()`, so packs keep the
-     zero-virtual-call path.
+     it over through a descriptor entry that takes the caller's
+     `ExtractionConfig` (`parse_with_config`), so packs keep the
+     zero-virtual-call path. `GetParsingFunction()` cannot do this: it has
+     only the legacy peek parameters.
 
    Costs: the pack door moves from layers 1+2 to 1+2+3, and layer 3 gets a
    version; a second required binary symbol is a MAJOR bump, an optional one
    can be MINOR. Every layer-3 change rebuilds every pack, and a CPP pack loads
    only in the DuckDB version it was built for (`tracker/features/053`).
-   To verify: a registry home that lives as long as the database (DuckDB's
-   `ObjectCache` is an LRU cache in v2.0 and can evict), C++ objects crossing
-   between two extensions from the same toolchain, and the WASM side-module
-   case. Not chosen yet: a pure-C callback table for native extraction, which
-   would survive toolchain changes but give up the templated hot loop.
+   The spike (061) passed two of its three premises. A registry home that
+   lives as long as the database exists: an `ObjectCache` entry with an
+   invalid size estimate is never evicted. C++ objects cross between two
+   extensions from the same toolchain: a Go pack matched the built-in output
+   row for row. The WASM side-module case is not tested. Not chosen: a pure-C
+   callback table for native extraction, which would survive toolchain
+   changes but give up the templated hot loop.
 2. **`ast_match` placement — proper.** Settled by M2 stage 3, the macro split
-   (`691de8b`, `tracker/features/057`). `ast_match` is an add-on. It stays,
+   (`b0a93c0`, `tracker/features/057`). `ast_match` is an add-on. It stays,
    because it is the only surface that binds named captures. Its
    `language := 'python'` default is a known wart.
 3. **Conformance capability declarations — no separate manifest.** Settled in

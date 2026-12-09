@@ -1,0 +1,390 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 16be032..f18860e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -340,6 +340,7 @@ set(EXTENSION_SOURCES
+     core/unparse_rules.cpp
+     core/ast_source_bytes_function.cpp
+     core/ast_copy_function.cpp
++    core/sd_pack_host.cpp # SPIKE (tracker 061)
+     # Parser source files for the enabled languages - from PARSER_SOURCE_DIR
+     # (either generated_parsers/ or grammars/), see cmake/BuiltinLanguages.cmake
+     ${SD_LANGUAGE_PARSER_SOURCES}
+@@ -375,6 +376,34 @@ if(TARGET generate-parsers)
+     message(STATUS "Extension targets will depend on generated parsers")
+ endif()
+ 
++#############################
++# SPIKE (tracker 061): layer-3 fingerprint and the two pack extensions
++#############################
++file(GLOB SD_L3_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/core/include/*.hpp ${CMAKE_CURRENT_SOURCE_DIR}/core/include/*.h)
++list(SORT SD_L3_HEADERS)
++set(SD_L3_BLOB "")
++foreach(SD_L3_HEADER ${SD_L3_HEADERS})
++    file(SHA256 ${SD_L3_HEADER} SD_L3_HEADER_HASH)
++    string(APPEND SD_L3_BLOB "${SD_L3_HEADER_HASH}")
++endforeach()
++string(APPEND SD_L3_BLOB "|${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}|${DUCKDB_NORMALIZED_VERSION}")
++string(SHA256 SD_L3_FP "${SD_L3_BLOB}")
++string(SUBSTRING "${SD_L3_FP}" 0 16 SD_L3_FP)
++message(STATUS "SPIKE layer-3 fingerprint: ${SD_L3_FP}")
++target_compile_definitions(${EXTENSION_NAME} PRIVATE SD_LAYER3_FINGERPRINT="${SD_L3_FP}")
++target_compile_definitions(${LOADABLE_EXTENSION_NAME} PRIVATE SD_LAYER3_FINGERPRINT="${SD_L3_FP}")
++
++set(SD_PACK_SOURCES ${EXTENSION_SOURCES})
++list(REMOVE_ITEM SD_PACK_SOURCES core/sitting_duck_extension.cpp core/sd_pack_host.cpp)
++list(APPEND SD_PACK_SOURCES spike_pack/pack_entry.cpp)
++build_loadable_extension(spike_pack " " ${SD_PACK_SOURCES})
++target_compile_definitions(spike_pack_loadable_extension PRIVATE SD_LAYER3_FINGERPRINT="${SD_L3_FP}")
++target_link_libraries(spike_pack_loadable_extension tree-sitter ${CMAKE_DL_LIBS})
++# Negative control: same code, a fingerprint from some other release.
++build_loadable_extension(spike_pack_bad " " ${SD_PACK_SOURCES})
++target_compile_definitions(spike_pack_bad_loadable_extension PRIVATE SD_LAYER3_FINGERPRINT="0000badfeed00000" SD_PACK_LANGUAGE="go_bad")
++target_link_libraries(spike_pack_bad_loadable_extension tree-sitter ${CMAKE_DL_LIBS})
++
+ # Link tree-sitter library (native builds only — WASM embeds sources directly)
+ # CMAKE_DL_LIBS provides dlopen for register_language() grammar loading
+ if(NOT WASM_LOADABLE_EXTENSIONS)
+diff --git a/core/include/language_adapter.hpp b/core/include/language_adapter.hpp
+index befaf55..c78b223 100644
+--- a/core/include/language_adapter.hpp
++++ b/core/include/language_adapter.hpp
+@@ -761,6 +761,11 @@ public:
+ 	// and aliases; duplicate dynamic names error unless overwrite is true.
+ 	void RegisterDynamicLanguage(shared_ptr<const DynamicLanguageInfo> info, bool overwrite);
+ 
++	// SPIKE (tracker 061): a language carried by a separate pack extension. The pack
++	// supplies both the adapter factory and its own config-aware hot loop.
++	using PackParseFunction = ASTResult (*)(const string &, const string &, const string &, const ExtractionConfig &);
++	void RegisterPackLanguage(const string &name, AdapterFactory factory, PackParseFunction parse);
++
+ 	// Look up a dynamic language by name or alias (nullptr if not dynamic)
+ 	shared_ptr<const DynamicLanguageInfo> GetDynamicLanguageInfo(const string &language) const;
+ 
+@@ -790,6 +795,8 @@ private:
+ 	unordered_map<string, string> alias_to_language;
+ 	unordered_map<string, shared_ptr<const DynamicLanguageInfo>> dynamic_languages;
+ 	unordered_map<string, string> dynamic_extension_to_language;
++	unordered_map<string, PackParseFunction> pack_parsers_; // SPIKE (tracker 061)
++	PackParseFunction ResolvePackParser(const string &language) const;
+ 
+ 	void InitializeDefaultAdapters();
+ 
+diff --git a/core/include/sd_pack_abi.h b/core/include/sd_pack_abi.h
+new file mode 100644
+index 0000000..b18e7e9
+--- /dev/null
++++ b/core/include/sd_pack_abi.h
+@@ -0,0 +1,33 @@
++// SPIKE (tracker 061): the pack handshake. Plain C, so the handshake itself
++// never depends on C++ ABI. The two void* payload fields carry C++ and are only
++// used after the fingerprint check proves both sides share layer 3.
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define SD_PACK_ABI_VERSION 1u
++#define SD_PACK_HOST_CACHE_KEY "sitting_duck.pack_host.v1"
++
++typedef struct sd_pack_module_v1 {
++	uint32_t abi_version;           /* SD_PACK_ABI_VERSION */
++	const char *layer3_fingerprint; /* hash of the layer-3 headers + toolchain + DuckDB version */
++	const char *language;           /* canonical name the pack registers */
++	void *(*create_adapter)(void);  /* C++ payload: returns a new LanguageAdapter* */
++	void (*destroy_adapter)(void *);
++	void *parse_with_config; /* C++ payload: ASTResult (*)(const string&, const string&, const string&, const ExtractionConfig&) */
++} sd_pack_module_v1;
++
++typedef struct sd_pack_host_v1 {
++	uint32_t abi_version;
++	const char *layer3_fingerprint;
++	/* 0 on success; otherwise writes a message into err */
++	int (*register_module)(const sd_pack_module_v1 *module, char *err, size_t err_len);
++} sd_pack_host_v1;
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/core/include/sd_pack_host_entry.hpp b/core/include/sd_pack_host_entry.hpp
+new file mode 100644
+index 0000000..93772e1
+--- /dev/null
++++ b/core/include/sd_pack_host_entry.hpp
+@@ -0,0 +1,30 @@
++// SPIKE (tracker 061): where the host leaves its C function table for packs.
++// An ObjectCache entry whose size estimate is invalid is kept out of the LRU,
++// so a low memory_limit cannot evict it (duckdb object_cache.hpp).
++#pragma once
++#include "duckdb/storage/object_cache.hpp"
++#include "sd_pack_abi.h"
++
++namespace duckdb {
++
++class SdPackHostEntry : public ObjectCacheEntry {
++public:
++	explicit SdPackHostEntry(const sd_pack_host_v1 *api_p) : api(api_p) {
++	}
++	static string ObjectType() {
++		return "sitting_duck_pack_host_v1";
++	}
++	string GetObjectType() override {
++		return ObjectType();
++	}
++	optional_idx GetEstimatedCacheMemory() const override {
++#ifdef SD_SPIKE_EVICTABLE_HOST_ENTRY
++		return optional_idx(1024); // control run: an ordinary, evictable entry
++#else
++		return optional_idx(); // invalid: never evicted
++#endif
++	}
++	const sd_pack_host_v1 *api;
++};
++
++} // namespace duckdb
+diff --git a/core/language_adapter_registry_init.cpp b/core/language_adapter_registry_init.cpp
+index 52d9111..12a5322 100644
+--- a/core/language_adapter_registry_init.cpp
++++ b/core/language_adapter_registry_init.cpp
+@@ -44,6 +44,25 @@ shared_ptr<const DynamicLanguageInfo> LanguageAdapterRegistry::ResolveDynamicLan
+ 	return nullptr;
+ }
+ 
++LanguageAdapterRegistry::PackParseFunction LanguageAdapterRegistry::ResolvePackParser(const string &language) const {
++	lock_guard<mutex> lock(registry_mutex_);
++	auto it = pack_parsers_.find(language);
++	return it == pack_parsers_.end() ? nullptr : it->second;
++}
++
++void LanguageAdapterRegistry::RegisterPackLanguage(const string &name, AdapterFactory factory,
++                                                   PackParseFunction parse) {
++	if (!factory || !parse) {
++		throw InvalidInputException("Pack language '" + name + "' is missing its factory or parse function");
++	}
++	lock_guard<mutex> lock(registry_mutex_);
++	if (language_factories.count(name) || alias_to_language.count(name) || dynamic_languages.count(name)) {
++		throw InvalidInputException("Pack language '" + name + "' collides with a registered language");
++	}
++	language_factories[name] = std::move(factory);
++	pack_parsers_[name] = parse;
++}
++
+ [[noreturn]] static void ThrowUnsupportedLanguage(const string &language) {
+ 	throw InvalidInputException("Unsupported language: " + language +
+ 	                            ". Use register_language() to add a custom tree-sitter grammar.");
+@@ -59,6 +78,9 @@ ASTResult LanguageAdapterRegistry::ParseContentTemplated(const string &content,
+ 		DynamicLanguageAdapter adapter(std::move(dynamic_info));
+ 		return UnifiedASTBackend::ParseToASTResultTemplated(&adapter, content, language, file_path, config);
+ 	}
++	if (auto pack_parse = ResolvePackParser(normalized_language)) {
++		return pack_parse(content, language, file_path, config); // the pack's own hot loop
++	}
+ 
+ 	// CRITICAL FIX: Use fresh adapter instances to prevent static state accumulation
+ 	// Static adapters were causing cumulative memory leaks leading to segfaults after 3+ large queries
+@@ -93,6 +115,10 @@ ASTResult LanguageAdapterRegistry::ParseContentTemplated(const string &content,
+ 		return UnifiedASTBackend::ParseToASTResultTemplated(&adapter, content, language, file_path, peek_size,
+ 		                                                    peek_mode);
+ 	}
++	if (ResolvePackParser(normalized_language)) {
++		auto adapter = CreateAdapter(normalized_language);
++		return adapter->GetParsingFunction()(adapter.get(), content, language, file_path, peek_size, peek_mode);
++	}
+ 
+ 	// CRITICAL FIX: Use fresh adapter instances to prevent static state accumulation (legacy version)
+ #define SD_BUILTIN_LANGUAGE_TS(name, ADAPTER_CLASS)                                                                    \
+diff --git a/core/sd_pack_host.cpp b/core/sd_pack_host.cpp
+new file mode 100644
+index 0000000..03361b9
+--- /dev/null
++++ b/core/sd_pack_host.cpp
+@@ -0,0 +1,90 @@
++// SPIKE (tracker 061): host side of the pack handshake.
++#include "sd_pack_host_entry.hpp"
++#include "language_adapter.hpp"
++#include "duckdb/main/database.hpp"
++#include <cstring>
++#include <cstdio>
++
++#ifndef SD_LAYER3_FINGERPRINT
++#error "SD_LAYER3_FINGERPRINT must be defined by the build"
++#endif
++
++namespace duckdb {
++
++static int SdPackRegisterModule(const sd_pack_module_v1 *module, char *err, size_t err_len) {
++	auto fail = [&](const string &msg) {
++		std::snprintf(err, err_len, "%s", msg.c_str());
++		return 1;
++	};
++	if (!module) {
++		return fail("pack descriptor is NULL");
++	}
++	if (module->abi_version != SD_PACK_ABI_VERSION) {
++		return fail("pack handshake version " + std::to_string(module->abi_version) + " is not supported (host speaks " +
++		            std::to_string(SD_PACK_ABI_VERSION) + ")");
++	}
++	if (!module->layer3_fingerprint || std::strcmp(module->layer3_fingerprint, SD_LAYER3_FINGERPRINT) != 0) {
++		return fail(string("pack '") + (module->language ? module->language : "?") + "' was built against layer-3 " +
++		            (module->layer3_fingerprint ? module->layer3_fingerprint : "(none)") + ", but this sitting_duck is " +
++		            SD_LAYER3_FINGERPRINT + "; rebuild the pack against this release");
++	}
++	// Fingerprints match: the C++ payload is now safe to use.
++	auto create = module->create_adapter;
++	auto parse = reinterpret_cast<LanguageAdapterRegistry::PackParseFunction>(module->parse_with_config);
++	try {
++		LanguageAdapterRegistry::GetInstance().RegisterPackLanguage(
++		    module->language,
++		    [create]() { return unique_ptr<LanguageAdapter>(static_cast<LanguageAdapter *>(create())); }, parse);
++	} catch (std::exception &e) {
++		return fail(e.what());
++	}
++	return 0;
++}
++
++static const sd_pack_host_v1 SD_PACK_HOST_API = {SD_PACK_ABI_VERSION, SD_LAYER3_FINGERPRINT, SdPackRegisterModule};
++
++void SdPackHostInstall(DatabaseInstance &db) {
++	db.GetObjectCache().Put(SD_PACK_HOST_CACHE_KEY, make_shared_ptr<SdPackHostEntry>(&SD_PACK_HOST_API));
++}
++
++} // namespace duckdb
++
++// ---- SPIKE probe: does the never-evict entry survive pressure that evicts an ordinary one? ----
++#include "duckdb/function/scalar_function.hpp"
++#include "duckdb/main/extension/extension_loader.hpp"
++#include "duckdb/execution/expression_executor_state.hpp"
++
++namespace duckdb {
++
++class SdSpikeControlEntry : public ObjectCacheEntry {
++public:
++	static string ObjectType() {
++		return "sitting_duck_spike_control";
++	}
++	string GetObjectType() override {
++		return ObjectType();
++	}
++	optional_idx GetEstimatedCacheMemory() const override {
++		return optional_idx(16ULL * 1024 * 1024); // an ordinary, evictable 16 MiB entry
++	}
++};
++
++static void SdSpikeCacheProbe(DataChunk &args, ExpressionState &state, Vector &result) {
++	auto &cache = ObjectCache::GetObjectCache(state.GetContext());
++	auto host = cache.Get<SdPackHostEntry>(SD_PACK_HOST_CACHE_KEY);
++	auto control = cache.Get<SdSpikeControlEntry>("sitting_duck.spike_control");
++	string s = string("host_table=") + (host ? "present" : "EVICTED") + " control=" + (control ? "present" : "evicted");
++	for (idx_t i = 0; i < args.size(); i++) {
++		result.SetValue(i, Value(s));
++	}
++}
++
++void SdSpikeInstallProbe(ExtensionLoader &loader) {
++	loader.GetDatabaseInstance().GetObjectCache().Put("sitting_duck.spike_control",
++	                                                  make_shared_ptr<SdSpikeControlEntry>());
++	ScalarFunction fn("sd_spike_cache_probe", {}, LogicalType::VARCHAR, SdSpikeCacheProbe);
++	fn.SetStability(FunctionStability::VOLATILE);
++	loader.RegisterFunction(fn);
++}
++
++} // namespace duckdb
+diff --git a/core/sitting_duck_extension.cpp b/core/sitting_duck_extension.cpp
+index f45bcb0..62a8545 100644
+--- a/core/sitting_duck_extension.cpp
++++ b/core/sitting_duck_extension.cpp
+@@ -48,7 +48,12 @@ static void PragmaEnableDynamicPredicates(ClientContext &context, const Function
+ 	            "(apply(fn, node, arg)::BOOLEAN)");
+ }
+ 
++void SdPackHostInstall(DatabaseInstance &db);         // SPIKE (tracker 061)
++void SdSpikeInstallProbe(ExtensionLoader &loader); // SPIKE (tracker 061)
++
+ static void LoadInternal(ExtensionLoader &loader) {
++	SdPackHostInstall(loader.GetDatabaseInstance());
++	SdSpikeInstallProbe(loader);
+ 	// Best-effort load of core_functions for the user's convenience (bitwise
+ 	// operators etc. in DuckDB v1.5+ live there). Our own embedded SQL macros
+ 	// deliberately do NOT depend on it (issue #82): this call resolves
+diff --git a/extension_config.cmake b/extension_config.cmake
+index 3f34434..27ddab9 100644
+--- a/extension_config.cmake
++++ b/extension_config.cmake
+@@ -24,4 +24,5 @@ duckdb_extension_load(sitting_duck
+ # 0 symbols, and no row in duckdb_extensions(). On v1.5.6 the CLI had it
+ # implicitly, which is why two CI gates that never called LOAD passed there and
+ # failed on the v2.0.0 pin.
+-duckdb_extension_statically_link(sitting_duck)
++# spike: host loaded as a loadable extension, like a real install
++# duckdb_extension_statically_link(sitting_duck)
+diff --git a/spike_pack/pack_entry.cpp b/spike_pack/pack_entry.cpp
+new file mode 100644
+index 0000000..337c908
+--- /dev/null
++++ b/spike_pack/pack_entry.cpp
+@@ -0,0 +1,62 @@
++// SPIKE (tracker 061): a pack extension that carries Go with full native
++// extraction. It holds its own compiled copy of the Go adapter and of the core
++// hot loop, and hands the host a C descriptor through DuckDB's object cache.
++#define DUCKDB_EXTENSION_MAIN
++#include "duckdb.hpp"
++#include "duckdb/main/extension/extension_loader.hpp"
++#include "duckdb/main/database.hpp"
++#include "language_adapter.hpp"
++#include "unified_ast_backend.hpp"
++#include "unified_ast_backend_impl.hpp"
++#include "sd_pack_host_entry.hpp"
++
++#ifndef SD_LAYER3_FINGERPRINT
++#error "SD_LAYER3_FINGERPRINT must be defined by the build"
++#endif
++#ifndef SD_PACK_LANGUAGE
++#define SD_PACK_LANGUAGE "go_pack"
++#endif
++
++namespace duckdb {
++
++static void *PackCreateAdapter() {
++	return static_cast<LanguageAdapter *>(new GoAdapter());
++}
++static void PackDestroyAdapter(void *adapter) {
++	delete static_cast<LanguageAdapter *>(adapter);
++}
++static ASTResult PackParse(const string &content, const string &language, const string &file_path,
++                           const ExtractionConfig &config) {
++	GoAdapter adapter; // fresh per parse, like the built-in dispatch
++	return UnifiedASTBackend::ParseToASTResultTemplated(&adapter, content, language, file_path, config);
++}
++
++extern "C" const sd_pack_module_v1 *sitting_duck_module_v1() {
++	static const sd_pack_module_v1 module = {SD_PACK_ABI_VERSION, SD_LAYER3_FINGERPRINT, SD_PACK_LANGUAGE,
++	                                         PackCreateAdapter,   PackDestroyAdapter,
++	                                         reinterpret_cast<void *>(&PackParse)};
++	return &module;
++}
++
++static void LoadInternal(ExtensionLoader &loader) {
++	auto &db = loader.GetDatabaseInstance();
++	auto entry = db.GetObjectCache().Get<SdPackHostEntry>(SD_PACK_HOST_CACHE_KEY);
++	if (!entry) {
++		throw InvalidInputException("this pack needs sitting_duck: LOAD sitting_duck first");
++	}
++	char err[1024] = {0};
++	if (entry->api->register_module(sitting_duck_module_v1(), err, sizeof(err)) != 0) {
++		throw InvalidInputException(err);
++	}
++}
++
++} // namespace duckdb
++
++extern "C" {
++DUCKDB_CPP_EXTENSION_ENTRY(spike_pack, loader) {
++	duckdb::LoadInternal(loader);
++}
++DUCKDB_CPP_EXTENSION_ENTRY(spike_pack_bad, loader) {
++	duckdb::LoadInternal(loader);
++}
++}
