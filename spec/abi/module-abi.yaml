@@ -71,8 +71,8 @@ layers:
 
 # PROPOSED, NOT IMPLEMENTED. The pack handshake: how a pack extension carries
 # full native extraction (layer 3) across an extension boundary. RFC #93 Q1
-# decided this on 2026-12-07; tracker 061 tested it on 2026-12-08 in a scratch
-# build, not on main. Nothing below exists in the sources yet, and no gate reads
+# decided this on 2026-12-08; tracker 061 tested it on 2026-12-08 in a scratch
+# build, not on main (061 section 7 has the build, commands and figures). Nothing below exists in the sources yet, and no gate reads
 # this key. When it is implemented, `version` becomes 1.1.0: the handshake is an
 # OPTIONAL second path, so a pack that uses only layers 1 + 2 is unchanged.
 #
@@ -93,8 +93,9 @@ pack_handshake:
     stored_in: DatabaseInstance ObjectCache
     key: "sitting_duck.pack_host.v1"
     # GetEstimatedCacheMemory() returns an invalid optional_idx, which puts the
-    # entry in DuckDB's non-evictable map (duckdb object_cache.hpp). Tested:
-    # it survived a 32 MB memory_limit that evicted an ordinary 16 MiB entry.
+    # entry in DuckDB's non-evictable map (duckdb object_cache.hpp, at the
+    # 8d78114e pin). Tested: it survived a 32 MB memory_limit that evicted a
+    # 16 MiB entry that reports its size.
     eviction: never
     installed_by: sitting_duck's extension Load
 
@@ -109,7 +110,10 @@ pack_handshake:
       - {name: language, type: "const char *", note: "canonical name"}
       - {name: create_adapter, type: "void *(*)(void)", payload: "LanguageAdapter *"}
       - {name: destroy_adapter, type: "void (*)(void *)", note: "the host frees through this, never with its own delete"}
-      - {name: parse_with_config, type: "void *", payload: "ASTResult (*)(const string &, const string &, const string &, const ExtractionConfig &)"}
+      - {name: parse_with_config, type: "sd_pack_fn", payload: "ASTResult (*)(const string &, const string &, const string &, const ExtractionConfig &)"}
+    # sd_pack_fn is "typedef void (*sd_pack_fn)(void)". ISO C allows a function
+    # pointer to convert to another function-pointer type and back, not to
+    # void *. The host casts it back only after the fingerprint matches.
     # parse_with_config is required, not a convenience. read_ast's main path
     # calls the registry with an ExtractionConfig, and
     # LanguageAdapter::GetParsingFunction carries only the older
@@ -139,6 +143,7 @@ pack_handshake:
     - "WASM: not tested; the scratch environment had no emcc."
     - "The legacy path (CreateAdapter + GetParsingFunction) is wired to packs but was not exercised on its own."
     - "Windows: separate C runtimes are why destroy_adapter exists; the test ran on Linux only."
+    - "Fingerprint coverage: the negative control proves only that a different string is refused. Layout drift from inputs outside the header text, compiler and DuckDB version is not caught: stdlib ABI macros such as _GLIBCXX_USE_CXX11_ABI, debug against release builds, other build-wide defines."
 
 # Native context extraction. This is the half of the source layer that is NOT on
 # the base class: a module declares it through template specializations, so a

@@ -161,7 +161,7 @@ the pack door layer 3 as well.
 
 ## The pack handshake (proposed)
 
-**Not implemented.** RFC #93 decided on 2026-12-07 that a pack carries full
+**Not implemented.** RFC #93 decided on 2026-12-08 that a pack carries full
 native extraction, not only layers 1 and 2. This section is the contract that
 decision needs. It is in the spec under `pack_handshake`, with
 `status: proposed`, and no gate reads it yet. When it is implemented, the ABI
@@ -185,13 +185,15 @@ pushes. Its own init function looks up the table and calls
 `register_module()` with its descriptor:
 
 ```c
+typedef void (*sd_pack_fn)(void);     /* generic function pointer */
+
 typedef struct sd_pack_module_v1 {
     uint32_t    abi_version;          /* 1 */
     const char *layer3_fingerprint;
     const char *language;
     void *(*create_adapter)(void);    /* returns LanguageAdapter*  */
     void  (*destroy_adapter)(void *); /* the host frees through this */
-    void *parse_with_config;          /* ASTResult(*)(content, language, path, const ExtractionConfig&) */
+    sd_pack_fn  parse_with_config;    /* cast back to ASTResult(*)(content, language, path, const ExtractionConfig&) */
 } sd_pack_module_v1;
 
 const sd_pack_module_v1 *sitting_duck_module_v1(void);
@@ -200,7 +202,10 @@ const sd_pack_module_v1 *sitting_duck_module_v1(void);
 `parse_with_config` is required. `read_ast` calls the registry with an
 `ExtractionConfig`, and `GetParsingFunction` has only the older
 `(peek_size, peek_mode)` signature, so without it a pack would never see the
-caller's context level. The pack's parse function runs its own copy of
+caller's context level. The field is a C function pointer, `sd_pack_fn`, not
+`void *`: ISO C lets any function pointer convert to another function-pointer
+type and back, but not to `void *`. The host casts it back to the C++
+signature only after the fingerprint matches. The pack's parse function runs its own copy of
 `ParseToASTResultTemplated<Adapter>`, so the hot loop still makes no virtual
 call per node.
 
@@ -215,12 +220,15 @@ That is the price of a templated hot loop that lives in the pack.
 
 ### Evidence
 
-Tracker 061 tested this on 2026-12-08 in a scratch build (DuckDB v2.0, Linux,
-GCC). A Go pack and the built-in Go adapter read the same 132 files, 715,414
-rows, and matched in every column except `language`, in both `native` and
-`normalized` context. valgrind memcheck found no errors and no definite leaks.
+Tracker 061 tested this on 2026-12-08 in a scratch build of sitting_duck
+`9bea6b2` with DuckDB `8d78114e` (v2.0.1), on Linux with GCC 13.3. Its §7 has
+the build, the commands and the figures, and the spike patch and scripts are
+next to it. A Go pack and the built-in Go adapter read the same 132 files,
+715,414 rows, and matched in every column except `language`, in both `native`
+and `normalized` context. valgrind memcheck reported 0 errors and 0 bytes lost.
 A pack built with another fingerprint was refused at `LOAD`. The host table
-survived a 32 MB `memory_limit` run that evicted an ordinary 16 MiB entry.
+survived a 32 MB `memory_limit` run that evicted a 16 MiB entry that reports
+its size.
 
 ### Open before it leaves "proposed"
 
@@ -232,6 +240,11 @@ survived a 32 MB `memory_limit` run that evicted an ordinary 16 MiB entry.
   packs but was not exercised on its own.
 - **Windows.** Separate C runtimes are why `destroy_adapter` exists. The test
   ran on Linux only.
+- **What the fingerprint can see.** The negative control proves only that a
+  different fingerprint string is refused. The inputs are the header text, the
+  compiler and the DuckDB version. Layout drift from anything else is not
+  caught: standard-library ABI macros such as `_GLIBCXX_USE_CXX11_ABI`, a
+  debug build against a release build, or other build-wide defines.
 
 ## Conformance
 
