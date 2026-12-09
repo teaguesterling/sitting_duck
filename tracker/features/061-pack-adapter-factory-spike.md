@@ -194,3 +194,13 @@ Findings that change the design:
    registration. Not tested.
 3. The legacy path (`CreateAdapter` plus `GetParsingFunction`) is wired in the
    patch but was not exercised separately.
+4. §3.B step 3 was not exercised. The spike host wraps each adapter from
+   `create_adapter` in a `unique_ptr<LanguageAdapter>` and frees it with its
+   own `delete`. It never calls `destroy_adapter`, so `PackDestroyAdapter`
+   did not run. On Linux, with one C runtime, this passes. It is the case
+   that `destroy_adapter` exists to prevent on Windows. The implementation
+   must free through `destroy_adapter`.
+5. The spike descriptor in the patch declares `void *parse_with_config`. The
+   spec (`docs/reference/module-abi.md`) declares it as `sd_pack_fn`, because
+   ISO C does not allow a function pointer to pass through `void *`. The
+   pointer is the same; only its C type differs.
