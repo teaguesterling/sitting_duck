@@ -239,7 +239,8 @@ its size.
 - **The legacy path** (`CreateAdapter` and `GetParsingFunction`) is wired to
   packs but was not exercised on its own.
 - **Windows.** Separate C runtimes are why `destroy_adapter` exists. The test
-  ran on Linux only.
+  ran on Linux only, and it did not use `destroy_adapter`: the spike host freed
+  each adapter with its own `delete` (061 §7, finding 4).
 - **What the fingerprint can see.** The negative control proves only that a
   different fingerprint string is refused. The inputs are the header text, the
   compiler and the DuckDB version. Layout drift from anything else is not
