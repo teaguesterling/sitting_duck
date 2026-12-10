@@ -130,11 +130,16 @@ WHERE block.element_type = 'code';
 
 ### Limits of `'source'`
 
-- **It reads the file again.** The bytes come from `ast_source_bytes(file_path)`,
-  not from `peek`. The file must be on disk at `file_path` when the macro runs.
-- **`parse_ast` output is refused.** It has no file to read. The error is
-  `style 'source' re-reads the file, and '<inline>' was not readable (parse_ast
-  output has no file). Parse from a file with read_ast.`
+- **A readable file is read again** with `ast_source_bytes(file_path)`. The
+  text in the rows is not used.
+- **`parse_ast` output has no file, so the rows give the text.** Use
+  `parse_ast(text, language, peek := 'full', source := 'full')`. Without both
+  options, or when the text starts with blank space or a newline, the error says
+  `the rows do not hold the whole text`.
+- **A `read_ast` table whose file is gone is an error** (`was not readable`),
+  with any options. See [#448](https://github.com/teaguesterling/sitting_duck/issues/448).
+- **One parse for each `file_path`.** All `parse_ast` results are `<inline>`, so
+  a table with two of them is an error (`more than one root row`).
 - **A changed file is refused.** If the file's line count is not the parse's
   line count, the error says `the file changed since it was parsed`. Parse the
   file again.
@@ -269,8 +274,9 @@ LIMIT 8;
   Without them the error says `needs byte offsets`.
 - **The table must be a whole tree.** A filtered table is an error, because the
   missing rows would go into the gaps without notice.
-- **The limits of `'source'` apply:** it reads the file again, and it refuses
-  `parse_ast` output, a changed file, and a file that is not UTF-8.
+- **The limits of `'source'` apply:** the text comes from the file, or from
+  `parse_ast` rows, in the same way, and a changed file or one that is not UTF-8
+  is refused.
 - **It is large.** `sample_app.py` (4155 bytes) gives 1568 elements, and
   `simple.cpp` gives 681.
 - **Rendering needs duck_block_utils with spec 1.6.** Its ANSI renderer

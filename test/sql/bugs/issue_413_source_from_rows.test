@@ -1,0 +1,244 @@
+# name: test/sql/bugs/issue_413_source_from_rows.test
+# description: Bug #413 - ast_to_blocks style 'source' cuts parse_ast rows from their own text; every readable file is re-read
+# group: [bugs]
+
+# The rule: a readable file is re-read, with the #406 checks, and its rows' text
+# is not used. Rows are the text only for parse_ast output ('<inline>') that
+# holds the whole text (parse_ast(..., peek := 'full', source := 'full')).
+# 'source' text is never altered without an error.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# The same text, as a file and as a parse_ast literal.
+statement ok
+COPY (SELECT encode($$import os
+def f(x):
+    return x + 1
+class C:
+    def m(self):
+        return 2
+y = f(3)
+$$) AS b) TO '__TEST_DIR__/s413.py' (FORMAT blob);
+
+statement ok
+CREATE TABLE inline_rows AS
+SELECT * FROM parse_ast($$import os
+def f(x):
+    return x + 1
+class C:
+    def m(self):
+        return 2
+y = f(3)
+$$, 'python', peek := 'full', source := 'full');
+
+# 1. parse_ast rows (file_path '<inline>', no file) give 'source' blocks, equal
+#    in count and in text to the blocks cut from the same text read through read_ast.
+query II
+SELECT (SELECT count(*) FROM ast_to_blocks_from('inline_rows', style := 'source')
+        WHERE block.element_type <> 'metadata')
+     = (SELECT count(*) FROM ast_to_blocks('__TEST_DIR__/s413.py', style := 'source')
+        WHERE block.element_type <> 'metadata'),
+       (SELECT md5(string_agg(block.content, chr(1) ORDER BY element_order))
+        FROM ast_to_blocks_from('inline_rows', style := 'source')
+        WHERE block.element_type <> 'metadata')
+     = (SELECT md5(string_agg(block.content, chr(1) ORDER BY element_order))
+        FROM ast_to_blocks('__TEST_DIR__/s413.py', style := 'source')
+        WHERE block.element_type <> 'metadata');
+----
+true	true
+
+# The tiles are the file: the code blocks join back to the exact bytes.
+query I
+SELECT md5(string_agg(block.content, '' ORDER BY element_order))
+     = (SELECT md5(content) FROM read_text('__TEST_DIR__/s413.py'))
+FROM ast_to_blocks_from('inline_rows', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+# 2. A read_ast table whose file is gone errors, even with full peek and bytes:
+#    read_ast text may be altered (non-UTF-8 becomes '?') and nothing shows it (#448).
+statement ok
+CREATE TABLE gone_rows AS
+SELECT * REPLACE ('__TEST_DIR__/s413_gone.py' AS file_path)
+FROM read_ast('__TEST_DIR__/s413.py', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('gone_rows', style := 'source');
+----
+was not readable
+
+# 3. Rows without the full text (default peek) still re-read the file: with the
+#    file gone, they refuse, as before.
+statement ok
+CREATE TABLE gone_default AS
+SELECT * REPLACE ('__TEST_DIR__/s413_gone.py' AS file_path)
+FROM read_ast('__TEST_DIR__/s413.py');
+
+statement error
+SELECT * FROM ast_to_blocks_from('gone_default', style := 'source');
+----
+was not readable
+
+# 4. #413's own example form, parse_ast with peek := 'full' only: without byte
+#    columns the rows cannot be shown to hold the whole text. The error names the fix.
+statement ok
+CREATE VIEW inline_nobytes AS
+SELECT * FROM parse_ast('def f():' || chr(10) || '    return 1' || chr(10), 'python', peek := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('inline_nobytes', style := 'source');
+----
+source := 'full'
+
+# A cut-short peek (default) gets the same error.
+statement ok
+CREATE TABLE inline_short AS
+SELECT * FROM parse_ast(repeat('x = 1' || chr(10), 20), 'python', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('inline_short', style := 'source');
+----
+peek := 'full'
+
+# Non-ASCII parse_ast text arrives unaltered.
+statement ok
+CREATE TABLE inline_utf8 AS
+SELECT * FROM parse_ast('name = ''René ?''' || chr(10), 'python', peek := 'full', source := 'full');
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = 'name = ''René ?''' || chr(10)
+FROM ast_to_blocks_from('inline_utf8', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+# 5. An indented first line. The root's peek starts at the root node, so it
+#    lacks the indent: these rows do not hold the file, and the file is re-read.
+statement ok
+COPY (SELECT encode('  int x;' || chr(10)) AS b) TO '__TEST_DIR__/s413_ind.c' (FORMAT blob);
+
+statement ok
+CREATE TABLE ind_default AS SELECT * FROM read_ast('__TEST_DIR__/s413_ind.c');
+
+statement ok
+CREATE TABLE ind_full AS
+SELECT * FROM read_ast('__TEST_DIR__/s413_ind.c', peek := 'full', source := 'full');
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = '  int x;' || chr(10)
+FROM ast_to_blocks_from('ind_default', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = '  int x;' || chr(10)
+FROM ast_to_blocks_from('ind_full', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+# With no file to read, the indented rows refuse rather than drop the indent.
+statement ok
+CREATE TABLE ind_gone AS
+SELECT * REPLACE ('__TEST_DIR__/s413_ind_gone.c' AS file_path) FROM ind_full;
+
+statement error
+SELECT * FROM ast_to_blocks_from('ind_gone', style := 'source');
+----
+was not readable
+
+# 6. A non-UTF-8 (Latin-1) file is refused through the path form, never rewritten.
+statement ok
+COPY (SELECT encode('name = ''Ren') || '\xE9'::BLOB || encode('''' || chr(10)) AS b)
+TO '__TEST_DIR__/s413_latin1.py' (FORMAT blob);
+
+statement error
+SELECT * FROM ast_to_blocks('__TEST_DIR__/s413_latin1.py', style := 'source');
+----
+Failure in decode
+
+statement error
+SELECT * FROM ast_to_blocks('__TEST_DIR__/s413_latin1.py', style := 'source', inlines := 'tree');
+----
+Failure in decode
+
+# And with the file gone, its rows are not used.
+statement ok
+CREATE TABLE latin1_gone AS
+SELECT * REPLACE ('__TEST_DIR__/s413_latin1_gone.py' AS file_path)
+FROM read_ast('__TEST_DIR__/s413_latin1.py', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('latin1_gone', style := 'source');
+----
+was not readable
+
+# 7. A stale table errors, as before #413, whatever its options. The file is one
+#    short line, so even the default peek held all of it.
+statement ok
+COPY (SELECT encode('x = 1' || chr(10)) AS b) TO '__TEST_DIR__/s413_stale.py' (FORMAT blob);
+
+statement ok
+CREATE TABLE stale_src AS SELECT * FROM read_ast('__TEST_DIR__/s413_stale.py', source := 'full');
+
+statement ok
+CREATE TABLE stale_full AS
+SELECT * FROM read_ast('__TEST_DIR__/s413_stale.py', peek := 'full', source := 'full');
+
+statement ok
+COPY (SELECT encode('x = 1000' || chr(10)) AS b) TO '__TEST_DIR__/s413_stale.py' (FORMAT blob);
+
+statement error
+SELECT * FROM ast_to_blocks_from('stale_src', style := 'source');
+----
+byte size
+
+statement error
+SELECT * FROM ast_to_blocks_from('stale_full', style := 'source');
+----
+byte size
+
+# 8. Several parses under one file_path: no one text is right, so it errors.
+statement ok
+CREATE TABLE two_samelen AS
+SELECT * FROM parse_ast('x = 1', 'python', peek := 'full', source := 'full')
+UNION ALL
+SELECT * FROM parse_ast('y = 2', 'python', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('two_samelen', style := 'source');
+----
+more than one root row
+
+statement error
+SELECT * FROM ast_to_blocks_from('two_samelen', style := 'source', inlines := 'tree');
+----
+more than one root row
+
+statement ok
+CREATE TABLE two_difflen AS
+SELECT * FROM parse_ast('def a():' || chr(10) || '    return 1' || chr(10), 'python', peek := 'full', source := 'full')
+UNION ALL
+SELECT * FROM parse_ast('def bbbbbbbb():' || chr(10) || '    return 2' || chr(10), 'python', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('two_difflen', style := 'source');
+----
+more than one root row
+
+# The same for a readable file parsed into the table twice.
+statement ok
+CREATE TABLE twice AS
+SELECT * FROM read_ast('__TEST_DIR__/s413.py')
+UNION ALL
+SELECT * FROM read_ast('__TEST_DIR__/s413.py');
+
+statement error
+SELECT * FROM ast_to_blocks_from('twice', style := 'source');
+----
+more than one root row
