@@ -1,0 +1,90 @@
+# name: test/sql/duck_blocks_leading_docs.test
+# description: A definition's code block starts at the doc comments and
+#   annotations directly above it. The parsers put these BESIDE the definition
+#   (Rust `///` and `#[...]`, Go `//` docs) or in a wrapper around it (Python
+#   decorators), so the definition's own lines cut them off, and readers of a
+#   body lost the docs (found by duckeye's duckeyefs spike, 2026-12-10).
+#   Headings keep the definition's own extent.
+# group: [sql]
+
+require sitting_duck
+
+# Rust: `///` lines and `#[inline]` join the body; `//!` (module docs), a
+# comment that a blank line separates, and a trailing comment on the line
+# above do not.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/docs.rs')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+/// The largest buffer we allocate.|/// A second line of docs.|pub const MAX_BUF: usize = 4096;	2	4
+/// Parse a number.|#[inline]|pub fn parse(s: &str) -> u32 {|    s.parse().unwrap()|}	6	10
+    x: i32,	15	15
+    /// Make one.|    fn new(x: i32) -> Self {|        Point { x }|    }	19	22
+fn first() {} // trailing comment stays with first	25	25
+fn second() {}	26	26
+
+# Headings are unchanged: the definition's own extent.
+query TTT
+SELECT block.content, block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/docs.rs')
+WHERE block.element_type = 'heading' ORDER BY element_order;
+----
+MAX_BUF: usize	4	4
+parse(s: &str) -> u32	8	10
+Point: struct	14	16
+x	15	15
+Point: impl	18	23
+new(x: i32) -> Self	20	22
+first() -> ()	25	25
+second() -> ()	26	26
+
+# Python: the decorator and the comment above it join the body.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/docs.py')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+# Cached, so call it freely.|@functools.cache|def parse(s):|    return int(s)	4	7
+    @property|    def go(self):|        return 1	11	13
+
+# Go: a doc comment sits beside the const_declaration that wraps the const,
+# one level up from the definition. (Tabs show as >.)
+query TTT
+SELECT replace(replace(block.content, chr(9), '>'), chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/docs.go')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+package http	1	1
+// DefaultMaxHeaderBytes is the maximum permitted size of the headers.|const DefaultMaxHeaderBytes = 1 << 20	3	4
+// ListenAndServe listens.|func ListenAndServe() error {|>return nil|}	6	9
+
+# A selection (as duckeye -Q makes) gets the docs when it also carries the
+# root row and the comment and annotation rows.
+statement ok
+CREATE TABLE sel AS
+SELECT * FROM read_ast('test/data/leading_docs/docs.rs', peek := 'full')
+WHERE name = 'parse' AND is_definition(semantic_type)
+   OR depth = 0
+   OR is_comment(semantic_type) OR is_annotation(semantic_type);
+
+query TT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line']
+FROM ast_to_blocks_from('sel')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+/// Parse a number.|#[inline]|pub fn parse(s: &str) -> u32 {|    s.parse().unwrap()|}	6
+
+# Without the root row there is no file text to cut from: the body is the
+# definition's own peek, as before.
+statement ok
+CREATE TABLE sel_only AS
+SELECT * FROM read_ast('test/data/leading_docs/docs.rs', peek := 'full')
+WHERE name = 'parse' AND is_definition(semantic_type);
+
+query TT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line']
+FROM ast_to_blocks_from('sel_only')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+pub fn parse(s: &str) -> u32 {|    s.parse().unwrap()|}	8

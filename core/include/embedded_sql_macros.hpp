@@ -7288,6 +7288,7 @@ CREATE OR REPLACE MACRO ast_find_references(
 --   output and non-UTF-8 files.
 --
 -- Body content (outline, flat) is the definition's WHOLE source lines start_line..end_line,
+-- widened up to the doc comments and annotations directly above it (see the leads CTE),
 -- cut from the file's root-node text when the table holds the root row
 -- (depth 0). Whole lines keep the first line's indent, which a node's own
 -- peek loses because it begins at the node's column (duckeye#14). A table
@@ -7388,6 +7389,7 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 a.file_path,
                 a.language,
                 a.node_id,
+                a.parent_id,
                 a.name,
                 a.semantic_type,
                 a.start_line,
@@ -7399,11 +7401,11 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 CASE
                     WHEN is_function_definition(a.semantic_type) THEN 'function'
                     WHEN is_class_definition(a.semantic_type) THEN 'class'
-                    WHEN is_variable_definition(a.semantic_type) THEN 'variable'
-                    WHEN is_module_definition(a.semantic_type) THEN 'module'
 
 )SQLMACRO"
         R"SQLMACRO(
+                    WHEN is_variable_definition(a.semantic_type) THEN 'variable'
+                    WHEN is_module_definition(a.semantic_type) THEN 'module'
                     WHEN is_type_definition(a.semantic_type) THEN 'type'
                     ELSE 'other'
                 END AS definition_kind
@@ -7440,9 +7442,80 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 ELSE true
             END AS ok
         ),
+        -- The lines above a definition that belong to it: doc comments and
+        -- annotations (Rust `///` and `#[...]`, Go `//` docs, Java `/** */`,
+        -- Python decorators). The parsers put these BESIDE the definition, as
+        -- siblings before it, or (Python) in a wrapper node whose child the
+        -- definition is, so start_line..end_line alone cut them off.
+        --
+        -- The anchor is the definition, or its parent when that parent is an
+        -- annotation wrapper (Python's decorated_definition) or starts on the
+        -- definition's own line (Go's `const X = 1`, whose comment sits
+        -- beside the const_declaration; JavaScript's `export function`). Only
+        -- one level is climbed. A leading line is any
+        -- comment or annotation sibling before the anchor such that, from its
+        -- first line down to the anchor:
+        --   * no other kind of sibling ends on or after that line (so a
+        --     trailing `x = 1  # note` on the line above stays with x),
+        --   * no line is blank (a blank line ends the run, as it does for
+        --     rustdoc and go doc), and
+        --   * no line is an inner doc or shebang (`//!`, `/*!`, `#!`), which
+        --     document the enclosing module, not the next item.
+        -- The checks read the file's lines, so they need the root row (see
+        -- roots); without it a body is the definition's own peek, as before.
+        -- Headings keep the definition's own extent; only the body grows.
+        anchors AS (
+            SELECT
+                d.file_path,
+                d.node_id,
+                CASE WHEN w.node_id IS NOT NULL THEN w.node_id ELSE d.node_id END AS anchor_id,
+                CASE WHEN w.node_id IS NOT NULL THEN w.parent_id ELSE d.parent_id END AS anchor_parent,
+                CASE WHEN w.node_id IS NOT NULL THEN w.start_line ELSE d.start_line END AS anchor_line
+            FROM defs d
+            LEFT JOIN ast w ON w.file_path = d.file_path AND w.node_id = d.parent_id
+                           AND w.parent_id IS NOT NULL
+                           AND (is_annotation(w.semantic_type) AND w.start_line <= d.start_line
+                                OR w.start_line = d.start_line)
+        ),
+        lead_lines AS (
+            SELECT an.file_path, an.node_id, min(c.start_line) AS first_line
+            FROM anchors an
+            JOIN roots r ON r.file_path = an.file_path
+            JOIN ast c
+              ON c.file_path = an.file_path
+             AND c.parent_id = an.anchor_parent
+             AND c.node_id < an.anchor_id
+            WHERE (is_comment(c.semantic_type) OR is_annotation(c.semantic_type))
+              AND c.start_line < an.anchor_line
+              AND NOT EXISTS (
+                  SELECT 1 FROM ast s
+                  WHERE s.file_path = an.file_path
+                    AND s.parent_id = an.anchor_parent
+                    AND s.node_id < an.anchor_id
+                    AND NOT (is_comment(s.semantic_type) OR is_annotation(s.semantic_type))
+                    AND s.end_line >= c.start_line)
+              AND NOT list_bool_or(list_transform(
+                      string_split(r.root_text, chr(10))[c.start_line - r.root_start + 1
+                                                        : an.anchor_line - r.root_start],
+                      lambda l: trim(l) = ''
+                                OR starts_with(ltrim(l), '//!')
+                                OR starts_with(ltrim(l), '/*!')
+                                OR starts_with(ltrim(l), '#!')))
+            GROUP BY an.file_path, an.node_id
+        ),
+        leads AS (
+            SELECT an.file_path, an.node_id,
+                   least(an.anchor_line, coalesce(l.first_line, an.anchor_line)) AS lead_line
+            FROM anchors an
+            LEFT JOIN lead_lines l ON l.file_path = an.file_path AND l.node_id = an.node_id
+        ),
         def_info AS (
             SELECT
                 d.*,
+                -- The body's first line: the definition's, or its first
+                -- leading doc comment or annotation line (see leads).
+                CASE WHEN r.root_text IS NOT NULL THEN coalesce(ld.lead_line, d.start_line)
+                     ELSE d.start_line END AS body_start,
                 -- Definition-ancestor nesting depth via DFS pre-order
                 -- containment: ancestors are defs whose [node_id,
                 -- node_id + descendant_count] range covers this node.
@@ -7480,7 +7553,7 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 -- a node that ends at column 0 of the next line, is not body.
                 CASE WHEN r.root_text IS NOT NULL AND d.start_line IS NOT NULL AND d.end_line IS NOT NULL
                      THEN rtrim(array_to_string(
-                              string_split(r.root_text, chr(10))[d.start_line - r.root_start + 1
+                              string_split(r.root_text, chr(10))[coalesce(ld.lead_line, d.start_line) - r.root_start + 1
                                                                 : d.end_line - r.root_start + 1],
                               chr(10)), chr(10))
                      ELSE d.peek END AS body,
@@ -7492,6 +7565,7 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                      ELSE MAP([], [])::MAP(VARCHAR, VARCHAR) END AS extent_attrs
             FROM defs d
             LEFT JOIN roots r ON r.file_path = d.file_path
+            LEFT JOIN leads ld ON ld.file_path = d.file_path AND ld.node_id = d.node_id
         ),
         -- ---------------------------------------------------------------------
         -- Style 'source': the whole file, tiled into whole-line code blocks.
@@ -7561,6 +7635,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 ELSE true
             END AS ok
         ),
+
+)SQLMACRO"
+        R"SQLMACRO(
         -- One row per line, newline included; the last line has none when the
         -- file does not end in one. A file that ends in a newline splits into a
         -- final empty piece, which is not a line and is dropped.
@@ -7640,9 +7717,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             WHERE inlines = 'tree'
         ),
         -- The bytes before each node: from the previous sibling's end, or
-
-)SQLMACRO"
-        R"SQLMACRO(
         -- the parent's start for a first child, or byte 0 for the root.
         tree_lead_gaps AS (
             SELECT n.file_path, n.node_id, n.depth,
@@ -7784,6 +7858,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                                WHEN b.binder_id IS NOT NULL
                                    THEN CASE WHEN is_list(bp.semantic_type)
                                                   AND is_function_definition(bg.semantic_type)
+
+)SQLMACRO"
+        R"SQLMACRO(
                                              THEN 'name.parameter' ELSE 'name.definition' END
                                WHEN is_name_definition(n.flags)
                                    THEN CASE WHEN is_list(p.semantic_type)
@@ -7846,9 +7923,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 CAST(-1 AS BIGINT) AS sort_node,
                 0 AS sort_part,
                 'metadata' AS element_type,
-
-)SQLMACRO"
-        R"SQLMACRO(
                 'file_path: ' || f.file_path || chr(10) ||
                 'language: ' || coalesce(f.language, 'unknown') || chr(10) ||
                 'definitions: ' || (SELECT count(*) FROM defs d
@@ -7925,8 +7999,8 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 map_concat(
                     MAP {'language': coalesce(d.language, 'unknown')},
                     CASE WHEN d.start_line IS NOT NULL AND d.body IS NOT NULL
-                         THEN MAP {'start_line': d.start_line::VARCHAR,
-                                   'end_line': (d.start_line + len(string_split(
+                         THEN MAP {'start_line': d.body_start::VARCHAR,
+                                   'end_line': (d.body_start + len(string_split(
                                        CASE WHEN suffix(d.body, chr(10)) THEN d.body[1:-2]
                                             ELSE d.body END, chr(10))) - 1)::VARCHAR}
                          ELSE MAP([], [])::MAP(VARCHAR, VARCHAR) END)
@@ -8078,6 +8152,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_list(
     language := NULL,
     style := 'outline',
     include_bodies := true,
+
+)SQLMACRO"
+        R"SQLMACRO(
     include_metadata := true,
     base_heading_level := 1,
     max_heading_level := 6,
