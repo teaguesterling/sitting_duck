@@ -183,7 +183,7 @@ The §4 row is "specify the descriptor and layer-3 fingerprint in
 `spec/abi/module-abi.yaml`". The WASM row waits on premise C, which needs
 `emcc`; it is not installed in the environment that ran the spike.
 
-Findings that change the design:
+Findings:
 
 1. The descriptor needs a parse entry that takes `ExtractionConfig`
    (`parse_with_config`). `read_ast` calls `ParseContentTemplated(…, const
