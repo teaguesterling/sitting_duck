@@ -264,6 +264,10 @@ struct ASTNode {
 	// Content preview
 	string peek; // Source code snippet
 
+	// Input marker (#448), set on the parse root only; input_bytes < 0 on every other node.
+	int64_t input_bytes = -1;
+	bool peek_is_input = false; // full peek, and byte-for-byte equal to the whole input
+
 	// Legacy taxonomy fields (BACKWARD COMPATIBILITY)
 	uint8_t semantic_type = 0;   // 8-bit encoding: [ss kk tt ll] where:
 	                             // ss = super_kind (2 bits), kk = kind (2 bits)

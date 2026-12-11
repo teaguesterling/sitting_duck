@@ -88,6 +88,9 @@
 # measured to span BOTH files. A result confined to one file would make the
 # multi-file EXCEPT ALL unable to fail.
 
+# The digests leave out input_bytes and peek_is_input (#448), so the pinned
+# values still prove that every other column is unchanged.
+
 require sitting_duck
 
 # The pre-parsed single-file table. Default extraction options, exactly as the
@@ -133,7 +136,8 @@ SELECT count(*) FROM (
 # Before: 42  943333a1fc3d372c093849ee3679427e
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_definitions_from('t') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_definitions_from('t')) r;
 ----
 83	f8f043b5a6d85631418356f66a8db584
 
@@ -166,7 +170,8 @@ SELECT count(*) FROM (
 # only row that differs is the root, node 0, whose name is now its path.
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_containing_line_from('t', 10) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_containing_line_from('t', 10)) r;
 ----
 5	f17dafed5ddc2281754ebd6c5a06d773
 
@@ -206,7 +211,8 @@ SELECT count(*) FROM (
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_in_range_from('t', 1, 20) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_in_range_from('t', 1, 20)) r;
 ----
 115	0b892330e3e1186f49a2d91b61b9f566
 
@@ -336,13 +342,15 @@ SELECT count(*) FROM (
 # target `i`, three `self`, `value`. Before: 25  2b14596f2acb64be40cf4f4b095130f4
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_definitions_from('tq') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_definitions_from('tq')) r;
 ----
 37	a50a93855724f64ba17cbe4841b17b50
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_definitions('test/data/python/q*.py') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_definitions('test/data/python/q*.py')) r;
 ----
 37	a50a93855724f64ba17cbe4841b17b50
 
@@ -351,25 +359,29 @@ FROM ast_definitions('test/data/python/q*.py') r;
 # Before: 7  1e566d1b6bba4832e86fdc07da33855b. The in_range pins do not move.
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_containing_line_from('tq', 10) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_containing_line_from('tq', 10)) r;
 ----
 7	50a92c0881f437ce3648d921e1d28036
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_containing_line('test/data/python/q*.py', 10) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_containing_line('test/data/python/q*.py', 10)) r;
 ----
 7	50a92c0881f437ce3648d921e1d28036
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_in_range_from('tq', 1, 20) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_in_range_from('tq', 1, 20)) r;
 ----
 148	11903403f3457bd45898ed85d4e6dd22
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_in_range('test/data/python/q*.py', 1, 20) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_in_range('test/data/python/q*.py', 1, 20)) r;
 ----
 148	11903403f3457bd45898ed85d4e6dd22
 
@@ -530,13 +542,15 @@ SELECT
 # RE-BASELINED for #186: the two roots' names, as above. Before: 74ab1b2f0103a74eebf548f70d9cbb5b.
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_containing_line_from('tq_nullpar', 10) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_containing_line_from('tq_nullpar', 10)) r;
 ----
 7	2ace7b7a3dc35c7f2a128b579aa20a12
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_in_range_from('tq_nullpar', 1, 20) r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_in_range_from('tq_nullpar', 1, 20)) r;
 ----
 148	668d44bd1a4e437d9aa6594195dfb7d5
 

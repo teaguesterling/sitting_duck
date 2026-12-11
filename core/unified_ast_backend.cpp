@@ -458,18 +458,22 @@ vector<LogicalType> UnifiedASTBackend::GetHierarchicalTableSchema() {
 	    LogicalType::STRUCT(source_children),    // source
 	    LogicalType::STRUCT(structure_children), // structure
 	    LogicalType::STRUCT(context_children),   // context
-	    LogicalType::VARCHAR                     // peek
+	    LogicalType::VARCHAR,                    // peek
+	    LogicalType::BIGINT,                     // input_bytes (root only, #448)
+	    LogicalType::BOOLEAN                     // peek_is_input (root only, #448)
 	};
 }
 
 vector<string> UnifiedASTBackend::GetHierarchicalTableColumnNames() {
 	return {
-	    "node_id",   // BIGINT
-	    "type",      // VARCHAR (moved to base level)
-	    "source",    // STRUCT(file_path, language, start_line, start_column, end_line, end_column)
-	    "structure", // STRUCT(parent_id, depth, sibling_index, children_count, descendant_count, scope)
-	    "context",   // STRUCT(name, qualified_name, semantic_type, flags, native)
-	    "peek"       // VARCHAR
+	    "node_id",      // BIGINT
+	    "type",         // VARCHAR (moved to base level)
+	    "source",       // STRUCT(file_path, language, start_line, start_column, end_line, end_column)
+	    "structure",    // STRUCT(parent_id, depth, sibling_index, children_count, descendant_count, scope)
+	    "context",      // STRUCT(name, qualified_name, semantic_type, flags, native)
+	    "peek",         // VARCHAR
+	    "input_bytes",  // BIGINT, root only
+	    "peek_is_input" // BOOLEAN, root only
 	};
 }
 
@@ -666,6 +670,10 @@ vector<LogicalType> UnifiedASTBackend::GetFlatDynamicTableSchema(const Extractio
 		schema.push_back(LogicalType::VARCHAR); // peek
 	}
 
+	// Input marker (#448): always present, always last, NULL off the root.
+	schema.push_back(LogicalType::BIGINT);  // input_bytes
+	schema.push_back(LogicalType::BOOLEAN); // peek_is_input
+
 	return schema;
 }
 
@@ -737,6 +745,10 @@ vector<string> UnifiedASTBackend::GetFlatDynamicTableColumnNames(const Extractio
 	if (schema_config.peek != PeekLevel::NONE) {
 		names.push_back("peek");
 	}
+
+	// Input marker (#448)
+	names.push_back("input_bytes");
+	names.push_back("peek_is_input");
 
 	return names;
 }
@@ -1304,6 +1316,15 @@ void UnifiedASTBackend::ProjectToDynamicTable(const ASTResult &result, DataChunk
 			}
 		}
 
+		// Input marker (#448): the next two columns, after whatever came before.
+		if (node.input_bytes >= 0) {
+			CompatFlatDataMutable<int64_t>(output.data[col_idx])[count] = node.input_bytes;
+			CompatFlatDataMutable<bool>(output.data[col_idx + 1])[count] = node.peek_is_input;
+		} else {
+			FlatVector::SetNull(output.data[col_idx], count, true);
+			FlatVector::SetNull(output.data[col_idx + 1], count, true);
+		}
+
 		count++;
 		current_row++;
 	}
@@ -1522,10 +1543,10 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 
 	vector<RowData> collected_rows;
 
-	// Verify output chunk has correct number of columns (6 for hierarchical STRUCT schema)
-	if (output.ColumnCount() != 6) {
+	// Verify output chunk has correct number of columns (8 for hierarchical STRUCT schema)
+	if (output.ColumnCount() != 8) {
 		throw InternalException("Output chunk has " + to_string(output.ColumnCount()) +
-		                        " columns, expected 6 for hierarchical STRUCT schema");
+		                        " columns, expected 8 for hierarchical STRUCT schema");
 	}
 
 	// PASS 1: Collect all data in local C++ structures (NO vector operations)
@@ -1742,6 +1763,16 @@ void UnifiedASTBackend::ProjectToHierarchicalTableStreaming(const vector<ASTNode
 			peek_vec[row_idx] = peek_string;
 		} else {
 			peek_validity.SetInvalid(row_idx);
+		}
+
+		// Input marker (#448)
+		const auto &node = nodes[start_row + i];
+		if (node.input_bytes >= 0) {
+			CompatFlatDataMutable<int64_t>(output.data[6])[row_idx] = node.input_bytes;
+			CompatFlatDataMutable<bool>(output.data[7])[row_idx] = node.peek_is_input;
+		} else {
+			FlatVector::SetNull(output.data[6], row_idx, true);
+			FlatVector::SetNull(output.data[7], row_idx, true);
 		}
 	}
 

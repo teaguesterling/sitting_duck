@@ -333,7 +333,7 @@ SELECT
     (SELECT count(*) FROM (DESCRIBE SELECT * FROM read_ast('test/data/python/simple.py', source := 'full')))
   - (SELECT count(*) FROM (DESCRIBE SELECT * FROM read_ast('test/data/python/simple.py', source := 'lines')));
 ----
-22	26	4
+24	28	4
 
 # Every column that exists at 'lines' still exists at 'full' with the same
 # declared type.

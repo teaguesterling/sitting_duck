@@ -36,6 +36,9 @@
 # for ast_precedes, because every class in sample_app.py contains a function
 # and no function precedes a class. A zero baseline makes an EXCEPT vacuous.
 
+# The digests leave out input_bytes and peek_is_input (#448), so the pinned
+# values still prove that every other column is unchanged.
+
 require sitting_duck
 
 # The pre-parsed table every `_from` call below reads. Default extraction
@@ -363,7 +366,8 @@ true
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_has_from('t2', 'class_definition', 'function_definition') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_has_from('t2', 'class_definition', 'function_definition')) r;
 ----
 7	01a6ee9daf90d3223a9ac90881eb7600
 
@@ -372,32 +376,37 @@ FROM ast_has_from('t2', 'class_definition', 'function_definition') r;
 # change a single column on the way out.
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_has(['test/data/python/sample_app.py', 'test/data/python/inheritance.py'],
-             'class_definition', 'function_definition') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_has(['test/data/python/sample_app.py', 'test/data/python/inheritance.py'],
+             'class_definition', 'function_definition')) r;
 ----
 7	01a6ee9daf90d3223a9ac90881eb7600
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_not_has_from('t2', 'function_definition', 'class_definition') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_not_has_from('t2', 'function_definition', 'class_definition')) r;
 ----
 25	00986b75e96af35f545355813cef4e00
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_inside_from('t2', 'function_definition', 'class_definition') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_inside_from('t2', 'function_definition', 'class_definition')) r;
 ----
 20	119a76cb02f1957bd2fc09e60814fd6d
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_precedes_from('t2', 'import_statement', 'class_definition') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_precedes_from('t2', 'import_statement', 'class_definition')) r;
 ----
 2	7bc28efc95e88508abfb421f78155790
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
-FROM ast_follows_from('t2', 'function_definition', 'class_definition') r;
+FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
+      FROM ast_follows_from('t2', 'function_definition', 'class_definition')) r;
 ----
 5	e8d743be3a0165f339e8a0136577783c
 
