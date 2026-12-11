@@ -1,0 +1,243 @@
+# name: test/sql/bugs/issue_413_source_blockers.test
+# description: Bug #413 review blockers - style 'source' never returns a prefix, a decoy '<inline>' file, or a rewritten text (F1, F2, F3, N1)
+# group: [bugs]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# Rows that do not hold the text (cut-short peek).
+statement ok
+CREATE TABLE inline_short AS
+SELECT * FROM parse_ast(repeat('x = 1' || chr(10), 20), 'python', source := 'full');
+
+# A Latin-1 file.
+statement ok
+COPY (SELECT encode('name = ''Ren') || '\xE9'::BLOB || encode('''' || chr(10)) AS b)
+TO '__TEST_DIR__/s413_latin1.py' (FORMAT blob);
+
+# =============================================================================
+# Review blockers (PR #429, third review). The rule is peek_is_input IS TRUE.
+# =============================================================================
+
+# F1. YAML whose root ends before the input does: parse_ast keeps only a
+#     prefix, and peek_is_input is false. 'source' must give the whole text or
+#     an error, never the prefix. One table per probe text.
+
+statement ok
+CREATE TABLE f1_template AS
+SELECT * FROM parse_ast(E'a: 1\n{% if x %}\nb: 2\n{% endif %}\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_template', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_tab_indent AS
+SELECT * FROM parse_ast(E'a:\n\tb: 1\nc: 2\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_tab_indent', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_at_sign AS
+SELECT * FROM parse_ast(E'a: @x\nb: 2\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_at_sign', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_stray_bracket AS
+SELECT * FROM parse_ast(E'a: ]\nb: 2\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_stray_bracket', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_unclosed_quote AS
+SELECT * FROM parse_ast(E'a: 1\nb: "x\nc: 3\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_unclosed_quote', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_bad_indent AS
+SELECT * FROM parse_ast(E'a: 1\n  b: 2\nc: 3\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_bad_indent', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_form_feed AS
+SELECT * FROM parse_ast(E'a: 1\n' || chr(12) || E'\nb: 2\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_form_feed', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_trailing_form_feed AS
+SELECT * FROM parse_ast(E'a: 1\n' || chr(12), 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_trailing_form_feed', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_ansi_escape AS
+SELECT * FROM parse_ast(E'a: 1\nlog: "' || chr(27) || E'[31mred' || chr(27) || E'[0m"\nb: 2\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_ansi_escape', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_nul AS
+SELECT * FROM parse_ast(E'a: 1\n' || chr(0) || E'\nb: 2\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f1_nul', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE f1_multi_doc AS
+SELECT * FROM parse_ast(E'a: 1\n---\nb: 2\n...\nc: 3\n', 'yaml', peek := 'full', source := 'full');
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = E'a: 1\n---\nb: 2\n...\nc: 3\n'
+FROM ast_to_blocks_from('f1_multi_doc', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+statement ok
+CREATE TABLE f1_del_in_string AS
+SELECT * FROM parse_ast(E'a: "' || chr(127) || E'"\nb: 2\nsecret: 3\n', 'yaml', peek := 'full', source := 'full');
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = E'a: "' || chr(127) || E'"\nb: 2\nsecret: 3\n'
+FROM ast_to_blocks_from('f1_del_in_string', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+# F2. A file named '<inline>' in the working directory is never read for
+#     parse_ast rows. That decoy cannot be a case here: a test cannot delete
+#     it, and a leftover '<inline>' file breaks ast_copy_format.test (4k). It
+#     was measured by hand: with a 24-byte '<inline>' file in the cwd,
+#     '#429' returned the file's lines; this rule returns the parsed text.
+#     What is tested is the rule that makes it so: the rows are the text, and
+#     rows that are not the whole input are refused.
+statement ok
+CREATE TABLE f2_same_lines AS
+SELECT * FROM parse_ast(E'x = 1\ny = 2\n', 'python', peek := 'full', source := 'full');
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = E'x = 1\ny = 2\n'
+FROM ast_to_blocks_from('f2_same_lines', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+statement ok
+CREATE TABLE f2_fewer_lines AS
+SELECT * FROM parse_ast(E'x = 1\ny = 2\nz = 3\nw = 4\n', 'python', peek := 'full', source := 'full');
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = E'x = 1\ny = 2\nz = 3\nw = 4\n'
+FROM ast_to_blocks_from('f2_fewer_lines', style := 'source')
+WHERE block.element_type = 'code';
+----
+true
+
+# Rows that do not hold the text refuse, whatever the decoy holds.
+statement error
+SELECT * FROM ast_to_blocks_from('inline_short', style := 'source');
+----
+peek := 'full'
+
+# Tree mode takes the rows too.
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = E'x = 1\ny = 2\n'
+FROM ast_to_blocks_from('f2_same_lines', style := 'source', inlines := 'tree')
+WHERE block.kind = 'inline';
+----
+true
+
+# F3. A read_ast table of a non-UTF-8 file, renamed '<inline>' by the caller:
+#     its peek has '?' for the bad bytes and peek_is_input is false. Refused.
+statement ok
+CREATE TABLE f3_renamed AS
+SELECT * REPLACE ('<inline>' AS file_path)
+FROM read_ast('__TEST_DIR__/s413_latin1.py', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('f3_renamed', style := 'source');
+----
+the rows do not hold the whole text
+
+# N1. Text with a leading blank line or a byte order mark: peek_is_input is
+#     false (python, yaml), so 'source' refuses it with the same error. The
+#     file form, which re-reads the file, still serves it.
+statement ok
+CREATE TABLE n1_blank_py AS
+SELECT * FROM parse_ast(E'\nx = 1\n', 'python', peek := 'full', source := 'full');
+
+query I
+SELECT peek_is_input FROM n1_blank_py WHERE parent_id IS NULL;
+----
+false
+
+statement error
+SELECT * FROM ast_to_blocks_from('n1_blank_py', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE n1_bom_py AS
+SELECT * FROM parse_ast(chr(65279) || E'x = 1\n', 'python', peek := 'full', source := 'full');
+
+query I
+SELECT peek_is_input FROM n1_bom_py WHERE parent_id IS NULL;
+----
+false
+
+statement error
+SELECT * FROM ast_to_blocks_from('n1_bom_py', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+CREATE TABLE n1_blank_yaml AS
+SELECT * FROM parse_ast(E'\na: 1\n', 'yaml', peek := 'full', source := 'full');
+
+statement error
+SELECT * FROM ast_to_blocks_from('n1_blank_yaml', style := 'source');
+----
+the rows do not hold the whole text
+
+statement ok
+COPY (SELECT encode(E'\nx = 1\n') AS b) TO '__TEST_DIR__/s413_blank.py' (FORMAT blob);
+
+query I
+SELECT string_agg(block.content, '' ORDER BY element_order) = E'\nx = 1\n'
+FROM ast_to_blocks('__TEST_DIR__/s413_blank.py', style := 'source')
+WHERE block.element_type = 'code';
+----
+true

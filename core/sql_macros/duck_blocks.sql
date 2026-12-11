@@ -74,15 +74,19 @@
 --                  closing line are tiles of their own. A comment or decorator
 --                  line above a definition is outside the definition's lines,
 --                  so it ends the tile above rather than starting the next.
---   The bytes come from ast_source_bytes(file_path), not peek. The tiles are
---   cut by line numbers only, so any read_ast table works (no source := 'full'
---   needed), but it must hold each file's root row, and the file must still
---   have the parse's line count; otherwise the macro errors (#89). A table
---   parsed with source := 'full' (ast_to_blocks always does) is also checked
---   by byte size (#406). Two
---   definitions that share a line cannot be split by a whole-line cut: the
---   line goes to the later one. Not served: parse_ast output (no file to
---   re-read) and non-UTF-8 files (decode() errors).
+--   A readable file is re-read (ast_source_bytes(file_path)) and the rows' text
+--   is not used. The file must still have the parse's line count, or the macro
+--   errors (#89); a table with byte columns is also checked by byte size
+--   (#406). The tiles are cut by line numbers only, so any read_ast table works
+--   while its file is there, but it must hold exactly one root row per
+--   file_path. Only parse_ast output ('<inline>') is cut from the rows, and
+--   only when its root row says peek_is_input IS TRUE (parse_ast(...,
+--   peek := 'full'); #413, #448). '<inline>' is never looked up as a file.
+--   Two definitions that share a line cannot be split by a whole-line cut:
+--   the line goes to the later one. Not served: a read_ast table whose file
+--   is gone, parse_ast text whose root peek is not the input (it starts with
+--   blank space or a byte order mark, or the parser stopped early, as YAML
+--   does), parse_ast with language duckdb (no flag), and non-UTF-8 files.
 --
 -- Mapping (style := 'source', inlines := 'tree'; design D2-D4, 2026-12-03):
 --   file        -> the same metadata block, then ONE code block (level 1,
@@ -113,8 +117,8 @@
 --                  "Binds" is local to the binding's subtree: `x = 2; x = 3`
 --                  gives two name.definition leaves, which is right.
 --   Needs byte offsets (read_ast(..., source := 'full')) and an unfiltered
---   table; ast_to_blocks parses so. Not served, as for 'source': parse_ast
---   output and non-UTF-8 files.
+--   table; ast_to_blocks parses so. The bytes come as for 'source' (#413), with
+--   the same limits.
 --
 -- Body content (outline, flat) is the definition's WHOLE source lines start_line..end_line,
 -- widened up to the doc comments and annotations directly above it (see the leads CTE),
@@ -131,7 +135,8 @@
 -- only ('full' adds start_column/end_column/start_byte/end_byte). Exact
 -- source is available by slicing the file with those byte offsets, which is
 -- what ast_unparse_exact / ast_unparse_exact_from do; style 'source' uses
--- that route through ast_source_bytes. Outline and flat still cut from peek.
+-- that route through ast_source_bytes, except for parse_ast rows (#413).
+-- Outline and flat still cut from peek.
 -- Consequences:
 --   * ast_to_blocks parses internally with peek := 'full'.
 --   * ast_to_blocks_from requires the table to carry peek text when bodies
@@ -142,8 +147,8 @@
 --     truncates long definitions, and truncated-vs-full peek is not
 --     detectable per row — parse with peek := 'full' for complete bodies.
 --     (Exact source per node: ast_unparse_exact*, or source := 'full'
---     byte offsets.) Style 'source' does not read peek, so none of this
---     applies to it.
+--     byte offsets.) Style 'source' takes a root's peek only for parse_ast rows
+--     that hold the whole text, so none of this applies to it.
 
 -- =============================================================================
 -- ast_to_blocks_from: the converter engine, operates on a pre-parsed AST
@@ -475,33 +480,52 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- Style 'source': the whole file, tiled into whole-line code blocks.
         -- Every CTE below yields no rows for the other styles.
         -- ---------------------------------------------------------------------
-        -- The file's bytes, re-read with ast_source_bytes (the substrate the
-        -- byte-exact unparse uses; peek is presentation, never the source of
-        -- record). root_end_line is the parse's line count: tree-sitter's root
-        -- ends at EOF, so its end_line is the file's newline count + 1 (measured
-        -- on an empty file, a no-trailing-newline file and simple.cpp).
-        -- root_end_byte is the parse's byte size, for the same reason (#406).
-        -- Only a table parsed with source := 'full' has end_byte; the UNION ALL
-        -- BY NAME gives every other table the column, all NULL, so the check
-        -- below falls back to the line count alone.
+        -- The file's bytes: re-read with ast_source_bytes (the substrate the
+        -- byte-exact unparse uses); parse_ast rows have no file and give their
+        -- own text (#413, below). root_end_line is the parse's line count:
+        -- tree-sitter's root ends at EOF, so its end_line is the file's newline
+        -- count + 1 (measured on an empty file, a no-trailing-newline file and
+        -- simple.cpp). root_end_byte is the parse's byte size, for the same
+        -- reason (#406). Only a table parsed with source := 'full' has
+        -- end_byte; the UNION ALL BY NAME gives every other table the column,
+        -- all NULL, so the check below falls back to the line count alone.
+        -- n_roots > 1 is an error below, so any_value() never chooses between
+        -- two parses in any output.
         source_roots AS (
-            SELECT file_path, any_value(end_line) AS root_end_line,
-                   any_value(end_byte)::BIGINT AS root_end_byte
+            SELECT file_path, count(*) AS n_roots,
+                   any_value(end_line) AS root_end_line,
+                   any_value(end_byte)::BIGINT AS root_end_byte,
+                   any_value(peek) AS root_peek,
+                   bool_and(coalesce(peek_is_input, false)) AS root_peek_is_input
             FROM (SELECT * FROM ast WHERE depth = 0
                   UNION ALL BY NAME
-                  SELECT NULL::BIGINT AS end_byte WHERE false)
+                  SELECT NULL::BIGINT AS end_byte, NULL::BOOLEAN AS peek_is_input WHERE false)
             GROUP BY file_path
+        ),
+        -- #413: rows are the text only for parse_ast output ('<inline>') whose
+        -- root row says so (#448): peek_is_input IS TRUE means the root peek is
+        -- the whole input, unaltered. Nothing else is read to decide it: not the
+        -- byte offsets (a YAML root can end before the input does) and not a
+        -- file, so a file named '<inline>' is never looked up. A read_ast table
+        -- is never served from its rows, as its file is there to re-read.
+        source_rows_text AS (
+            SELECT file_path, root_peek
+            FROM source_roots
+            WHERE file_path = '<inline>' AND root_peek_is_input
         ),
         source_files AS (
             -- cblob: the bytes as a BLOB, which inlines := 'tree' cuts by
             -- byte offset.
             SELECT file_path, cblob, decode(cblob) AS text, octet_length(cblob) AS n_bytes,
-                   root_end_line, root_end_byte
+                   root_end_line, root_end_byte, from_rows
             FROM (SELECT f.file_path,
-                         ast_source_bytes(f.file_path) AS cblob,
-                         r.root_end_line, r.root_end_byte
+                         CASE WHEN f.file_path = '<inline>' THEN encode(rt.root_peek)
+                              ELSE ast_source_bytes(f.file_path) END AS cblob,
+                         r.root_end_line, r.root_end_byte,
+                         rt.file_path IS NOT NULL AS from_rows
                   FROM files f
                   LEFT JOIN source_roots r ON r.file_path = f.file_path
+                  LEFT JOIN source_rows_text rt ON rt.file_path = f.file_path
                   WHERE style = 'source')
         ),
         -- Honest failure (#89): no tiles from a partial or stale table. Line
@@ -514,25 +538,36 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                     'check the file against the parse; ''' ||
                     (SELECT min(file_path) FROM source_files WHERE root_end_line IS NULL) ||
                     ''' has none. Pass unfiltered read_ast output.')
+                WHEN style = 'source' AND EXISTS (SELECT 1 FROM source_roots WHERE n_roots > 1) THEN error(
+                    'ast_to_blocks: style ''source'' found more than one root row (depth 0) for ''' ||
+                    (SELECT min(file_path) FROM source_roots WHERE n_roots > 1) ||
+                    ''': the table holds several parses under one file_path (all parse_ast '
+                    'results are ''<inline>''). Convert one parse at a time.')
+                WHEN EXISTS (SELECT 1 FROM source_files WHERE text IS NULL AND file_path = '<inline>') THEN error(
+                    'ast_to_blocks: style ''source'' takes parse_ast text from the rows, and '
+                    '''<inline>'' was not readable: the rows do not hold the whole text. Use '
+                    'parse_ast(text, language, peek := ''full''). Text that starts with blank '
+                    'space or a byte order mark, and YAML that does not parse whole, is not '
+                    'held whole; parse it from a file.')
                 WHEN EXISTS (SELECT 1 FROM source_files WHERE text IS NULL) THEN error(
                     'ast_to_blocks: style ''source'' re-reads the file, and ''' ||
                     (SELECT min(file_path) FROM source_files WHERE text IS NULL) ||
                     ''' was not readable (parse_ast output has no file). '
                     'Parse from a file with read_ast.')
                 WHEN EXISTS (SELECT 1 FROM source_files
-                             WHERE len(string_split(text, chr(10))) <> root_end_line) THEN error(
+                             WHERE NOT from_rows AND len(string_split(text, chr(10))) <> root_end_line) THEN error(
                     'ast_to_blocks: ''' ||
                     (SELECT min(file_path) FROM source_files
-                     WHERE len(string_split(text, chr(10))) <> root_end_line) ||
+                     WHERE NOT from_rows AND len(string_split(text, chr(10))) <> root_end_line) ||
                     ''' does not have the line count of its parse: the file changed since it '
                     'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
                     'which parses and reads in one statement.')
                 -- #406: a change that keeps the line count. Checked only when
                 -- the parse recorded its byte size (source := 'full').
                 WHEN EXISTS (SELECT 1 FROM source_files
-                             WHERE n_bytes <> root_end_byte) THEN error(
+                             WHERE NOT from_rows AND n_bytes <> root_end_byte) THEN error(
                     'ast_to_blocks: ''' ||
-                    (SELECT min(file_path) FROM source_files WHERE n_bytes <> root_end_byte) ||
+                    (SELECT min(file_path) FROM source_files WHERE NOT from_rows AND n_bytes <> root_end_byte) ||
                     ''' does not have the byte size of its parse: the file changed since it '
                     'was parsed. Re-parse, or call ast_to_blocks(path, style := ''source''), '
                     'which parses and reads in one statement.')

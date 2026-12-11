@@ -30,6 +30,8 @@ Complete reference for `read_ast()` output columns.
 | `children_count` | UINTEGER | Direct child count |
 | `descendant_count` | UINTEGER | Total descendant count |
 | `peek` | VARCHAR | Source code snippet |
+| `input_bytes` | BIGINT | Root row only: length of the parsed input in bytes. NULL on other rows. See [below](#input_bytes--peek_is_input) |
+| `peek_is_input` | BOOLEAN | Root row only: true when the root `peek` is the whole input. NULL on other rows |
 
 **Additional columns with `source := 'full'`:**
 
@@ -657,6 +659,17 @@ WHERE parent_id IS NULL;
 
 If a `prune` policy removes the root, no row carries these values.
 
+**Limits:**
+
+- **Language `duckdb`:** both columns are NULL on every row, on every path. Its
+  root row has `parent_id` 0, not NULL, so `WHERE parent_id IS NULL` finds no
+  root there. Select the root with `depth = 0`.
+- **Leading blank line or byte order mark:** for Python and YAML the root node
+  starts after the blank line or the mark, so its `peek` is shorter than the
+  input and `peek_is_input` is false. `ast_to_blocks_from(..., style :=
+  'source')` refuses such `parse_ast` rows. The flag is not wrong: the root
+  `peek` is not the input. Parse the text from a file instead.
+
 ---
 
 ## Column Availability by Parameter
@@ -687,6 +700,8 @@ If a `prune` policy removes the root, no row carries these values.
 | `descendant_count` | Yes* | Yes* | Yes* | Yes |
 | `scope` | Yes | Yes | Yes | Yes |
 | `peek` | Yes** | Yes** | Yes** | Yes** |
+| `input_bytes` | Yes | Yes | Yes | Yes |
+| `peek_is_input` | Yes | Yes | Yes | Yes |
 
 \* Depends on `structure` parameter
 \** Depends on `peek` parameter
