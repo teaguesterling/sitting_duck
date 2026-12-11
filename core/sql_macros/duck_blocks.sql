@@ -284,8 +284,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- above it beside the class body, not in it. A leading line is any
         -- comment or annotation sibling before the anchor such that, from its
         -- first line down to the anchor:
-        --   * no other kind of sibling ends on or after that line (so a
-        --     trailing `x = 1  # note` on the line above stays with x),
+        --   * no other kind of sibling, a decorated definition included, ends
+        --     on or after that line (so a trailing `x = 1  # note` on the line
+        --     above stays with x),
         --   * no line is blank (a blank line ends the run, as it does for
         --     rustdoc and go doc; spaces, tabs and the \r of CRLF are blank),
         --     and
@@ -339,18 +340,24 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             SELECT file_path, unnest(stops) + root_start - 1 AS line
             FROM stop_lists
         ),
-        -- The anchors' siblings. other_end: the last line that any earlier
-        -- sibling other than a comment or annotation reaches.
+        -- The anchors' siblings. is_lead: a comment or annotation. Python's
+        -- decorated_definition is classed as an annotation but is a whole
+        -- definition, so it ends a run like any other code (its own decorators
+        -- are inside it). The test is on the node type because a selection can
+        -- hold the wrapper without the definition in it.
+        -- other_end: the last line that any earlier sibling other than a
+        -- leading one reaches.
         siblings AS (
-            SELECT s.file_path, s.parent_id, s.node_id, s.start_line,
-                   is_comment(s.semantic_type) OR is_annotation(s.semantic_type) AS is_lead,
-                   max(CASE WHEN NOT (is_comment(s.semantic_type) OR is_annotation(s.semantic_type))
-                            THEN s.end_line END)
-                       OVER (PARTITION BY s.file_path, s.parent_id ORDER BY s.node_id
+            SELECT file_path, parent_id, node_id, start_line, is_lead,
+                   max(CASE WHEN NOT is_lead THEN end_line END)
+                       OVER (PARTITION BY file_path, parent_id ORDER BY node_id
                              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS other_end
-            FROM ast s
-            SEMI JOIN anchors an
-                   ON an.file_path = s.file_path AND an.anchor_parent = s.parent_id
+            FROM (SELECT s.file_path, s.parent_id, s.node_id, s.start_line, s.end_line,
+                         (is_comment(s.semantic_type) OR is_annotation(s.semantic_type))
+                             AND s.type <> 'decorated_definition' AS is_lead
+                  FROM ast s
+                  SEMI JOIN anchors an
+                         ON an.file_path = s.file_path AND an.anchor_parent = s.parent_id)
         ),
         -- barrier: a leading line must come after it.
         barriers AS (

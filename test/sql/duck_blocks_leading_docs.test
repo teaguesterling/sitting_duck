@@ -118,3 +118,39 @@ WHERE block.element_type = 'code' ORDER BY element_order;
     # about g|    @d|    def g(self):|        pass	2	5
     # about h|    @d|    def h(self):|        pass	7	10
     @d|    def i(self):|        pass	14	16
+
+# A definition ends the run above the next one, decorated or not: each block
+# holds its own lines and its own comment and decorators, nothing of the
+# definition before it.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/adjacent.py')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+@d|def a():|    pass	1	3
+@d|def b():|    pass	4	6
+    @property|    def x(self):|        return 1	9	11
+    def y(self):|        return 2	12	13
+@overload|def f(v: int): ...	15	16
+@overload|def f(v: str): ...	17	18
+def f(v):|    return v	19	20
+@d|def g():|    pass	22	24
+z = 2	25	25
+@d|def h():|    pass	27	29
+# about i|@d|def i():|    pass	30	33
+
+# The same for a selection that holds the decorated definitions as annotation
+# rows without the definitions inside them (as duckeye -Q makes).
+statement ok
+CREATE TABLE sel_adj AS
+SELECT * FROM read_ast('test/data/leading_docs/adjacent.py', peek := 'full')
+WHERE name = 'b' AND is_definition(semantic_type)
+   OR depth = 0
+   OR is_comment(semantic_type) OR is_annotation(semantic_type);
+
+query TT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line']
+FROM ast_to_blocks_from('sel_adj')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+@d|def b():|    pass	4
