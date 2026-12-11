@@ -340,11 +340,20 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             SELECT file_path, unnest(stops) + root_start - 1 AS line
             FROM stop_lists
         ),
-        -- The anchors' siblings. is_lead: a comment or annotation. Python's
-        -- decorated_definition is classed as an annotation but is a whole
-        -- definition, so it ends a run like any other code (its own decorators
-        -- are inside it). The test is on the node type because a selection can
-        -- hold the wrapper without the definition in it.
+        -- The anchors' siblings. is_lead says which of them may lead a block:
+        --   * a comment;
+        --   * an annotation that is a keyword token (`pub`, `static`): one
+        --     word, so it cannot hold code;
+        --   * an annotation of a type listed below: a decorator-like marker or
+        --     a modifier that belongs to the declaration after it.
+        -- Every other node ends a run like any other code. The annotation class
+        -- also holds whole code (Python's decorated_definition, C and C++
+        -- linkage_specification, Zig's comptime_statement) and statements of
+        -- their own (Python global and nonlocal, Rust `#![...]`, Kotlin
+        -- `@file:`), so a type is a lead only when it is listed: a type we
+        -- have not looked at cannot swallow the code above a definition.
+        -- The test is on the node itself, because a selection can hold a
+        -- wrapper without the definition in it.
         -- other_end: the last line that any earlier sibling other than a
         -- leading one reaches.
         siblings AS (
@@ -353,8 +362,27 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                        OVER (PARTITION BY file_path, parent_id ORDER BY node_id
                              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS other_end
             FROM (SELECT s.file_path, s.parent_id, s.node_id, s.start_line, s.end_line,
-                         (is_comment(s.semantic_type) OR is_annotation(s.semantic_type))
-                             AND s.type <> 'decorated_definition' AS is_lead
+                         is_comment(s.semantic_type)
+                         OR is_annotation(s.semantic_type)
+                            AND (is_syntax_only(s.flags)
+                                 OR s.type IN (
+                                     -- annotations and attributes
+                                     'annotation', 'marker_annotation', 'attribute',
+                                     'attribute_item', 'attribute_list',
+                                     'attribute_declaration', 'attribute_specifier',
+                                     '__attribute__', '__declspec',
+                                     -- modifiers
+                                     'modifiers', 'visibility_modifier',
+                                     'accessibility_modifier', 'override_modifier',
+                                     'static_modifier', 'final_modifier',
+                                     'abstract_modifier', 'mutation_modifier',
+                                     'mutable_specifier', 'virtual_specifier',
+                                     'explicit_function_specifier',
+                                     'storage_class_specifier', 'type_qualifier',
+                                     'alignas_qualifier', 'gnu_asm_qualifier',
+                                     'ms_declspec_modifier', 'ms_restrict_modifier',
+                                     'ms_pointer_modifier', 'ms_call_modifier',
+                                     '__forceinline', '__stdcall')) AS is_lead
                   FROM ast s
                   SEMI JOIN anchors an
                          ON an.file_path = s.file_path AND an.anchor_parent = s.parent_id)

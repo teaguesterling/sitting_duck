@@ -7514,11 +7514,20 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             SELECT file_path, unnest(stops) + root_start - 1 AS line
             FROM stop_lists
         ),
-        -- The anchors' siblings. is_lead: a comment or annotation. Python's
-        -- decorated_definition is classed as an annotation but is a whole
-        -- definition, so it ends a run like any other code (its own decorators
-        -- are inside it). The test is on the node type because a selection can
-        -- hold the wrapper without the definition in it.
+        -- The anchors' siblings. is_lead says which of them may lead a block:
+        --   * a comment;
+        --   * an annotation that is a keyword token (`pub`, `static`): one
+        --     word, so it cannot hold code;
+        --   * an annotation of a type listed below: a decorator-like marker or
+        --     a modifier that belongs to the declaration after it.
+        -- Every other node ends a run like any other code. The annotation class
+        -- also holds whole code (Python's decorated_definition, C and C++
+        -- linkage_specification, Zig's comptime_statement) and statements of
+        -- their own (Python global and nonlocal, Rust `#![...]`, Kotlin
+        -- `@file:`), so a type is a lead only when it is listed: a type we
+        -- have not looked at cannot swallow the code above a definition.
+        -- The test is on the node itself, because a selection can hold a
+        -- wrapper without the definition in it.
         -- other_end: the last line that any earlier sibling other than a
         -- leading one reaches.
         siblings AS (
@@ -7527,8 +7536,27 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                        OVER (PARTITION BY file_path, parent_id ORDER BY node_id
                              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS other_end
             FROM (SELECT s.file_path, s.parent_id, s.node_id, s.start_line, s.end_line,
-                         (is_comment(s.semantic_type) OR is_annotation(s.semantic_type))
-                             AND s.type <> 'decorated_definition' AS is_lead
+                         is_comment(s.semantic_type)
+                         OR is_annotation(s.semantic_type)
+                            AND (is_syntax_only(s.flags)
+                                 OR s.type IN (
+                                     -- annotations and attributes
+                                     'annotation', 'marker_annotation', 'attribute',
+                                     'attribute_item', 'attribute_list',
+                                     'attribute_declaration', 'attribute_specifier',
+                                     '__attribute__', '__declspec',
+                                     -- modifiers
+                                     'modifiers', 'visibility_modifier',
+                                     'accessibility_modifier', 'override_modifier',
+                                     'static_modifier', 'final_modifier',
+                                     'abstract_modifier', 'mutation_modifier',
+                                     'mutable_specifier', 'virtual_specifier',
+                                     'explicit_function_specifier',
+                                     'storage_class_specifier', 'type_qualifier',
+                                     'alignas_qualifier', 'gnu_asm_qualifier',
+                                     'ms_declspec_modifier', 'ms_restrict_modifier',
+                                     'ms_pointer_modifier', 'ms_call_modifier',
+                                     '__forceinline', '__stdcall')) AS is_lead
                   FROM ast s
                   SEMI JOIN anchors an
                          ON an.file_path = s.file_path AND an.anchor_parent = s.parent_id)
@@ -7608,6 +7636,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                               chr(10)), chr(10))
                      ELSE d.peek END AS body,
                 -- The definition's extent, for its heading. Omitted, not NULL,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 -- when the source has no lines.
                 CASE WHEN d.start_line IS NOT NULL AND d.end_line IS NOT NULL
                      THEN MAP {'start_line': d.start_line::VARCHAR,
@@ -7640,9 +7671,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         ),
         source_files AS (
             -- cblob: the bytes as a BLOB, which inlines := 'tree' cuts by
-
-)SQLMACRO"
-        R"SQLMACRO(
             -- byte offset.
             SELECT file_path, cblob, decode(cblob) AS text, octet_length(cblob) AS n_bytes,
                    root_end_line, root_end_byte
@@ -7838,6 +7866,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- text is its name, the FIRST in source order (pre-order) binds. So
         -- in `x = x` only the left x binds, and in `def f(): return f()` the
         -- inner f is a reference. A leaf first for several definitions takes
+
+)SQLMACRO"
+        R"SQLMACRO(
         -- the nearest (innermost) one as its binder.
         --   * A callee never binds: a leaf whose parent is a call is skipped,
         --     unless that call is the definition's own child (Lua's
@@ -7867,9 +7898,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                    AND l.leaf_text = d.name
                   JOIN tree_nodes lp ON lp.file_path = l.file_path AND lp.node_id = l.parent_id
                   WHERE is_definition(d.semantic_type) AND NOT is_syntax_only(d.flags)
-
-)SQLMACRO"
-        R"SQLMACRO(
                     AND d.name <> ''
                     AND l.descendant_count = 0
                     AND (get_kind(l.semantic_type) = 'NAME'
@@ -8084,6 +8112,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             UNION ALL
 
             -- Tree: the one code block, which holds every inline below. Its
+
+)SQLMACRO"
+        R"SQLMACRO(
             -- content is NULL (spec: a container with children has none);
             -- its lines are the file's.
             SELECT
@@ -8130,9 +8161,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                    'text', MAP([], [])::MAP(VARCHAR, VARCHAR)
             FROM tree_trail_gaps g
             WHERE g.gap_end > g.gap_start
-
-)SQLMACRO"
-        R"SQLMACRO(
         ),
         ordered AS (
             SELECT

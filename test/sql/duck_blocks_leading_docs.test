@@ -154,3 +154,48 @@ FROM ast_to_blocks_from('sel_adj')
 WHERE block.element_type = 'code' ORDER BY element_order;
 ----
 @d|def b():|    pass	4
+
+# Only comments, annotation markers and modifiers lead a block. Some other node
+# types are classed as annotations but hold code, or are statements of their
+# own; they end a run. C++ `extern "C"`: after a braced block, adjacent
+# one-line wrappers, and declarations. A comment above the wrapper still joins.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/extern_c.cpp')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+void x() {}	2	2
+void after_block() {}	4	4
+extern "C" void a() {}	6	6
+extern "C" void b() {}	7	7
+void c() {}	8	8
+extern "C" void d();	10	10
+extern "C" int e;	11	11
+void after_decls() {}	12	12
+// about f|extern "C" void f() {}	14	15
+
+# Python: `global` and `nonlocal` are statements, not part of the next def.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/scope_statements.py')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+    def g():|        pass	3	4
+        def q():|            pass	11	12
+
+# Kotlin: a `@file:` annotation is about the file, not the next function.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/file_annotation.kt')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+@Deprecated|fun f() {}	2	3
+
+# Zig: `pub` is a token beside the definition. It does not end the run, so the
+# doc comment above it still joins.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/modifier.zig')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+    /// doc for x|    pub const x = 1;	2	3
