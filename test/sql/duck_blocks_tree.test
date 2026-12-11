@@ -740,6 +740,10 @@ SELECT count(*) FROM (
 # md5 of every block of every file, for the default style and for 'source',
 # measured on the 131fe9f build, then re-pinned after merging dev/v1.22.0: one row of
 # cpp/simple.cpp (line 44, `operator+=`) now ends `Calculator&` (#342, PR #424).
+# Re-pinned again when outline bodies began at the comments directly above a
+# definition (duck_blocks_leading_docs.test): three code blocks gained their comment
+# line (`// Operator overloading`, `// Free function`, `# Configuration`). The
+# 'source' hash did not change.
 # inlines defaults to 'none'.
 query II
 SELECT
@@ -753,7 +757,7 @@ SELECT
                          'test/data/go/simple.go', 'test/data/python/macros/blocks_demo.py'],
                         style := 'source'));
 ----
-b8f6698b140a634d394716ec4c428d9a	c7c837b9ea36b4d9f32d1ba39ab7a6d4
+0e70b9738010b2108233071b58b8a2ef	c7c837b9ea36b4d9f32d1ba39ab7a6d4
 
 # =============================================================================
 # Honest failure (issue #89)
