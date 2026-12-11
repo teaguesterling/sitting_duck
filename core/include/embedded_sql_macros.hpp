@@ -7452,13 +7452,18 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- annotation wrapper (Python's decorated_definition) or starts on the
         -- definition's own line (Go's `const X = 1`, whose comment sits
         -- beside the const_declaration; JavaScript's `export function`). Only
-        -- one level is climbed. A leading line is any
+        -- one level is climbed, with one exception: an annotation wrapper that
+        -- opens its parent (the first, decorated member of a Python class)
+        -- climbs to that parent too, because the grammar puts the comment
+        -- above it beside the class body, not in it. A leading line is any
         -- comment or annotation sibling before the anchor such that, from its
         -- first line down to the anchor:
-        --   * no other kind of sibling ends on or after that line (so a
-        --     trailing `x = 1  # note` on the line above stays with x),
+        --   * no other kind of sibling, a decorated definition included, ends
+        --     on or after that line (so a trailing `x = 1  # note` on the line
+        --     above stays with x),
         --   * no line is blank (a blank line ends the run, as it does for
-        --     rustdoc and go doc), and
+        --     rustdoc and go doc; spaces, tabs and the \r of CRLF are blank),
+        --     and
         --   * no line is an inner doc or shebang (`//!`, `/*!`, `#!`), which
         --     document the enclosing module, not the next item.
         -- The checks read the file's lines, so they need the root row (see
@@ -7468,40 +7473,113 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             SELECT
                 d.file_path,
                 d.node_id,
-                CASE WHEN w.node_id IS NOT NULL THEN w.node_id ELSE d.node_id END AS anchor_id,
-                CASE WHEN w.node_id IS NOT NULL THEN w.parent_id ELSE d.parent_id END AS anchor_parent,
-                CASE WHEN w.node_id IS NOT NULL THEN w.start_line ELSE d.start_line END AS anchor_line
+                coalesce(g.node_id, w.node_id, d.node_id) AS anchor_id,
+                CASE WHEN g.node_id IS NOT NULL THEN g.parent_id
+                     WHEN w.node_id IS NOT NULL THEN w.parent_id
+                     ELSE d.parent_id END AS anchor_parent,
+                coalesce(g.start_line, w.start_line, d.start_line) AS anchor_line
             FROM defs d
             LEFT JOIN ast w ON w.file_path = d.file_path AND w.node_id = d.parent_id
                            AND w.parent_id IS NOT NULL
                            AND (is_annotation(w.semantic_type) AND w.start_line <= d.start_line
                                 OR w.start_line = d.start_line)
+            LEFT JOIN ast g ON g.file_path = w.file_path AND g.node_id = w.parent_id
+                           AND g.parent_id IS NOT NULL
+                           AND is_annotation(w.semantic_type)
+                           AND g.start_line = w.start_line
+        ),
+        -- The cost must stay near-linear in definitions plus lines, so nothing
+        -- below pairs a definition with every earlier sibling or splits the
+        -- file once per definition: each file is split once, a running maximum
+        -- and an ASOF join find where each run has to stop, and a second ASOF
+        -- join picks the first comment after that point.
+        --
+        -- The numbers of the lines that end a run. The list is built before
+        -- the unnest (MATERIALIZED), because an unnest next to root_text
+        -- copies the whole text onto every line.
+        stop_lists AS MATERIALIZED (
+            SELECT file_path,
+                   list_filter(
+                       list_transform(string_split(root_text, chr(10)), lambda l, i:
+                           CASE WHEN trim(l, ' ' || chr(9) || chr(13)) = ''
+                                     OR starts_with(ltrim(l), '//!')
+                                     OR starts_with(ltrim(l), '/*!')
+                                     OR starts_with(ltrim(l), '#!')
+                                THEN i END),
+                       lambda i: i IS NOT NULL) AS stops,
+                   root_start
+            FROM roots
+        ),
+        stop_lines AS (
+            SELECT file_path, unnest(stops) + root_start - 1 AS line
+            FROM stop_lists
+        ),
+        -- The anchors' siblings. is_lead says which of them may lead a block:
+        --   * a comment;
+        --   * an annotation that is a keyword token (`pub`, `static`): one
+        --     word, so it cannot hold code;
+        --   * an annotation of a type listed below: a decorator-like marker or
+        --     a modifier that belongs to the declaration after it.
+        -- Every other node ends a run like any other code. The annotation class
+        -- also holds whole code (Python's decorated_definition, C and C++
+        -- linkage_specification, Zig's comptime_statement) and statements of
+        -- their own (Python global and nonlocal, Rust `#![...]`, Kotlin
+        -- `@file:`), so a type is a lead only when it is listed: a type we
+        -- have not looked at cannot swallow the code above a definition.
+        -- The test is on the node itself, because a selection can hold a
+        -- wrapper without the definition in it.
+        -- other_end: the last line that any earlier sibling other than a
+        -- leading one reaches.
+        siblings AS (
+            SELECT file_path, parent_id, node_id, start_line, is_lead,
+                   max(CASE WHEN NOT is_lead THEN end_line END)
+                       OVER (PARTITION BY file_path, parent_id ORDER BY node_id
+                             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS other_end
+            FROM (SELECT s.file_path, s.parent_id, s.node_id, s.start_line, s.end_line,
+                         is_comment(s.semantic_type)
+                         OR is_annotation(s.semantic_type)
+                            AND (is_syntax_only(s.flags)
+                                 OR s.type IN (
+                                     -- annotations and attributes
+                                     'annotation', 'marker_annotation', 'attribute',
+                                     'attribute_item', 'attribute_list',
+                                     'attribute_declaration', 'attribute_specifier',
+                                     '__attribute__', '__declspec',
+                                     -- modifiers
+                                     'modifiers', 'visibility_modifier',
+                                     'accessibility_modifier', 'override_modifier',
+                                     'static_modifier', 'final_modifier',
+                                     'abstract_modifier', 'mutation_modifier',
+                                     'mutable_specifier', 'virtual_specifier',
+                                     'explicit_function_specifier',
+                                     'storage_class_specifier', 'type_qualifier',
+                                     'alignas_qualifier', 'gnu_asm_qualifier',
+                                     'ms_declspec_modifier', 'ms_restrict_modifier',
+                                     'ms_pointer_modifier', 'ms_call_modifier',
+                                     '__forceinline', '__stdcall')) AS is_lead
+                  FROM ast s
+                  SEMI JOIN anchors an
+                         ON an.file_path = s.file_path AND an.anchor_parent = s.parent_id)
+        ),
+        -- barrier: a leading line must come after it.
+        barriers AS (
+            SELECT an.file_path, an.node_id, an.anchor_parent, an.anchor_line,
+                   greatest(coalesce(s.other_end, 0), coalesce(f.line, 0)) AS barrier
+            FROM anchors an
+            SEMI JOIN stop_lists r ON r.file_path = an.file_path
+            JOIN siblings s ON s.file_path = an.file_path AND s.node_id = an.anchor_id
+            -- the nearest stop line above the anchor, if any
+            ASOF LEFT JOIN stop_lines f
+              ON f.file_path = an.file_path AND an.anchor_line > f.line
         ),
         lead_lines AS (
-            SELECT an.file_path, an.node_id, min(c.start_line) AS first_line
-            FROM anchors an
-            JOIN roots r ON r.file_path = an.file_path
-            JOIN ast c
-              ON c.file_path = an.file_path
-             AND c.parent_id = an.anchor_parent
-             AND c.node_id < an.anchor_id
-            WHERE (is_comment(c.semantic_type) OR is_annotation(c.semantic_type))
-              AND c.start_line < an.anchor_line
-              AND NOT EXISTS (
-                  SELECT 1 FROM ast s
-                  WHERE s.file_path = an.file_path
-                    AND s.parent_id = an.anchor_parent
-                    AND s.node_id < an.anchor_id
-                    AND NOT (is_comment(s.semantic_type) OR is_annotation(s.semantic_type))
-                    AND s.end_line >= c.start_line)
-              AND NOT list_bool_or(list_transform(
-                      string_split(r.root_text, chr(10))[c.start_line - r.root_start + 1
-                                                        : an.anchor_line - r.root_start],
-                      lambda l: trim(l) = ''
-                                OR starts_with(ltrim(l), '//!')
-                                OR starts_with(ltrim(l), '/*!')
-                                OR starts_with(ltrim(l), '#!')))
-            GROUP BY an.file_path, an.node_id
+            SELECT b.file_path, b.node_id, c.start_line AS first_line
+            FROM barriers b
+            ASOF JOIN (SELECT file_path, parent_id, start_line FROM siblings WHERE is_lead) c
+              ON c.file_path = b.file_path
+             AND c.parent_id = b.anchor_parent
+             AND b.barrier < c.start_line
+            WHERE c.start_line < b.anchor_line
         ),
         leads AS (
             SELECT an.file_path, an.node_id,
@@ -7558,6 +7636,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                               chr(10)), chr(10))
                      ELSE d.peek END AS body,
                 -- The definition's extent, for its heading. Omitted, not NULL,
+
+)SQLMACRO"
+        R"SQLMACRO(
                 -- when the source has no lines.
                 CASE WHEN d.start_line IS NOT NULL AND d.end_line IS NOT NULL
                      THEN MAP {'start_line': d.start_line::VARCHAR,
@@ -7635,9 +7716,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 ELSE true
             END AS ok
         ),
-
-)SQLMACRO"
-        R"SQLMACRO(
         -- One row per line, newline included; the last line has none when the
         -- file does not end in one. A file that ends in a newline splits into a
         -- final empty piece, which is not a line and is dropped.
@@ -7788,6 +7866,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
         -- text is its name, the FIRST in source order (pre-order) binds. So
         -- in `x = x` only the left x binds, and in `def f(): return f()` the
         -- inner f is a reference. A leaf first for several definitions takes
+
+)SQLMACRO"
+        R"SQLMACRO(
         -- the nearest (innermost) one as its binder.
         --   * A callee never binds: a leaf whose parent is a call is skipped,
         --     unless that call is the definition's own child (Lua's
@@ -7858,9 +7939,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                                WHEN b.binder_id IS NOT NULL
                                    THEN CASE WHEN is_list(bp.semantic_type)
                                                   AND is_function_definition(bg.semantic_type)
-
-)SQLMACRO"
-        R"SQLMACRO(
                                              THEN 'name.parameter' ELSE 'name.definition' END
                                WHEN is_name_definition(n.flags)
                                    THEN CASE WHEN is_list(p.semantic_type)
@@ -8034,6 +8112,9 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
             UNION ALL
 
             -- Tree: the one code block, which holds every inline below. Its
+
+)SQLMACRO"
+        R"SQLMACRO(
             -- content is NULL (spec: a container with children has none);
             -- its lines are the file's.
             SELECT
@@ -8152,9 +8233,6 @@ CREATE OR REPLACE MACRO ast_to_blocks_list(
     language := NULL,
     style := 'outline',
     include_bodies := true,
-
-)SQLMACRO"
-        R"SQLMACRO(
     include_metadata := true,
     base_heading_level := 1,
     max_heading_level := 6,
