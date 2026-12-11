@@ -129,7 +129,7 @@ SELECT input_bytes, peek_is_input FROM parse_ast('', 'python', peek := 'full') W
 # A YAML file with a NUL byte: the root stops early.
 query III
 SELECT input_bytes, input_bytes > end_byte, peek_is_input
-FROM read_ast('test/data/root_input/nul.yaml', peek := 'full', source := 'full', ignore_errors := false) WHERE parent_id IS NULL;
+FROM read_ast('test/data/root_input/zero_byte.yaml', peek := 'full', source := 'full', ignore_errors := false) WHERE parent_id IS NULL;
 ----
 12	true	false
 
