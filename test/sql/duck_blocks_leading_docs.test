@@ -88,3 +88,33 @@ FROM ast_to_blocks_from('sel_only')
 WHERE block.element_type = 'code' ORDER BY element_order;
 ----
 pub fn parse(s: &str) -> u32 {|    s.parse().unwrap()|}	8
+
+# A blank line ends the run in a CRLF file too. (\r is stripped for display.)
+query TTT
+SELECT replace(replace(block.content, chr(13), ''), chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/crlf.rs')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+fn a() {}	5	5
+/// Doc for b.|fn b() {}	7	8
+
+# A line that holds only a tab is blank.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/tabblank.go')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+package p	1	1
+func A() {|}	5	6
+
+# The first member of a class keeps its comment when it is decorated: the
+# Python grammar puts that comment beside the class body, two levels up from
+# the def. A comment on the class's own line stays with the class.
+query TTT
+SELECT replace(block.content, chr(10), '|'), block.attributes['start_line'], block.attributes['end_line']
+FROM ast_to_blocks('test/data/leading_docs/first_member.py')
+WHERE block.element_type = 'code' ORDER BY element_order;
+----
+    # about g|    @d|    def g(self):|        pass	2	5
+    # about h|    @d|    def h(self):|        pass	7	10
+    @d|    def i(self):|        pass	14	16
