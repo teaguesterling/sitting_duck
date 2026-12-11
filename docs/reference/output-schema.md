@@ -637,6 +637,26 @@ WHERE type = 'function_definition';
 - NULL if `peek := 'none'`
 - Use `peek := 'full'` for complete source text
 
+### `input_bytes` / `peek_is_input`
+
+**Type:** `BIGINT`, `BOOLEAN`. Set on the root row only; NULL on every other row.
+Always the last two columns, whatever the extraction parameters.
+
+- `input_bytes`: length of the parsed input (file or string) in bytes
+- `peek_is_input`: true when the root's `peek` is the whole input, byte for byte
+
+`peek_is_input` is false when `peek` is not `'full'`, when invalid UTF-8 was
+replaced with `?`, when the root node does not cover every input byte (some
+malformed YAML ends the tree early without an error), and for empty input.
+
+```sql
+SELECT file_path, input_bytes, peek_is_input
+FROM read_ast('test/data/python/sample_app.py', peek := 'full')
+WHERE parent_id IS NULL;
+```
+
+If a `prune` policy removes the root, no row carries these values.
+
 ---
 
 ## Column Availability by Parameter

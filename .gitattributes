@@ -34,3 +34,6 @@ test/data/unparse_leaf_text/* -text
 # made it byte-pinned; it was not before.
 test/data/fixtures/core_alone_ast.csv -text
 test/data/python/sample_app.py -text
+
+# #448: test/sql/root_input_marker.test pins the byte length of each file.
+test/data/root_input/* -text

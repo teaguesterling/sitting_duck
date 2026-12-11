@@ -22,6 +22,8 @@ source	true
 structure	true
 context	true
 peek	false
+input_bytes	false
+peek_is_input	false
 
 statement ok
 CREATE TABLE h AS

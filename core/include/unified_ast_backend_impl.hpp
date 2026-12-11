@@ -337,6 +337,16 @@ ASTResult UnifiedASTBackend::ParseToASTResultTemplated(const AdapterType *adapte
 				}
 			}
 
+			// Input marker (#448). The comparison is false when sanitising changed a byte
+			// or the root stops short of the input (some YAML parses do, without an
+			// error). A shortened peek mode never counts, even if it kept every byte.
+			// Empty input has a NULL peek, so it does not count either.
+			if (is_root) {
+				ast_node.input_bytes = static_cast<int64_t>(content.size());
+				const bool full_peek = config.peek == PeekLevel::FULL || config.peek_size == -1;
+				ast_node.peek_is_input = full_peek && !content.empty() && ast_node.peek == content;
+			}
+
 			// Populate semantic type and other fields - pass configs to avoid virtual call
 			// Only populate semantic fields based on config.context level
 			if (config.context >= ContextLevel::NODE_TYPES_ONLY) {

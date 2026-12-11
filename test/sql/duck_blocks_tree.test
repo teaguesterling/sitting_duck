@@ -100,7 +100,8 @@ SELECT filename, content FROM read_text([
 # tree needs (byte offsets) and with full peek (the node's whole text).
 statement ok
 CREATE TABLE tree_ast AS
-SELECT * FROM read_ast([
+-- The tree blocks do not carry the input marker (#448), so it is not compared.
+SELECT * EXCLUDE (input_bytes, peek_is_input) FROM read_ast([
     'test/data/bash/simple.sh', 'test/data/languages/c/test.c', 'test/data/cpp/simple.cpp',
     'test/data/csharp/simple.cs', 'test/data/languages/css/test.css', 'test/data/dart/sample.dart',
     'test/data/go/simple.go', 'test/data/unparse_leaf_text/sample.graphql', 'test/data/hcl/simple.tf',

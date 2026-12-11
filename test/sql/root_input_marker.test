@@ -1,0 +1,218 @@
+# name: test/sql/root_input_marker.test
+# description: root rows say the input length, and whether the root peek is the whole unaltered input (#448)
+# group: [sql]
+
+require sitting_duck
+
+# The two columns are the last two, on every table-function variant.
+query I
+SELECT list(column_name)[-2:] FROM (DESCRIBE SELECT * FROM parse_ast('x = 1', 'python'));
+----
+[input_bytes, peek_is_input]
+
+query I
+SELECT list(column_name)[-2:] FROM (DESCRIBE SELECT * FROM read_ast('test/data/root_input/ascii.py', peek := 'none', source := 'none'));
+----
+[input_bytes, peek_is_input]
+
+query I
+SELECT list(column_type)[-2:] FROM (DESCRIBE SELECT * FROM parse_ast_hierarchical('x = 1', 'python'));
+----
+[BIGINT, BOOLEAN]
+
+# Plain UTF-8 file at full peek: the root peek is the file.
+query II
+SELECT input_bytes, peek_is_input FROM read_ast('test/data/root_input/ascii.py', peek := 'full') WHERE parent_id IS NULL;
+----
+14	true
+
+# input_bytes counts bytes, not characters.
+query III
+SELECT input_bytes, peek_is_input, strlen(peek) FROM read_ast('test/data/root_input/utf8.py', peek := 'full') WHERE parent_id IS NULL;
+----
+15	true	15
+
+# Plain text.
+query II
+SELECT input_bytes, peek_is_input FROM parse_ast(E'x = 1\ny = 2\n', 'python', peek := 'full') WHERE parent_id IS NULL;
+----
+12	true
+
+# NULL on every non-root row.
+query II
+SELECT count(input_bytes), count(peek_is_input) FROM parse_ast(E'x = 1\ny = 2\n', 'python', peek := 'full') WHERE parent_id IS NOT NULL;
+----
+0	0
+
+# Across several files and output chunks: one marked row per file.
+query III
+SELECT count(input_bytes) = count(DISTINCT file_path), count(peek_is_input) = count(DISTINCT file_path), count(*) > 2048
+FROM read_ast('test/data/python/*.py', peek := 'full');
+----
+true	true	true
+
+# Peek not full: false, even when the shortened peek happens to equal the input.
+query II
+SELECT input_bytes, peek_is_input FROM read_ast('test/data/root_input/ascii.py') WHERE parent_id IS NULL;
+----
+14	false
+
+query II
+SELECT input_bytes, peek_is_input FROM read_ast('test/data/root_input/ascii.py', peek := 1000) WHERE parent_id IS NULL;
+----
+14	false
+
+query II
+SELECT input_bytes, peek_is_input FROM read_ast('test/data/root_input/ascii.py', peek := 'none') WHERE parent_id IS NULL;
+----
+14	false
+
+# A Latin-1 file gives the same root peek as an ASCII file holding '??'. Only the flag differs.
+query I
+SELECT count(DISTINCT peek)
+FROM read_ast(['test/data/root_input/question_marks.py', 'test/data/root_input/latin1.py'], peek := 'full')
+WHERE parent_id IS NULL;
+----
+1
+
+query III
+SELECT parse_filename(file_path), input_bytes, peek_is_input
+FROM read_ast(['test/data/root_input/question_marks.py', 'test/data/root_input/latin1.py'], peek := 'full')
+WHERE parent_id IS NULL ORDER BY 1;
+----
+latin1.py	14	false
+question_marks.py	14	true
+
+# The other read_ast and parse_ast variants.
+query II
+SELECT input_bytes, peek_is_input FROM read_ast_flat('test/data/root_input/ascii.py', peek := 'full') WHERE parent_id IS NULL;
+----
+14	true
+
+query II
+SELECT input_bytes, peek_is_input FROM parse_ast_flat(E'x = 1\n', 'python', peek := 'full') WHERE parent_id IS NULL;
+----
+6	true
+
+query II
+SELECT input_bytes, peek_is_input FROM read_ast_hierarchical('test/data/root_input/ascii.py', peek := 'full') WHERE structure.parent_id IS NULL;
+----
+14	true
+
+query II
+SELECT input_bytes, peek_is_input FROM read_ast_hierarchical_new('test/data/root_input/latin1.py', peek := 'full') WHERE structure.parent_id IS NULL;
+----
+14	false
+
+query II
+SELECT input_bytes, peek_is_input FROM parse_ast_hierarchical(E'x = 1\n', 'python', peek := 'full') WHERE structure.parent_id IS NULL;
+----
+6	true
+
+query II
+SELECT count(input_bytes), count(peek_is_input) FROM parse_ast_hierarchical(E'x = 1\n', 'python', peek := 'full') WHERE structure.parent_id IS NOT NULL;
+----
+0	0
+
+# parse_ast_list takes no peek option, so its peek is never the full one.
+query II
+SELECT n.input_bytes, n.peek_is_input FROM (SELECT unnest(parse_ast_list(E'x = 1\n', 'python')) AS n) WHERE n.parent_id IS NULL;
+----
+6	false
+
+# Empty input has a NULL peek, so the peek is not the input.
+query II
+SELECT input_bytes, peek_is_input FROM parse_ast('', 'python', peek := 'full') WHERE parent_id IS NULL;
+----
+0	false
+
+# A YAML file with a NUL byte: the root stops early.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM read_ast('test/data/root_input/nul.yaml', peek := 'full', source := 'full', ignore_errors := false) WHERE parent_id IS NULL;
+----
+12	true	false
+
+# YAML, unclosed quote: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\nb: "x\nc: 3\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+16	true	false
+
+# YAML, bad indent: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\n  b: 2\nc: 3\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+17	true	false
+
+# YAML, tab indent: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a:\n\tb: 1\nc: 2\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+14	true	false
+
+# YAML, multiple documents: the root covers the input.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\n---\nb: 2\n...\nc: 3\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+23	false	true
+
+# YAML, reserved @: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: @x\nb: 2\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+11	true	false
+
+# YAML, stray bracket: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: ]\nb: 2\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+10	true	false
+
+# YAML, form feed: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\n' || chr(12) || E'\nb: 2\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+12	true	false
+
+# YAML, DEL in a string: the root covers the input.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: "' || chr(127) || E'"\nb: 2\nsecret: 3\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+22	false	true
+
+# YAML, template tags: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\n{% if x %}\nb: 2\n{% endif %}\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+33	true	false
+
+# YAML, ANSI escape: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\nlog: "' || chr(27) || E'[31mred' || chr(27) || E'[0m"\nb: 2\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+30	true	false
+
+# YAML, NUL: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\n' || chr(0) || E'\nb: 2\n', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+12	true	false
+
+# YAML, trailing form feed: the root ends before the input does.
+query III
+SELECT input_bytes, input_bytes > end_byte, peek_is_input
+FROM parse_ast(E'a: 1\n' || chr(12) || E'', 'yaml', peek := 'full', source := 'full') WHERE parent_id IS NULL;
+----
+6	true	false

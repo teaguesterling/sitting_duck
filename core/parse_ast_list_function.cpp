@@ -199,6 +199,13 @@ static Value ConvertASTResultToList(const ASTResult &result, const ExtractionCon
 			fields.push_back(make_pair("peek", node.peek.empty() ? Value() : Value(node.peek)));
 		}
 
+		// Input marker (#448)
+		const bool is_input_root = node.input_bytes >= 0;
+		fields.push_back(
+		    make_pair("input_bytes", is_input_root ? Value::BIGINT(node.input_bytes) : Value(LogicalType::BIGINT)));
+		fields.push_back(make_pair("peek_is_input",
+		                           is_input_root ? Value::BOOLEAN(node.peek_is_input) : Value(LogicalType::BOOLEAN)));
+
 		node_values.push_back(Value::STRUCT(std::move(fields)));
 	}
 

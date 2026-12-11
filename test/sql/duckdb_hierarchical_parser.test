@@ -27,8 +27,10 @@ FROM (
 ORDER BY column_name;
 ----
 context
+input_bytes
 node_id
 peek
+peek_is_input
 source
 structure
 type
