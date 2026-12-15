@@ -2,7 +2,7 @@
 
 **"DuckDB v2.0" here means upstream DuckDB's next line** (branch `v2.0-cyanoptera`, and
 `main`). It is unrelated to *sitting_duck* v2.0, which is this extension's own architecture
-split — see [planning/v2-architecture.md](../planning/v2-architecture.md) and
+split — see [planning/v2-architecture.md](https://github.com/teaguesterling/sitting_duck/blob/main/docs/planning/v2-architecture.md) and
 `tracker/features/044-v2-m1-contract.md`.
 
 **Updated 2026-11-02: the v1.5 leg is gone.** The submodule pin moved to `v2.0.0`
