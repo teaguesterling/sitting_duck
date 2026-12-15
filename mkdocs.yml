@@ -3,6 +3,13 @@ site_description: DuckDB extension for SQL-based AST analysis across 27 programm
 site_author: Sitting Duck Contributors
 repo_url: https://github.com/teaguesterling/sitting_duck
 repo_name: sitting_duck
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, "https://sitting-duck.readthedocs.io/en/latest/"]
+
+# Working notes under docs/ that are not part of the site.
+exclude_docs: |
+  briefs/
+  internal/
+  plans/
 
 theme:
   name: material
@@ -33,6 +40,20 @@ plugins:
   - search
   - mkdocstrings:
       default_handler: python
+  # llms.txt and a Markdown twin of each page, for agents. No llms-full.txt: too large.
+  - llmstxt:
+      sections:
+        Docs:
+          - index.md
+          - tutorials/*.md
+          - how-to/*.md
+          - recipes/*.md
+          - reference/*.md
+          - explanation/*.md
+          - languages/*.md
+          - releases/*.md
+          - development/*.md
+          - planning/*.md
 
 markdown_extensions:
   - admonition
@@ -85,6 +106,14 @@ nav:
     - Code Transformation & Unparsing: how-to/code-transformation-and-unparsing.md
     - Custom Languages: how-to/custom-languages.md
     - Cookbook: how-to/cookbook.md
+    - Recipes:
+      - Overview: recipes/index.md
+      - Risky calls and complex functions: recipes/find-risky-calls-and-complex-functions.md
+      - List classes and functions: recipes/list-definitions.md
+      - Find who calls a function: recipes/find-callers-before-change.md
+      - Search code by structure: recipes/search-code-by-structure.md
+      - Find unused functions: recipes/find-unused-functions.md
+      - Complexity of changed files: recipes/complexity-of-changed-files.md
   - Reference:
     - Functions: reference/functions.md
     - AST Unparsing: reference/unparse.md
