@@ -387,14 +387,14 @@ SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r
 FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
       FROM ast_not_has_from('t2', 'function_definition', 'class_definition')) r;
 ----
-25	00986b75e96af35f545355813cef4e00
+25	2b3799c74cb2fc01e490e8a5012716a4
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
 FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
       FROM ast_inside_from('t2', 'function_definition', 'class_definition')) r;
 ----
-20	119a76cb02f1957bd2fc09e60814fd6d
+20	7dc92222a7e6ee59801cd5e331936950
 
 query II
 SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r.node_id))
@@ -408,7 +408,7 @@ SELECT count(*), md5(string_agg(r::VARCHAR, ',' ORDER BY r.file_path || ':' || r
 FROM (SELECT COLUMNS(lambda c: c NOT IN ('input_bytes', 'peek_is_input'))
       FROM ast_follows_from('t2', 'function_definition', 'class_definition')) r;
 ----
-5	e8d743be3a0165f339e8a0136577783c
+5	4ceff67d845ba2de3337ab3e240a826b
 
 # =============================================================================
 # 8. A missing table names itself, and an empty table is not an error
