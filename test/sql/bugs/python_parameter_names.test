@@ -1,0 +1,30 @@
+# name: test/sql/bugs/python_parameter_names.test
+# description: Python `parameters` names every parameter: a default's identifier is not a name, and *args/**kw are listed
+# group: [bugs]
+
+# `mode: str = X` was reported under the name `X` (the default's identifier overwrote the
+# parameter name), and `*args` / `**kw` were dropped, so 7 parameters gave 5 entries.
+# Python's own `ast` gives 7 names: a, b, c, mode, args, flag, kw.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+query TT
+SELECT name, list_transform(parameters, lambda p: p.name) AS names
+FROM read_ast('test/fixtures/python/parameters.py', context := 'native')
+WHERE type = 'function_definition'
+ORDER BY start_line;
+----
+f	[a, b, c, mode, args, flag, kw]
+g	[k]
+h	[a, b]
+
+# Types stay with the right parameter.
+query T
+SELECT array_to_string(list_transform(parameters, lambda p: p.name || ':' || p.type), ',')
+FROM read_ast('test/fixtures/python/parameters.py', context := 'native')
+WHERE type = 'function_definition' AND name = 'f';
+----
+a:,b:int,c:,mode:str,args:,flag:bool,kw:

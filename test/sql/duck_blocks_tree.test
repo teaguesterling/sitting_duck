@@ -745,6 +745,8 @@ SELECT count(*) FROM (
 # definition (duck_blocks_leading_docs.test): three code blocks gained their comment
 # line (`// Operator overloading`, `// Free function`, `# Configuration`). The
 # 'source' hash did not change.
+# Re-pinned when Python parameters named defaults and *args correctly: headings such as
+# `retry(func, max_retries)` replaced `retry(func, MAX_RETRIES)`.
 # inlines defaults to 'none'.
 query II
 SELECT
@@ -758,7 +760,7 @@ SELECT
                          'test/data/go/simple.go', 'test/data/python/macros/blocks_demo.py'],
                         style := 'source'));
 ----
-0e70b9738010b2108233071b58b8a2ef	c7c837b9ea36b4d9f32d1ba39ab7a6d4
+d41924f5d249bbfbf46e72995dcb39bd	555fe1e1dd71cdabc9c7a9626b1d6316
 
 # =============================================================================
 # Honest failure (issue #89)

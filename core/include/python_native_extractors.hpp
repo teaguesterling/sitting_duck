@@ -128,6 +128,11 @@ private:
 				// Typed parameter with default: def func(param: int = default):
 				param = ExtractTypedDefaultParameter(child, content);
 				is_valid_param = !param.name.empty();
+			} else if (strcmp(child_type, "list_splat_pattern") == 0 ||
+			           strcmp(child_type, "dictionary_splat_pattern") == 0) {
+				// Variadic parameter: def func(*args, **kwargs):
+				param.name = SplatParameterName(child, content);
+				is_valid_param = !param.name.empty();
 			}
 
 			if (is_valid_param) {
@@ -136,6 +141,22 @@ private:
 		}
 
 		return parameters;
+	}
+
+	// Name of a `*args` / `**kwargs` parameter: the identifier inside the splat pattern.
+	static string SplatParameterName(TSNode splat, const string &content) {
+		uint32_t child_count = ts_node_child_count(splat);
+		for (uint32_t i = 0; i < child_count; i++) {
+			TSNode child = ts_node_child(splat, i);
+			if (strcmp(ts_node_type(child), "identifier") == 0) {
+				uint32_t start = ts_node_start_byte(child);
+				uint32_t end = ts_node_end_byte(child);
+				if (start < content.length() && end <= content.length()) {
+					return content.substr(start, end - start);
+				}
+			}
+		}
+		return "";
 	}
 
 	static ParameterInfo ExtractTypedParameter(TSNode node, const string &content) {
@@ -152,6 +173,9 @@ private:
 				if (start < content.length() && end <= content.length()) {
 					param.name = content.substr(start, end - start);
 				}
+			} else if (strcmp(child_type, "list_splat_pattern") == 0 ||
+			           strcmp(child_type, "dictionary_splat_pattern") == 0) {
+				param.name = SplatParameterName(child, content);
 			} else if (strcmp(child_type, "type") == 0) {
 				uint32_t start = ts_node_start_byte(child);
 				uint32_t end = ts_node_end_byte(child);
@@ -173,7 +197,7 @@ private:
 			TSNode child = ts_node_child(node, i);
 			const char *child_type = ts_node_type(child);
 
-			if (strcmp(child_type, "identifier") == 0) {
+			if (strcmp(child_type, "identifier") == 0 && param.name.empty()) {
 				uint32_t start = ts_node_start_byte(child);
 				uint32_t end = ts_node_end_byte(child);
 				if (start < content.length() && end <= content.length()) {
@@ -201,7 +225,8 @@ private:
 			TSNode child = ts_node_child(node, i);
 			const char *child_type = ts_node_type(child);
 
-			if (strcmp(child_type, "identifier") == 0) {
+			if (strcmp(child_type, "identifier") == 0 && param.name.empty()) {
+				// The first identifier is the name; a later one is the default value (`mode: str = X`).
 				uint32_t start = ts_node_start_byte(child);
 				uint32_t end = ts_node_end_byte(child);
 				if (start < content.length() && end <= content.length()) {
@@ -213,8 +238,8 @@ private:
 				if (start < content.length() && end <= content.length()) {
 					param.type = content.substr(start, end - start);
 				}
-			} else if (strcmp(child_type, "=") != 0 && strcmp(child_type, "identifier") != 0 &&
-			           strcmp(child_type, "type") != 0 && strcmp(child_type, ":") != 0) {
+			} else if (strcmp(child_type, "=") != 0 && strcmp(child_type, "type") != 0 &&
+			           strcmp(child_type, ":") != 0) {
 				// This is likely the default value
 				uint32_t start = ts_node_start_byte(child);
 				uint32_t end = ts_node_end_byte(child);
