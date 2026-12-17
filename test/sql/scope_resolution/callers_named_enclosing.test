@@ -1,0 +1,117 @@
+# name: test/sql/scope_resolution/callers_named_enclosing.test
+# group: [scope_resolution]
+
+# ast_callers / ast_callees name the NEAREST ENCLOSING NAMED function as the
+# caller, and carry a `language` column. A call inside a closure, lambda, arrow
+# function or func literal used to get caller '' (ast_callers) or no row at all
+# (ast_callees); the enclosing named function was lost.
+#
+# Fixtures: test/callgraph_closures/. They sit OUTSIDE test/data on purpose:
+# several tests glob test/data/**/*.<ext> and pin counts (see callgraph_macros.test).
+# Each fixture: apply_shard (or the Go/TS spelling) holds a closure that calls
+# emit_event (or EmitEvent/emitEvent).
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# --- ast_callers: the closure call belongs to the named function, per language ---
+
+query IIIII
+SELECT caller, caller_line, callee, call_line, language
+FROM ast_callers('test/callgraph_closures/closure.rs') WHERE callee = 'emit_event';
+----
+apply_shard	2	emit_event	3	rust
+
+query IIIII
+SELECT caller, caller_line, callee, call_line, language
+FROM ast_callers('test/callgraph_closures/closure.go') WHERE callee = 'EmitEvent';
+----
+ApplyShard	5	EmitEvent	6	go
+
+query IIIII
+SELECT caller, caller_line, callee, call_line, language
+FROM ast_callers('test/callgraph_closures/closure.ts') WHERE callee = 'emitEvent';
+----
+applyShard	2	emitEvent	3	typescript
+
+query IIIII
+SELECT caller, caller_line, callee, call_line, language
+FROM ast_callers('test/callgraph_closures/closure.py') WHERE callee = 'emit_event';
+----
+apply_shard	5	emit_event	6	python
+
+query IIIII
+SELECT caller, caller_line, callee, call_line, language
+FROM ast_callers('test/callgraph_closures/closure.cpp') WHERE callee = 'emit_event';
+----
+apply_shard	3	emit_event	4	cpp
+
+# No closure fixture yields a call with an empty caller.
+query I
+SELECT count(*) FROM ast_callers('test/callgraph_closures/closure.*') WHERE caller = '';
+----
+0
+
+# --- ast_callees: the same call is now listed under the named function ---
+
+query II
+SELECT caller, callee FROM ast_callees('test/callgraph_closures/closure.rs')
+WHERE callee = 'emit_event';
+----
+apply_shard	emit_event
+
+query II
+SELECT caller, callee FROM ast_callees('test/callgraph_closures/closure.go')
+WHERE callee = 'EmitEvent';
+----
+ApplyShard	EmitEvent
+
+query II
+SELECT caller, callee FROM ast_callees('test/callgraph_closures/closure.ts')
+WHERE callee = 'emitEvent';
+----
+applyShard	emitEvent
+
+query II
+SELECT caller, callee FROM ast_callees('test/callgraph_closures/closure.py')
+WHERE callee = 'emit_event';
+----
+apply_shard	emit_event
+
+query II
+SELECT caller, callee FROM ast_callees('test/callgraph_closures/closure.cpp')
+WHERE callee = 'emit_event';
+----
+apply_shard	emit_event
+
+# --- language column: a multi-language glob can be grouped ---
+
+query II
+SELECT language, count(*) FROM ast_callers('test/callgraph_closures/closure.*')
+GROUP BY language ORDER BY language;
+----
+cpp	3
+go	2
+python	2
+rust	3
+typescript	2
+
+query II
+SELECT language, count(*) FROM ast_callees('test/callgraph_closures/closure.*')
+GROUP BY language ORDER BY language;
+----
+cpp	3
+go	2
+python	2
+rust	3
+typescript	2
+
+# --- a call with no named function above it is still '<module>' (callers only) ---
+
+query III
+SELECT caller, caller_line, callee
+FROM ast_callers('test/data/callgraph/anon_scope.py') WHERE callee = 'module_target';
+----
+<module>	0	module_target

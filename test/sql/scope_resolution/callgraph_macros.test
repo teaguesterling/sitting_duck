@@ -124,56 +124,52 @@ WHERE callee = 'main';
 # anon_target(). sitting_duck DOES infer a name for an assigned lambda, so
 # `bound = lambda: bound_target()` has caller 'bound' and is NOT affected.
 
-# ast_callees DROPS the anonymous-lambda call entirely: anon_target appears under
-# no caller at all. module_target is dropped too (module level).
+# The anonymous-lambda call is listed under the nearest enclosing NAMED function,
+# uses_anon_lambda (callers_named_enclosing.test covers closures in 5 languages).
+# module_target is dropped (module level: no enclosing function at all).
 query IIII
 SELECT caller, caller_line, callee, callee_line
 FROM ast_callees('test/data/callgraph/anon_scope.py')
 ORDER BY callee_line, callee;
 ----
 named	36	named_target	37
+uses_anon_lambda	40	anon_target	42
 uses_anon_lambda	40	sorted	42
 bound	45	bound_target	45
 calls_twice	48	twice_target	49
 calls_twice	48	twice_target	50
 
-# ast_callers keeps BOTH: the anonymous-lambda call with an EMPTY caller (not
-# '<module>' — scope.function matched a real but unnamed lambda node), and the
-# module-level call as '<module>'.
-# The empty caller is rendered here as '<EMPTY>' only because the sqllogictest
-# harness splits expected rows on tabs and cannot represent a leading empty
-# field. The assertion below pins caller = '' directly.
+# ast_callers keeps both: the anonymous-lambda call under uses_anon_lambda (it
+# used to have an EMPTY caller), and the module-level call as '<module>'.
 query IIII
-SELECT CASE WHEN caller = '' THEN '<EMPTY>' ELSE caller END AS caller,
-       caller_line, callee, call_line
+SELECT caller, caller_line, callee, call_line
 FROM ast_callers('test/data/callgraph/anon_scope.py')
 ORDER BY call_line, callee;
 ----
 named	36	named_target	37
-<EMPTY>	42	anon_target	42
+uses_anon_lambda	40	anon_target	42
 uses_anon_lambda	40	sorted	42
 bound	45	bound_target	45
 calls_twice	48	twice_target	49
 calls_twice	48	twice_target	50
 <module>	0	module_target	53
 
-# The anonymous-lambda caller is the EMPTY STRING, not NULL and not '<module>'.
-# COALESCE(f.name,'<module>') only fires when the LEFT JOIN found no function at
-# all; here it found the lambda, whose name is ''.
-query III
-SELECT caller = '' AS is_empty_string, caller IS NULL AS is_null, callee
-FROM ast_callers('test/data/callgraph/anon_scope.py')
-WHERE callee = 'anon_target';
+# No row has an empty caller: the anonymous lambda's call is owned by the named
+# function around it.
+query I
+SELECT count(*) FROM ast_callers('test/data/callgraph/anon_scope.py')
+WHERE caller = '' OR caller IS NULL;
 ----
-true	false	anon_target
+0
 
-# Stated as a single difference: ast_callers sees 7 call sites, ast_callees 5.
+# Stated as a single difference: ast_callers sees 7 call sites, ast_callees 6
+# (the module-level call is the one ast_callees drops).
 query II
 SELECT
     (SELECT count(*) FROM ast_callers('test/data/callgraph/anon_scope.py')),
     (SELECT count(*) FROM ast_callees('test/data/callgraph/anon_scope.py'));
 ----
-7	5
+7	6
 
 # =============================================================================
 # ast_callers / ast_callees across languages
