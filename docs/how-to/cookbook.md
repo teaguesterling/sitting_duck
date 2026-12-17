@@ -2,6 +2,8 @@
 
 Quick-reference table for common code analysis tasks. Each links to a focused how-to guide with full examples and variations.
 
+For one task on one page, with its input files and real output, see the [recipes](../recipes/index.md).
+
 ## Task Index
 
 | What you want to do | Guide | Key pattern |
