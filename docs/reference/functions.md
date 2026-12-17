@@ -187,6 +187,41 @@ WHERE type = 'function_definition';
 SELECT type, name FROM parse_ast_flat('def hello(): pass', 'python') WHERE name = 'hello';
 ```
 
+### Parse a column of code
+
+`parse_ast()` is a table function. It takes literal arguments only. Passing a column fails at bind time:
+
+```
+Binder Error: Table function "parse_ast" does not support lateral join column parameters - cannot use column "t.code" in this context.
+The function only supports literals as parameters.
+```
+
+DuckDB raises this error, so it does not name a fix. To parse a column of code, use the scalar `parse_ast_list(code, language)` and `unnest` the list:
+
+```sql
+WITH snippets(id, code) AS (
+    VALUES (1, 'def f(): pass'),
+           (2, 'class A:
+    def g(self): pass')
+)
+SELECT id, node.name
+FROM (SELECT id, unnest(parse_ast_list(code, 'python')) AS node FROM snippets)
+WHERE node.type = 'function_definition'
+ORDER BY id;
+```
+
+```
+┌───────┬─────────┐
+│  id   │  name   │
+│ int32 │ varchar │
+├───────┼─────────┤
+│     1 │ f       │
+│     2 │ g       │
+└───────┴─────────┘
+```
+
+See [`parse_ast_list()`](#parse_ast_list) for the full signature.
+
 ---
 
 ## `parse_ast_list()`

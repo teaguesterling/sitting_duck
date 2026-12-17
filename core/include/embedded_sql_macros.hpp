@@ -4351,11 +4351,13 @@ CREATE OR REPLACE MACRO ast_select_from(
             LIMIT 1
         ),
         semantic_class_near_misses AS (
-            SELECT string_agg(selector, ', ') AS hint FROM (
-                SELECT DISTINCT a.selector
+            -- `near_selector`, not `selector`: an unqualified `selector` here binds to the
+            -- macro parameter of that name and echoes the rejected input instead.
+            SELECT string_agg(near_selector, ', ') AS hint FROM (
+                SELECT DISTINCT a.selector AS near_selector
                 FROM ast_semantic_aliases() a, unknown_semantic_class u
                 WHERE a.alias LIKE UPPER(substr(u.cls, 1, 3)) || '%'
-                ORDER BY a.selector
+                ORDER BY near_selector
                 LIMIT 6
             )
         ),
@@ -4496,12 +4498,12 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- used to match nothing, silently. Reject it. #359: the same for
         -- :nth-of-type() and :Nth(). The message names the pseudo-class written.
         nth_child_offender AS (
-            SELECT pseudo_name, COALESCE(nth_arg, '...') AS arg
-            FROM pseudo_classes
-            WHERE (pseudo_name IN ('nth-child', 'nth-of-type')
 
 )SQLMACRO"
         R"SQLMACRO(
+            SELECT pseudo_name, COALESCE(nth_arg, '...') AS arg
+            FROM pseudo_classes
+            WHERE (pseudo_name IN ('nth-child', 'nth-of-type')
                    OR list_contains(ast_selector_doc_order_names(), pseudo_name)) AND nth_a IS NULL
             ORDER BY pseudo_name, arg
             LIMIT 1
@@ -4745,12 +4747,12 @@ CREATE OR REPLACE MACRO ast_select_from(
             WHERE pc.pseudo_name IN ('nth-of-type', 'first-of-type', 'last-of-type')
 
             UNION ALL
-            -- :calls(name) -- the function whose body DIRECTLY holds the call.
-            SELECT pc.pc_id, callee.file_path, callee.scope.function AS node_id
-            FROM pseudo_classes pc
 
 )SQLMACRO"
         R"SQLMACRO(
+            -- :calls(name) -- the function whose body DIRECTLY holds the call.
+            SELECT pc.pc_id, callee.file_path, callee.scope.function AS node_id
+            FROM pseudo_classes pc
             JOIN ast callee ON callee.semantic_type = 'COMPUTATION_CALL'
                            AND (pc.pseudo_arg IS NULL OR callee.name = pc.pseudo_arg)
             WHERE pc.pseudo_name = 'calls'
@@ -4989,12 +4991,12 @@ CREATE OR REPLACE MACRO ast_select_from(
         -- that two guards match, either message was a legal result: the
         -- planner chose, and malformed_selectors.test once failed on mingw for
         -- that reason. COALESCE picks by POSITION, so the order below is the
-        -- contract, whatever order the operands are evaluated in.
-        --
-        -- Precedence, most fundamental first:
 
 )SQLMACRO"
         R"SQLMACRO(
+        -- contract, whatever order the operands are evaluated in.
+        --
+        -- Precedence, most fundamental first:
         --   1. parse completeness: the parse does not cover the text, so no
         --      later guard is reading what the user wrote.
         --   2. vocabulary: a name the engine does not know.
@@ -5250,11 +5252,11 @@ CREATE OR REPLACE MACRO ast_select_from(
               -- (the `def` keyword shares DEFINITION_FUNCTION) and constituents
               -- (string content, import specifiers) — same as the standalone
               -- .class arm. Explicit :has(type)/:has(#name) are NOT filtered, so
-              -- :has(def) or :has(string_content) still work. (#133)
-              AND (h.has_class IS NULL
 
 )SQLMACRO"
         R"SQLMACRO(
+              -- :has(def) or :has(string_content) still work. (#133)
+              AND (h.has_class IS NULL
                    OR (is_semantic_type(d.semantic_type, UPPER(h.has_class))
                        AND NOT is_syntax_only(d.flags)
                        AND NOT is_constituent(d.flags)))
@@ -5473,10 +5475,10 @@ CREATE OR REPLACE MACRO ast_select_from(
             -- scope.function, computed at parse time. What is NOT precise is `name`.
             -- `:calls(foo)` means "directly contains a call expression whose callee
             -- text is literally 'foo'" — it does NOT mean "calls the definition foo".
-            -- No import is followed, no scope chain walked, no receiver considered, so
 
 )SQLMACRO"
         R"SQLMACRO(
+            -- No import is followed, no scope chain walked, no receiver considered, so
             -- a local `foo()`, an imported `foo()`, a shadowed `foo` and an unrelated
             -- `foo` from another module all match identically, and `obj.foo()` matches
             -- or not purely according to how the language adapter fills `name`.
@@ -5708,10 +5710,10 @@ CREATE OR REPLACE MACRO ast_select_from(
     -- Unlike ::callers, the EDGE here involves no name at all: it is a pure
     -- equi-join `callee.scope.function = m.node_id`, so "which calls sit directly
     -- in this function" is exact. What is unresolved is WHAT each returned call
-    -- node refers to — the rows are call expressions carrying a `name` string that
 
 )SQLMACRO"
         R"SQLMACRO(
+    -- node refers to — the rows are call expressions carrying a `name` string that
     -- has not been bound to any definition. So ::callees is precise as
     -- "call sites directly inside this function" and name-matched only in the sense
     -- that consumers comparing those names to definitions get an approximation.

@@ -481,6 +481,14 @@ SELECT * FROM ast_select('test/data/python/sample_app.py', '.frobnicate');
 ----
 unknown semantic class ".frobnicate"
 
+# The near-miss hint lists real classes, once each. It once repeated the rejected input
+# (`.function_definition, .function_definition`) because the unqualified `selector` in
+# the hint aggregate bound to the macro parameter of that name, not to the alias column.
+statement error
+SELECT * FROM ast_select('test/data/python/sample_app.py', '.function_definition');
+----
+<REGEX>:.*Did you mean: \.func, \.function\? Full list.*
+
 # A typo inside an argument block is just as silent, so it is validated too.
 statement error
 SELECT * FROM ast_select('test/data/python/sample_app.py', '.func:has(.frobnicate)');

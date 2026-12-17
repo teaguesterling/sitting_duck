@@ -1308,11 +1308,13 @@ CREATE OR REPLACE MACRO ast_select_from(
             LIMIT 1
         ),
         semantic_class_near_misses AS (
-            SELECT string_agg(selector, ', ') AS hint FROM (
-                SELECT DISTINCT a.selector
+            -- `near_selector`, not `selector`: an unqualified `selector` here binds to the
+            -- macro parameter of that name and echoes the rejected input instead.
+            SELECT string_agg(near_selector, ', ') AS hint FROM (
+                SELECT DISTINCT a.selector AS near_selector
                 FROM ast_semantic_aliases() a, unknown_semantic_class u
                 WHERE a.alias LIKE UPPER(substr(u.cls, 1, 3)) || '%'
-                ORDER BY a.selector
+                ORDER BY near_selector
                 LIMIT 6
             )
         ),
