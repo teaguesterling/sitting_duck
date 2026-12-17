@@ -6900,28 +6900,28 @@ CREATE OR REPLACE MACRO ast_resolve(
 -- call extraction with call-type classification (function/method/constructor/macro).
 --
 -- SEMANTICS: **direct, name-matched (NOT resolved)** — see 043.
--- `caller` is exact: it comes from scope.function, the parse-time node_id of the
--- call's IMMEDIATELY enclosing function, so a call inside a nested def or lambda
--- is attributed to that inner function, not the outer one (#152).
--- `callee` is just the call expression's `name` string. Nothing resolves it to a
--- definition: imports are not followed, scope chains are not walked, receivers are
+-- `caller` is the NEAREST enclosing NAMED function: it starts from scope.function,
+-- the parse-time node_id of the call's immediately enclosing function, and walks
+-- out past anonymous functions (closures, bare lambdas, arrow functions, func
+-- literals). A call inside a nested named def, or a lambda with an inferred name,
+-- is still attributed to that inner function, not the outer one (#152).
 
 )SQLMACRO"
         R"SQLMACRO(
+-- `callee` is just the call expression's `name` string. Nothing resolves it to a
+-- definition: imports are not followed, scope chains are not walked, receivers are
 -- ignored. Treat (caller, callee) as "function X contains a call spelled Y", an
 -- over-approximation of "X calls Y". Precise edges need the resolver (043 Part C).
 --
--- NOT the same as the `::callees` selector pseudo-element. This macro INNER-joins
--- the enclosing function and requires `f.name` non-empty, so a call whose immediate
--- enclosing function is ANONYMOUS (a bare lambda used as an argument, an arrow
--- function, an IIFE) is DROPPED ENTIRELY — it appears under no caller at all.
--- Module-level calls are dropped too; `ast_callers` keeps those as '<module>', this
--- macro does not. Note that sitting_duck INFERS a name for an assigned lambda
--- (`bound = lambda: ...` yields name 'bound'), so only genuinely unnamed scopes are
--- affected. `::callees` does not recover these either — it keys on
--- `scope.function = m.node_id`, and an anonymous scope has no name to address it by
--- with `#name`. Measured and pinned in
--- test/sql/scope_resolution/callgraph_macros.test.
+-- NOT the same as the `::callees` selector pseudo-element, which keys on
+-- `scope.function = m.node_id` and so does not see a call inside an anonymous
+-- function under the enclosing named one. This macro does. It INNER-joins, so a
+-- call with NO enclosing named function (module level, or inside an anonymous
+-- function at module level) is dropped; `ast_callers` keeps those as '<module>'.
+-- sitting_duck INFERS a name for an assigned lambda (`bound = lambda: ...` yields
+-- name 'bound'), so that lambda stays its own caller. Pinned in
+-- test/sql/scope_resolution/callgraph_macros.test and callers_named_enclosing.test.
+-- `language` is the call's language, so a multi-language glob can be grouped.
 --
 -- Usage:
 --   SELECT * FROM ast_callees('src/**/*.py');
@@ -6931,14 +6931,27 @@ CREATE OR REPLACE MACRO ast_callees(
     source,
     language := NULL
 ) AS TABLE
-    -- Every node now carries scope.function — the node_id of its nearest
-    -- enclosing function — precomputed at parse time. So "find calls inside
-    -- function F" collapses from an O(calls x funcs) range join into a
-    -- simple hash join on scope.function. The range-join version this
-    -- replaces took up to 20 seconds on DuckDB's own source tree; this
-    -- runs in under a second.
-    WITH ast AS (
+    -- Every node carries scope.function, the node_id of its nearest enclosing
+    -- function, precomputed at parse time. `named_fn` walks that link past
+    -- anonymous functions (closures, lambdas, arrow functions) to the nearest
+    -- NAMED one, one row per function node, so the call join stays a hash join.
+    WITH RECURSIVE ast AS (
         SELECT * FROM read_ast(source, language)
+    ),
+    fn AS (
+        SELECT f.file_path, f.node_id, f.name, f.scope.function AS outer_id
+        FROM ast f
+        WHERE (f.file_path, f.node_id) IN (
+            SELECT DISTINCT file_path, scope.function FROM ast
+            WHERE scope.function IS NOT NULL)
+    ),
+    named_fn(file_path, node_id, named_id) AS (
+        SELECT file_path, node_id, node_id FROM fn WHERE name IS NOT NULL AND name != ''
+        UNION ALL
+        SELECT u.file_path, u.node_id, n.named_id
+        FROM fn u
+        JOIN named_fn n ON n.file_path = u.file_path AND n.node_id = u.outer_id
+        WHERE u.name IS NULL OR u.name = ''
     )
     SELECT f.name         AS caller,
            f.qualified_name AS caller_qualified,
@@ -6946,14 +6959,17 @@ CREATE OR REPLACE MACRO ast_callees(
            c.file_path,
            c.name         AS callee,
            c.start_line   AS callee_line,
-           c.peek         AS call_peek
+           c.peek         AS call_peek,
+           c.language     AS language
     FROM ast c
+    JOIN named_fn nf
+      ON nf.node_id = c.scope.function
+     AND nf.file_path = c.file_path
     JOIN ast f
-      ON f.node_id = c.scope.function
+      ON f.node_id = nf.named_id
      AND f.file_path = c.file_path
     WHERE c.semantic_type = 'COMPUTATION_CALL'
       AND c.name IS NOT NULL AND c.name != ''
-      AND f.name IS NOT NULL AND f.name != ''
     ORDER BY c.file_path, f.start_line, c.start_line;
 
 
@@ -6965,8 +6981,11 @@ CREATE OR REPLACE MACRO ast_callees(
 -- Uses scope.function (precomputed at parse time) as a direct hash lookup —
 -- no range join, no ROW_NUMBER window, no nearest-ancestor dance.
 --
--- Module-level calls (no enclosing function) get caller = '<module>',
--- caller_line = 0.
+-- Module-level calls (no enclosing named function) get caller = '<module>',
+-- caller_line = 0. `caller` is the nearest enclosing NAMED function: a call
+-- inside a closure, lambda or arrow function belongs to the named function that
+-- contains it. A call inside an anonymous function at module level has no named
+-- function above it, so it is '<module>' too. `language` is the call's language.
 --
 -- SEMANTICS: **direct, name-matched (NOT resolved)** — see 043.
 -- Despite the name, this does NOT take a function and find its callers. It emits
@@ -6982,9 +7001,6 @@ CREATE OR REPLACE MACRO ast_callees(
 -- as caller = '<module>' where ::callers drops them (that gap is why ::call-sites
 -- exists); (2) the grain is the CALL SITE, so a function calling F twice yields two
 -- rows, where ::callers returns DISTINCT caller-function nodes.
--- Unlike ast_callees, `f.name` is NOT required non-empty, so a call inside an
--- anonymous lambda is reported with caller = '' (empty), not '<module>' and not
--- dropped — scope.function matched a real but unnamed function node.
 --
 -- Usage:
 --   SELECT * FROM ast_callers('src/**/*.py');
@@ -6994,18 +7010,37 @@ CREATE OR REPLACE MACRO ast_callers(
     source,
     language := NULL
 ) AS TABLE
-    WITH ast AS (
+    WITH RECURSIVE ast AS (
         SELECT * FROM read_ast(source, language)
+    ),
+    fn AS (
+        SELECT f.file_path, f.node_id, f.name, f.scope.function AS outer_id
+        FROM ast f
+        WHERE (f.file_path, f.node_id) IN (
+            SELECT DISTINCT file_path, scope.function FROM ast
+            WHERE scope.function IS NOT NULL)
+    ),
+    named_fn(file_path, node_id, named_id) AS (
+        SELECT file_path, node_id, node_id FROM fn WHERE name IS NOT NULL AND name != ''
+        UNION ALL
+        SELECT u.file_path, u.node_id, n.named_id
+        FROM fn u
+        JOIN named_fn n ON n.file_path = u.file_path AND n.node_id = u.outer_id
+        WHERE u.name IS NULL OR u.name = ''
     )
     SELECT
         COALESCE(f.name, '<module>')       AS caller,
         COALESCE(f.start_line, 0::UINTEGER) AS caller_line,
         c.name       AS callee,
         c.start_line AS call_line,
-        c.file_path
+        c.file_path,
+        c.language   AS language
     FROM ast c
+    LEFT JOIN named_fn nf
+      ON nf.node_id = c.scope.function
+     AND nf.file_path = c.file_path
     LEFT JOIN ast f
-      ON f.node_id = c.scope.function
+      ON f.node_id = nf.named_id
      AND f.file_path = c.file_path
     WHERE c.semantic_type = 'COMPUTATION_CALL'
       AND c.name IS NOT NULL AND c.name != ''
