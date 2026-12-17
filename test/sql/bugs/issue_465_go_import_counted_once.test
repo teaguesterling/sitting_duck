@@ -1,0 +1,28 @@
+# name: test/sql/bugs/issue_465_go_import_counted_once.test
+# group: [bugs]
+
+# #465: in Go, `.import` matched both the import_declaration and each import_spec
+# inside it, so one import counted twice and half the rows had no name. The
+# import_declaration is now IS_CONSTITUENT (the #139 flag), so the selector returns
+# one row per imported path: the import_spec, which carries the name.
+#
+# Fixture: test/import_aliases/aliases.go, one grouped block of 3 imports and one
+# single import. 4 imports, 2 declarations.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+query IT
+SELECT start_line, name FROM ast_select('test/import_aliases/aliases.go', '.import') ORDER BY start_line;
+----
+4	example.com/kit/events
+5	example.com/kit/dot
+6	example.com/kit/plain
+9	example.com/kit/single
+
+query I
+SELECT count(*) FROM ast_select('test/import_aliases/aliases.go', '.import') WHERE type = 'import_declaration';
+----
+0

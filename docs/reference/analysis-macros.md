@@ -37,6 +37,7 @@ SQL table macros for navigating and analyzing AST structure. Each macro takes ei
 | `ast_find_references(source, name)` | Scope-aware symbol reference resolution |
 | `ast_callees(source)` | What does each function call? |
 | `ast_callers(source)` | Who calls each function? |
+| `ast_import_aliases(source)` | Which name does each import bind, and under which alias? |
 | **Quality Analysis** | |
 | `ast_security_audit(source)` | Detect security anti-patterns |
 | `ast_dead_code(source)` | Find unused functions/classes |
@@ -533,10 +534,32 @@ WHERE caller = 'main';
 Find who calls each function. Module-level calls get `caller = '<module>'`.
 
 ```sql
-SELECT caller, callee, call_line
+SELECT caller, callee, call_line, language
 FROM ast_callers('src/**/*.py')
 WHERE callee = 'execute';
 ```
+
+`ast_callees` and `ast_callers` both return a `language` column after the call columns. A call inside a closure or lambda is attributed to the nearest enclosing named function.
+
+### `ast_import_aliases(source)`
+
+One row per imported name, with the alias it is bound to. `ast_imports` loses several alias forms (Rust `use a::b as c`, Python `from m import p as q`, TS `import { b as c }`, Go `import ev "m"`); this macro keeps them.
+
+```sql
+SELECT file_path, line, module, imported_name, alias
+FROM ast_import_aliases('src/**/*.rs')
+WHERE alias IS NOT NULL;
+```
+
+| Column | Description |
+|--------|-------------|
+| `file_path`, `line`, `language` | Where the import is |
+| `module` | Path the name comes from (Rust `crate::events`, Go import path, TS source string, Python module). NULL for a bare Rust `use foo` and for a C++ alias |
+| `imported_name` | Name taken from the module. NULL when the whole module is imported (Go, Python `import x`). `*` for a TS namespace import, `default` for a TS default import. For C++ `using A = T` and `namespace fs = ...`, the target text |
+| `alias` | Local name, or NULL. `.` for a Go dot import, `_` for a blank import |
+| `form` | `use`, `use_as` (Rust); `import`, `import_alias` (Go); `namespace`, `named`, `default` (TS/JS); `import`, `import_as`, `from`, `from_as` (Python); `using`, `using_alias`, `namespace_alias` (C++) |
+
+Not covered: Rust glob and nested use lists, `from m import *`, C++ `using namespace`, `#include`.
 
 ---
 

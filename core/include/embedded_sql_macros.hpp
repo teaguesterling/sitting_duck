@@ -6812,6 +6812,210 @@ CREATE OR REPLACE MACRO ast_imports(
 
 
 -- =============================================================================
+-- ast_import_aliases: one row per imported name, with the alias it is bound to
+-- =============================================================================
+--
+-- Returns (file_path, line, language, module, imported_name, alias, form).
+-- ast_imports drops or loses several alias forms (Rust `use a::b as c`, Python
+-- `from m import p as q`, TS `import { b as c }`, Go `import ev "m"`); this macro
+-- keeps them. alias is NULL when the import has none.
+--
+--   module         the path the name comes from (Rust `crate::events`, Go import
+--                  path, TS/JS source string, Python module). NULL for a bare
+--                  Rust `use foo`, and for a C++ alias of a type or namespace.
+--   imported_name  the name taken from the module. NULL when the whole module is
+--                  the import (Go `import "m"`, Python `import x`). `*` for a TS
+--                  namespace import, `default` for a TS default import. For a C++
+--                  `using A = T` or `namespace fs = ...` it is the target text.
+--   alias          the local name; `.` for a Go dot import, `_` for a blank import.
+--   form           use, use_as | import, import_alias | namespace, named, default |
+--                  import, import_as, from, from_as | using, using_alias,
+--                  namespace_alias
+--
+-- Not covered: Rust glob and nested use lists, `from m import *`, C++
+-- `using namespace`, `#include`.
+--
+-- Usage:
+--   SELECT * FROM ast_import_aliases('src/**/*.rs');
+--   SELECT module, imported_name, alias FROM ast_import_aliases('src/*.ts') WHERE alias IS NOT NULL;
+
+CREATE OR REPLACE MACRO ast_import_aliases(source) AS TABLE
+    WITH
+        ast AS (
+            SELECT node_id, parent_id, type, name, peek, start_line, file_path,
+                   language, descendant_count
+            FROM read_ast(source)
+        ),
+        -- Rust: `use a::b as c;`  (use_as_clause under use_declaration)
+        --       `use a::{b as c, d};`  (use_as_clause under use_list)
+        rust_as AS (
+            SELECT u.file_path, u.start_line AS line, u.language,
+                   CASE WHEN p.type = 'use_list'
+                        THEN (SELECT s.name FROM ast s
+                              WHERE s.parent_id = p.parent_id AND s.file_path = u.file_path
+                                AND s.type IN ('scoped_identifier', 'identifier')
+                              ORDER BY s.node_id LIMIT 1)
+                        ELSE nullif(regexp_extract(path.name, '^(.*)::[^:]+$', 1), '')
+                   END AS module,
+                   regexp_extract(path.name, '([^:]+)$', 1) AS imported_name,
+                   al.name AS alias,
+                   'use_as' AS form
+            FROM ast u
+            JOIN ast p ON p.node_id = u.parent_id AND p.file_path = u.file_path
+            JOIN ast path ON path.parent_id = u.node_id AND path.file_path = u.file_path
+              AND path.node_id = (SELECT MIN(c.node_id) FROM ast c
+                                  WHERE c.parent_id = u.node_id AND c.file_path = u.file_path)
+            JOIN ast al ON al.parent_id = u.node_id AND al.file_path = u.file_path
+              AND al.node_id = (SELECT MAX(c.node_id) FROM ast c
+                                WHERE c.parent_id = u.node_id AND c.file_path = u.file_path)
+            WHERE u.type = 'use_as_clause' AND u.language = 'rust'
+        ),
+        -- Rust: `use a::b;` and the plain names of `use a::{b, c};`
+        rust_plain AS (
+            SELECT d.file_path, d.start_line AS line, d.language,
+                   nullif(regexp_extract(path.name, '^(.*)::[^:]+$', 1), '') AS module,
+                   regexp_extract(path.name, '([^:]+)$', 1) AS imported_name,
+                   NULL AS alias, 'use' AS form
+            FROM ast d
+            JOIN ast path ON path.parent_id = d.node_id AND path.file_path = d.file_path
+              AND path.type IN ('scoped_identifier', 'identifier')
+            WHERE d.type = 'use_declaration' AND d.language = 'rust'
+            UNION ALL
+
+)SQLMACRO"
+        R"SQLMACRO(
+            SELECT l.file_path, n.start_line, l.language,
+                   (SELECT s.name FROM ast s
+                    WHERE s.parent_id = l.parent_id AND s.file_path = l.file_path
+                      AND s.type IN ('scoped_identifier', 'identifier')
+                    ORDER BY s.node_id LIMIT 1),
+                   n.name, NULL, 'use'
+            FROM ast l
+            JOIN ast n ON n.parent_id = l.node_id AND n.file_path = l.file_path
+              AND n.type = 'identifier'
+            WHERE l.type = 'use_list' AND l.language = 'rust'
+        ),
+        -- Go: one row per import_spec; the alias is a package_identifier, dot or
+        -- blank_identifier child, which `name` leaves empty.
+        go_specs AS (
+            SELECT s.file_path, s.start_line AS line, s.language,
+                   s.name AS module, NULL AS imported_name,
+                   al.peek AS alias,
+                   CASE WHEN al.peek IS NULL THEN 'import' ELSE 'import_alias' END AS form
+            FROM ast s
+            LEFT JOIN ast al ON al.parent_id = s.node_id AND al.file_path = s.file_path
+              AND al.type IN ('package_identifier', 'dot', 'blank_identifier')
+            WHERE s.type = 'import_spec' AND s.language = 'go'
+        ),
+        -- TS / JS: statement that owns each import_clause
+        js_stmt AS (
+            SELECT st.file_path, st.node_id AS st_id, st.name AS module, st.language,
+                   st.descendant_count
+            FROM ast st
+            WHERE st.type = 'import_statement' AND st.language IN ('typescript', 'javascript', 'tsx', 'jsx')
+        ),
+        js_rows AS (
+            -- import * as ns from 'm'
+            SELECT n.file_path, n.start_line AS line, st.language, st.module,
+                   '*' AS imported_name, n.name AS alias, 'namespace' AS form
+            FROM ast n
+            JOIN js_stmt st ON st.file_path = n.file_path AND n.node_id > st.st_id
+              AND n.node_id <= st.st_id + st.descendant_count
+            WHERE n.type = 'namespace_import'
+            UNION ALL
+            -- import { b as c, d } from 'm'
+            SELECT sp.file_path, sp.start_line, st.language, st.module,
+                   (SELECT i.name FROM ast i WHERE i.parent_id = sp.node_id
+                      AND i.file_path = sp.file_path ORDER BY i.node_id LIMIT 1),
+                   (SELECT i.name FROM ast i WHERE i.parent_id = sp.node_id
+                      AND i.file_path = sp.file_path AND i.node_id > (
+                          SELECT MIN(f.node_id) FROM ast f
+                          WHERE f.parent_id = sp.node_id AND f.file_path = sp.file_path)
+                    ORDER BY i.node_id DESC LIMIT 1),
+                   'named'
+            FROM ast sp
+            JOIN js_stmt st ON st.file_path = sp.file_path AND sp.node_id > st.st_id
+              AND sp.node_id <= st.st_id + st.descendant_count
+            WHERE sp.type = 'import_specifier'
+            UNION ALL
+            -- import d from 'm'
+            SELECT d.file_path, d.start_line, st.language, st.module,
+                   'default', d.name, 'default'
+            FROM ast cl
+            JOIN ast d ON d.parent_id = cl.node_id AND d.file_path = cl.file_path
+              AND d.type = 'identifier'
+            JOIN js_stmt st ON st.file_path = cl.file_path AND cl.parent_id = st.st_id
+            WHERE cl.type = 'import_clause'
+        ),
+        -- Python
+        py_rows AS (
+            -- import x as y / from m import p as q
+            SELECT a.file_path, a.start_line AS line, a.language,
+                   CASE WHEN p.type = 'import_statement' THEN orig.name ELSE p.name END AS module,
+                   CASE WHEN p.type = 'import_statement' THEN NULL ELSE orig.name END AS imported_name,
+                   al.name AS alias,
+                   CASE WHEN p.type = 'import_statement' THEN 'import_as' ELSE 'from_as' END AS form
+            FROM ast a
+            JOIN ast p ON p.node_id = a.parent_id AND p.file_path = a.file_path
+            JOIN ast orig ON orig.parent_id = a.node_id AND orig.file_path = a.file_path
+              AND orig.type = 'dotted_name'
+            JOIN ast al ON al.parent_id = a.node_id AND al.file_path = a.file_path
+              AND al.type = 'identifier'
+            WHERE a.type = 'aliased_import' AND a.language = 'python'
+            UNION ALL
+            -- import x  (no alias)
+            SELECT n.file_path, n.start_line, n.language, n.name, NULL, NULL, 'import'
+            FROM ast n
+            JOIN ast p ON p.node_id = n.parent_id AND p.file_path = n.file_path
+            WHERE n.type = 'dotted_name' AND p.type = 'import_statement' AND n.language = 'python'
+            UNION ALL
+            -- from m import r  (no alias): dotted_name children after the `import` keyword
+            SELECT n.file_path, n.start_line, n.language, p.name, n.name, NULL, 'from'
+            FROM ast n
+            JOIN ast p ON p.node_id = n.parent_id AND p.file_path = n.file_path
+            WHERE n.type = 'dotted_name' AND p.type = 'import_from_statement' AND n.language = 'python'
+              AND n.node_id > (SELECT MIN(k.node_id) FROM ast k
+                               WHERE k.parent_id = p.node_id AND k.file_path = p.file_path
+                                 AND k.type = 'import')
+        ),
+        -- C++
+        cpp_rows AS (
+            SELECT u.file_path, u.start_line AS line, u.language,
+                   nullif(regexp_extract(u.name, '^(.*)::[^:]+$', 1), '') AS module,
+                   regexp_extract(u.name, '([^:]+)$', 1) AS imported_name,
+                   NULL AS alias, 'using' AS form
+            FROM ast u
+            WHERE u.type = 'using_declaration' AND u.language = 'cpp'
+              AND u.name != '' AND u.peek NOT LIKE 'using namespace%'
+            UNION ALL
+            SELECT u.file_path, u.start_line, u.language, NULL,
+                   regexp_extract(u.peek, '=\s*(.*?)\s*;?\s*$', 1), u.name, 'using_alias'
+            FROM ast u
+            WHERE u.type = 'alias_declaration' AND u.language = 'cpp'
+            UNION ALL
+            SELECT u.file_path, u.start_line, u.language, NULL,
+                   regexp_extract(u.peek, '=\s*(.*?)\s*;?\s*$', 1),
+                   (SELECT i.name FROM ast i WHERE i.parent_id = u.node_id
+                      AND i.file_path = u.file_path AND i.type = 'namespace_identifier'
+                    ORDER BY i.node_id LIMIT 1),
+                   'namespace_alias'
+            FROM ast u
+            WHERE u.type = 'namespace_alias_definition' AND u.language = 'cpp'
+        ),
+        all_rows AS (
+            SELECT * FROM rust_as
+            UNION ALL SELECT * FROM rust_plain
+            UNION ALL SELECT * FROM go_specs
+            UNION ALL SELECT * FROM js_rows
+            UNION ALL SELECT * FROM py_rows
+            UNION ALL SELECT * FROM cpp_rows
+        )
+    SELECT file_path, line, language, module, imported_name, alias, form
+    FROM all_rows
+    ORDER BY file_path, line, imported_name, alias;
+
+
+-- =============================================================================
 -- ast_resolve: Resolve references to their definitions via scope chain
 -- =============================================================================
 --
@@ -6905,9 +7109,6 @@ CREATE OR REPLACE MACRO ast_resolve(
 -- out past anonymous functions (closures, bare lambdas, arrow functions, func
 -- literals). A call inside a nested named def, or a lambda with an inferred name,
 -- is still attributed to that inner function, not the outer one (#152).
-
-)SQLMACRO"
-        R"SQLMACRO(
 -- `callee` is just the call expression's `name` string. Nothing resolves it to a
 -- definition: imports are not followed, scope chains are not walked, receivers are
 -- ignored. Treat (caller, callee) as "function X contains a call spelled Y", an
@@ -6973,6 +7174,9 @@ CREATE OR REPLACE MACRO ast_callees(
     ORDER BY c.file_path, f.start_line, c.start_line;
 
 
+
+)SQLMACRO"
+        R"SQLMACRO(
 -- =============================================================================
 -- ast_callers: Who calls a given function?
 -- =============================================================================
@@ -9735,6 +9939,7 @@ static const std::vector<EmbeddedMacroDoc> EMBEDDED_MACRO_DOCS = {
     {"ast_select_list", "nested form, one row per rule with matches packed as LIST", {}},
     {"ast_exports", "Module-level definitions visible outside the file", {"SELECT * FROM ast_exports('src/**/*.py');", "SELECT name, type FROM ast_exports('src/*.go') WHERE name = upper(left(name, 1)) || right(name, -1);"}},
     {"ast_imports", "Import statements with source module and imported names", {"SELECT * FROM ast_imports('src/**/*.py');", "SELECT source_module, imported_name FROM ast_imports('src/*.js');"}},
+    {"ast_import_aliases", "one row per imported name, with the alias it is bound to", {"SELECT * FROM ast_import_aliases('src/**/*.rs');", "SELECT module, imported_name, alias FROM ast_import_aliases('src/*.ts') WHERE alias IS NOT NULL;"}},
     {"ast_resolve", "Resolve references to their definitions via scope chain", {"SELECT * FROM ast_resolve('src/main.py');", "SELECT r.ref_name, r.def_line, r.scope_hops FROM ast_resolve('src/*.py') r;"}},
     {"ast_callees", "What does each function call?", {"SELECT * FROM ast_callees('src/**/*.py');", "SELECT caller, callee FROM ast_callees('src/*.py') WHERE caller = 'main';"}},
     {"ast_callers", "Who calls a given function?", {"SELECT * FROM ast_callers('src/**/*.py');", "SELECT caller, callee FROM ast_callers('src/*.py') WHERE callee = 'execute';"}},
