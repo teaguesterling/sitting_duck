@@ -73,6 +73,9 @@
 # ast_selector_nth_in_doc_names and ast_selector_doc_order_names. They keep
 # each name in one place. 45 -> 48 scalar macros, 107 -> 110 rows; the table
 # count stays 62.
+#
+# +1 table macro, outside the split: ast_import_aliases (scope_resolution.sql).
+# 62 -> 63 table macros, 110 -> 111 rows; the scalar count stays 48.
 
 require sitting_duck
 
@@ -83,7 +86,7 @@ SELECT
   count(*)
 FROM duckdb_functions() WHERE database_name = 'memory';
 ----
-48	62	110
+48	63	111
 
 # The three #359 scalar macros, named for the same reason as the ones below.
 query II
