@@ -13,7 +13,7 @@ LOAD sitting_duck;
 
 query TT
 SELECT name, list_transform(parameters, lambda p: p.name) AS names
-FROM read_ast('test/data/python/parameters.py', context := 'native')
+FROM read_ast('test/fixtures/python/parameters.py', context := 'native')
 WHERE type = 'function_definition'
 ORDER BY start_line;
 ----
@@ -24,7 +24,7 @@ h	[a, b]
 # Types stay with the right parameter.
 query T
 SELECT array_to_string(list_transform(parameters, lambda p: p.name || ':' || p.type), ',')
-FROM read_ast('test/data/python/parameters.py', context := 'native')
+FROM read_ast('test/fixtures/python/parameters.py', context := 'native')
 WHERE type = 'function_definition' AND name = 'f';
 ----
 a:,b:int,c:,mode:str,args:,flag:bool,kw:
