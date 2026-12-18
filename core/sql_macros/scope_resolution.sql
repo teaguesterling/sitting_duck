@@ -756,7 +756,15 @@ CREATE OR REPLACE MACRO ast_callers_of(
                         WHEN ends_with(trim(split_part(c.peek, '(', 1)), '.' || c.name)
                         THEN left(trim(split_part(c.peek, '(', 1)),
                                   length(trim(split_part(c.peek, '(', 1))) - length(c.name) - 1)
-                   END) AS qual
+                   END,
+                   -- receiver is itself a call (`C().emit()`, `a.b().emit()`): the text
+                   -- before the first `.name(` or `::name(` whose prefix has balanced parens
+                   nullif(CASE WHEN c.name = name THEN left(c.peek, list_filter(range(2, length(c.peek) + 1), lambda i:
+                       (substr(c.peek, i, length(c.name) + 2) = '.' || c.name || '('
+                        OR substr(c.peek, i, length(c.name) + 3) = '::' || c.name || '(')
+                       AND length(left(c.peek, i - 1)) - length(replace(left(c.peek, i - 1), '(', ''))
+                         = length(left(c.peek, i - 1)) - length(replace(left(c.peek, i - 1), ')', '')))[1] - 1) END,
+                       '')) AS qual
         FROM ast c
         LEFT JOIN named_fn nf
           ON nf.node_id = c.scope.function AND nf.file_path = c.file_path
