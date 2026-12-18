@@ -22,6 +22,33 @@ FROM ast_import_aliases('test/import_aliases/aliases.rs') ORDER BY line, importe
 2	crate::events	other	NULL	use
 3	crate	events	NULL	use
 
+# Rust nested use groups: the module is the full path of the enclosing groups, at any
+# depth, with `crate::`, `super::` and `self::` prefixes kept. `self` in a group names
+# the group's own path: `use a::{self, k}` gives (NULL, a) and (a, k), and
+# `use a::b::{self as m}` gives (a, b, alias m), the same row as `use a::b as m`.
+query IIIII
+SELECT line, module, imported_name, alias, form
+FROM ast_import_aliases('test/import_aliases/nested.rs') ORDER BY line, imported_name;
+----
+1	a::b	c	e	use_as
+1	a::b	f	NULL	use
+1	a	g	NULL	use
+2	a::b::c	d	dd	use_as
+2	a::b::c	h	NULL	use
+2	a::b	i	NULL	use
+2	a	j	jj	use_as
+3	crate	w	NULL	use
+3	crate::x	y	z	use_as
+4	super::p	q	r	use_as
+4	super	s	NULL	use
+5	self::t	u	NULL	use
+5	self	v	vv	use_as
+6	NULL	a	NULL	use
+6	a	k	NULL	use
+7	a	b	m	use_as
+8	a	b	NULL	use
+8	a::b	n	NULL	use
+
 query IIIII
 SELECT line, module, imported_name, alias, form
 FROM ast_import_aliases('test/import_aliases/aliases.go') ORDER BY line;
