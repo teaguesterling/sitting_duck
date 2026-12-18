@@ -101,3 +101,16 @@ WHERE imported_name IN ('emit_event', 'emitEvent') ORDER BY language, alias;
 rust	n2
 rust	notify
 typescript	notify
+
+# Rust globs give no row, also inside a group: `use a::{b::*, c}` gives only (a, c), and
+# `use a::*` gives nothing. A group with no prefix gives module NULL for a bare name
+# (`use {x, y::z}`). The glob does not stop the other entries of its group.
+query IIIII
+SELECT line, module, imported_name, alias, form
+FROM ast_import_aliases('test/import_aliases/glob.rs') ORDER BY line, imported_name;
+----
+1	a	c	NULL	use
+2	NULL	x	NULL	use
+2	y	z	NULL	use
+4	a	d	NULL	use
+4	a::e	g	NULL	use
