@@ -131,3 +131,74 @@ SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, call
 ----
 a.py	7	via_alias	g	NULL	alias
 a.py	11	via_module	emit	e	qualifier
+
+# --- a call through a call-expression receiver keeps its receiver text (#482) ---
+# `C().emit()`, `a.b().emit()`, `x().y().emit()`: matched_by 'qualifier' with the receiver as
+# callee_qualifier, never 'bare' with NULL. With module := 'events' none of them stays.
+# Fixtures: test/callers_of/recv/ (outside every test glob).
+
+# Python: call-expression receivers
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.py', 'emit') ORDER BY file_path, call_line;
+----
+r.py	3	a	emit	C()	qualifier
+r.py	4	b	emit	x().y()	qualifier
+r.py	5	c	emit	a.b()	qualifier
+r.py	6	d	emit	C.make()	qualifier
+
+# Python, module := 'events': none of the receivers is the events module
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.py', 'emit', module := 'events') ORDER BY file_path, call_line;
+----
+
+# Rust: call-expression receivers
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.rs', 'emit_event') ORDER BY file_path, call_line;
+----
+r.rs	1	a	emit_event	make()	qualifier
+r.rs	2	b	emit_event	x().y()	qualifier
+r.rs	3	c	emit_event	a.b()	qualifier
+
+# Rust, module := 'events': none of the receivers is the events module
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.rs', 'emit_event', module := 'events') ORDER BY file_path, call_line;
+----
+
+# Go: call-expression receivers
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.go', 'EmitEvent') ORDER BY file_path, call_line;
+----
+r.go	3	a	EmitEvent	New()	qualifier
+r.go	4	b	EmitEvent	x().y()	qualifier
+r.go	5	c	EmitEvent	a.b()	qualifier
+
+# Go, module := 'events': none of the receivers is the events module
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.go', 'EmitEvent', module := 'events') ORDER BY file_path, call_line;
+----
+
+# TS: call-expression receivers
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.ts', 'emitEvent') ORDER BY file_path, call_line;
+----
+r.ts	1	a	emitEvent	make()	qualifier
+r.ts	2	b	emitEvent	x().y()	qualifier
+r.ts	3	c	emitEvent	a.b()	qualifier
+
+# TS, module := 'events': none of the receivers is the events module
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.ts', 'emitEvent', module := 'events') ORDER BY file_path, call_line;
+----
+
+# C++: call-expression receivers
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.cpp', 'emit_event') ORDER BY file_path, call_line;
+----
+r.cpp	1	a	emit_event	make()	qualifier
+r.cpp	2	b	emit_event	x().y()	qualifier
+r.cpp	3	c	emit_event	a.b()	qualifier
+
+# C++, module := 'events': none of the receivers is the events module
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.cpp', 'emit_event', module := 'events') ORDER BY file_path, call_line;
+----
