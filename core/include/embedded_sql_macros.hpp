@@ -6832,31 +6832,29 @@ CREATE OR REPLACE MACRO ast_imports(
 --                  import, import_as, from, from_as | using, using_alias,
 --                  namespace_alias
 --
--- Not covered: Rust glob and nested use lists, `from m import *`, C++
--- `using namespace`, `#include`.
+-- Rust nested use groups give the full module path (`use a::{b::{c as e, f}, g}` gives
+-- (a::b, c, e), (a::b, f), (a, g)). `self` in a group names the group's own path:
+-- `use a::{self, k}` gives (NULL, a) and (a, k); `use a::b::{self as m}` gives (a, b, m).
+--
+-- Not covered: Rust glob imports, `from m import *`, C++ `using namespace`,
+-- `#include`, TS/JS re-exports (`export {x as y} from`, `export * from`), side-effect
+-- `import './x'` and `require()`. `import type` rows look like value imports.
 --
 -- Usage:
 --   SELECT * FROM ast_import_aliases('src/**/*.rs');
 --   SELECT module, imported_name, alias FROM ast_import_aliases('src/*.ts') WHERE alias IS NOT NULL;
 
 CREATE OR REPLACE MACRO ast_import_aliases(source) AS TABLE
-    WITH
+    WITH RECURSIVE
         ast AS (
             SELECT node_id, parent_id, type, name, peek, start_line, file_path,
                    language, descendant_count
             FROM read_ast(source)
         ),
         -- Rust: `use a::b as c;`  (use_as_clause under use_declaration)
-        --       `use a::{b as c, d};`  (use_as_clause under use_list)
         rust_as AS (
             SELECT u.file_path, u.start_line AS line, u.language,
-                   CASE WHEN p.type = 'use_list'
-                        THEN (SELECT s.name FROM ast s
-                              WHERE s.parent_id = p.parent_id AND s.file_path = u.file_path
-                                AND s.type IN ('scoped_identifier', 'identifier')
-                              ORDER BY s.node_id LIMIT 1)
-                        ELSE nullif(regexp_extract(path.name, '^(.*)::[^:]+$', 1), '')
-                   END AS module,
+                   nullif(regexp_extract(path.name, '^(.*)::[^:]+$', 1), '') AS module,
                    regexp_extract(path.name, '([^:]+)$', 1) AS imported_name,
                    al.name AS alias,
                    'use_as' AS form
@@ -6868,9 +6866,9 @@ CREATE OR REPLACE MACRO ast_import_aliases(source) AS TABLE
             JOIN ast al ON al.parent_id = u.node_id AND al.file_path = u.file_path
               AND al.node_id = (SELECT MAX(c.node_id) FROM ast c
                                 WHERE c.parent_id = u.node_id AND c.file_path = u.file_path)
-            WHERE u.type = 'use_as_clause' AND u.language = 'rust'
+            WHERE u.type = 'use_as_clause' AND u.language = 'rust' AND p.type <> 'use_list'
         ),
-        -- Rust: `use a::b;` and the plain names of `use a::{b, c};`
+        -- Rust: `use a::b;`
         rust_plain AS (
             SELECT d.file_path, d.start_line AS line, d.language,
                    nullif(regexp_extract(path.name, '^(.*)::[^:]+$', 1), '') AS module,
@@ -6880,20 +6878,63 @@ CREATE OR REPLACE MACRO ast_import_aliases(source) AS TABLE
             JOIN ast path ON path.parent_id = d.node_id AND path.file_path = d.file_path
               AND path.type IN ('scoped_identifier', 'identifier')
             WHERE d.type = 'use_declaration' AND d.language = 'rust'
-            UNION ALL
+        ),
+        -- Rust groups: `use a::{b::{c as e, f}, g};`. group_prefix holds the full path of
 
 )SQLMACRO"
         R"SQLMACRO(
-            SELECT l.file_path, n.start_line, l.language,
-                   (SELECT s.name FROM ast s
-                    WHERE s.parent_id = l.parent_id AND s.file_path = l.file_path
-                      AND s.type IN ('scoped_identifier', 'identifier')
-                    ORDER BY s.node_id LIMIT 1),
-                   n.name, NULL, 'use'
-            FROM ast l
-            JOIN ast n ON n.parent_id = l.node_id AND n.file_path = l.file_path
-              AND n.type = 'identifier'
-            WHERE l.type = 'use_list' AND l.language = 'rust'
+        -- each scoped_use_list, joined down through the enclosing groups.
+        rust_groups AS (
+            SELECT s.file_path, s.node_id,
+                   (SELECT c.name FROM ast c
+                    WHERE c.parent_id = s.node_id AND c.file_path = s.file_path
+                      AND c.type IN ('scoped_identifier', 'identifier', 'crate', 'super', 'self')
+                    ORDER BY c.node_id LIMIT 1) AS path,
+                   g.node_id AS outer_id
+            FROM ast s
+            JOIN ast l ON l.node_id = s.parent_id AND l.file_path = s.file_path
+            LEFT JOIN ast g ON g.node_id = l.parent_id AND g.file_path = s.file_path
+              AND g.type = 'scoped_use_list'
+            WHERE s.type = 'scoped_use_list' AND s.language = 'rust'
+        ),
+        group_prefix(file_path, node_id, prefix) AS (
+            SELECT file_path, node_id, path FROM rust_groups WHERE outer_id IS NULL
+            UNION ALL
+            SELECT r.file_path, r.node_id, gp.prefix || '::' || r.path
+            FROM rust_groups r
+            JOIN group_prefix gp ON gp.file_path = r.file_path AND gp.node_id = r.outer_id
+        ),
+        -- Entries of a group: `c as e`, `f`, `x::y`, `self`. `self` is the group's own path,
+        -- so `use a::b::{self as m}` gives the row of `use a::b as m`.
+        rust_group_items AS (
+            SELECT n.file_path, n.start_line AS line, n.language, gp.prefix,
+                   CASE WHEN n.type = 'use_as_clause'
+                        THEN (SELECT c.name FROM ast c
+                              WHERE c.parent_id = n.node_id AND c.file_path = n.file_path
+                              ORDER BY c.node_id LIMIT 1)
+                        ELSE n.name END AS path,
+                   CASE WHEN n.type = 'use_as_clause'
+                        THEN (SELECT c.name FROM ast c
+                              WHERE c.parent_id = n.node_id AND c.file_path = n.file_path
+                              ORDER BY c.node_id DESC LIMIT 1) END AS alias
+            FROM ast n
+            JOIN ast l ON l.node_id = n.parent_id AND l.file_path = n.file_path
+              AND l.type = 'use_list'
+            LEFT JOIN group_prefix gp ON gp.node_id = l.parent_id AND gp.file_path = n.file_path
+            WHERE n.language = 'rust'
+              AND n.type IN ('use_as_clause', 'identifier', 'scoped_identifier', 'self', 'crate', 'super')
+        ),
+        rust_group_rows AS (
+            SELECT file_path, line, language,
+                   nullif(regexp_extract(whole, '^(.*)::[^:]+$', 1), '') AS module,
+                   regexp_extract(whole, '([^:]+)$', 1) AS imported_name,
+                   alias,
+                   CASE WHEN alias IS NULL THEN 'use' ELSE 'use_as' END AS form
+            FROM (SELECT *, CASE WHEN path = 'self' THEN prefix
+                                 WHEN prefix IS NULL THEN path
+                                 ELSE prefix || '::' || path END AS whole
+                  FROM rust_group_items)
+            WHERE whole IS NOT NULL
         ),
         -- Go: one row per import_spec; the alias is a package_identifier, dot or
         -- blank_identifier child, which `name` leaves empty.
@@ -7005,6 +7046,7 @@ CREATE OR REPLACE MACRO ast_import_aliases(source) AS TABLE
         all_rows AS (
             SELECT * FROM rust_as
             UNION ALL SELECT * FROM rust_plain
+            UNION ALL SELECT * FROM rust_group_rows
             UNION ALL SELECT * FROM go_specs
             UNION ALL SELECT * FROM js_rows
             UNION ALL SELECT * FROM py_rows
@@ -7115,6 +7157,9 @@ CREATE OR REPLACE MACRO ast_resolve(
 -- over-approximation of "X calls Y". Precise edges need the resolver (043 Part C).
 --
 -- NOT the same as the `::callees` selector pseudo-element, which keys on
+
+)SQLMACRO"
+        R"SQLMACRO(
 -- `scope.function = m.node_id` and so does not see a call inside an anonymous
 -- function under the enclosing named one. This macro does. It INNER-joins, so a
 -- call with NO enclosing named function (module level, or inside an anonymous
@@ -7174,9 +7219,6 @@ CREATE OR REPLACE MACRO ast_callees(
     ORDER BY c.file_path, f.start_line, c.start_line;
 
 
-
-)SQLMACRO"
-        R"SQLMACRO(
 -- =============================================================================
 -- ast_callers: Who calls a given function?
 -- =============================================================================
