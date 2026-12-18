@@ -38,6 +38,7 @@ SQL table macros for navigating and analyzing AST structure. Each macro takes ei
 | `ast_callees(source)` | What does each function call? |
 | `ast_callers(source)` | Who calls each function? |
 | `ast_import_aliases(source)` | Which name does each import bind, and under which alias? |
+| `ast_callers_of(source, name, module := NULL)` | Who calls `name`, also through an alias or a module qualifier? |
 | **Quality Analysis** | |
 | `ast_security_audit(source)` | Detect security anti-patterns |
 | `ast_dead_code(source)` | Find unused functions/classes |
@@ -540,6 +541,35 @@ WHERE callee = 'execute';
 ```
 
 `ast_callees` and `ast_callers` both return a `language` column after the call columns. A call inside a closure or lambda is attributed to the nearest enclosing named function.
+
+### `ast_callers_of(source, name, module := NULL)`
+
+One row per call site of the function `name`, matched through the imports of the same file. `ast_callers` filtered with `callee = 'name'` is a name match only: it misses a call through an alias and keeps a homonym from another module. This macro matches the alias, and with `module` it drops the homonym.
+
+```sql
+SELECT file_path, call_line, caller
+FROM ast_callers_of('src/**/*.rs', 'emit_event', module := 'events');
+```
+
+| Column | Description |
+|--------|-------------|
+| `file_path`, `call_line`, `language` | Where the call is |
+| `caller` | Nearest enclosing named function, as in `ast_callers`; `<module>` for none |
+| `callee` | The name as the call spells it (`emit_event`, or the alias `notify`) |
+| `callee_qualifier` | The receiver (Go, TS) or the text before the name (Rust `events` of `events::emit_event(..)`); NULL for a bare call |
+| `matched_by` | `bare` (the name, no qualifier), `alias` (a local alias of `name` from `ast_import_aliases`: Rust `use m::name as g`, TS `{ name as g }`, Python `from m import name as g`), `qualifier` (a qualifier that is an imported module, by alias or by the last path segment: Go `ev.EmitEvent`, TS `events.emitEvent` via `import * as events`, Rust `events::emit_event`; or a path that ends in `module`), `dot_import` (a bare call in a Go file with `import . "m"`) |
+
+Without `module`, every call spelled `name` is returned, homonyms included (`audit::emit_event` has `matched_by = 'qualifier'` and `callee_qualifier = 'audit'`). With `module`, a row stays only when its import points at that module. A path matches `module` when it equals it or ends in `::module`, `/module` or `.module`: `module := 'events'` matches `crate::events`, `./events` and `example.com/kit/events`. A bare call needs an import of `name` (or a Go dot import) from that module.
+
+There is no `language` parameter: it would shadow the `language` column.
+
+This is a match on the text of the import, not a resolution of files. Not covered:
+
+- a bare call in a file with no import of `name` when `module` is given (same-file and same-crate calls, `use super::*`, Rust glob imports: `ast_import_aliases` gives no row for a glob);
+- a call through a variable or a receiver that is not an imported module (`x.emit()`): it is returned only when `module` is NULL, with its receiver as `callee_qualifier`;
+- a Go package whose name differs from the last segment of its import path (`import "m/v2"`), and TS/JS re-exports, default imports, `require()` and dynamic imports;
+- C++ `using` declarations and `using namespace` (no C++ import form is read);
+- the definition of `name` (only calls are returned) and two functions of the same name in one module.
 
 ### `ast_import_aliases(source)`
 

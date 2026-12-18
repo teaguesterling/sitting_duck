@@ -689,6 +689,156 @@ CREATE OR REPLACE MACRO ast_callers(
 
 
 -- =============================================================================
+-- ast_callers_of: Who calls `name`, through its bare name, an alias, or a module?
+-- =============================================================================
+--
+-- One row per call site of the function `name`. A call matches when:
+--   bare        the callee is `name` with no qualifier;
+--   alias       the callee is a local alias of `name` taken from ast_import_aliases in
+--               the same file (Rust `use m::name as g`, TS `{ name as g }`, Python
+--               `from m import name as g`);
+--   qualifier   the callee is `name` with a qualifier (`m::name`, `ev.name`, `ns.name`):
+--               the qualifier is a module the file imports (by alias or by its last path
+--               segment), or the qualifier path itself ends with `module`;
+--   dot_import  the callee is the bare `name` in a Go file that dot-imports (`. "m"`).
+--
+-- `module` is optional. With it, a row stays only when the import (or the qualifier
+-- path) points at that module: `audit::name` goes, `events::name` stays for
+-- module := 'events'. A module path matches when it equals `module` or ends in
+-- `::module`, `/module` or `.module`. Without it, every call spelled `name` is
+-- returned, homonyms included: matched_by says how each one matched.
+--
+-- Columns: file_path, call_line, language, caller, callee, callee_qualifier, matched_by.
+-- `caller` is the nearest enclosing NAMED function ('<module>' for none), as in
+-- ast_callers. callee_qualifier is the receiver column (Go, TS) or the text before the
+-- name in the call (Rust `events` of `events::name(..)`); NULL for a bare call.
+--
+-- This is name and import matching, NOT file resolution: the module is matched on the
+-- import's text, never opened. There is no `language` parameter: it would shadow the
+-- `language` column of the result.
+--
+-- Usage:
+--   SELECT file_path, call_line, caller FROM ast_callers_of('src/**/*.rs', 'emit_event');
+--   SELECT * FROM ast_callers_of('app/*.go', 'EmitEvent', module := 'events');
+
+CREATE OR REPLACE MACRO ast_callers_of(
+    source,
+    name,
+    module := NULL
+) AS TABLE
+    WITH RECURSIVE ast AS (
+        SELECT * FROM read_ast(source)
+    ),
+    fn AS (
+        SELECT f.file_path, f.node_id, f.name, f.scope.function AS outer_id
+        FROM ast f
+        WHERE (f.file_path, f.node_id) IN (
+            SELECT DISTINCT file_path, scope.function FROM ast
+            WHERE scope.function IS NOT NULL)
+    ),
+    named_fn(file_path, node_id, named_id) AS (
+        SELECT fn.file_path, fn.node_id, fn.node_id FROM fn WHERE fn.name IS NOT NULL AND fn.name != ''
+        UNION ALL
+        SELECT u.file_path, u.node_id, n.named_id
+        FROM fn u
+        JOIN named_fn n ON n.file_path = u.file_path AND n.node_id = u.outer_id
+        WHERE u.name IS NULL OR u.name = ''
+    ),
+    -- calls with the text before the name split off as the qualifier
+    calls AS (
+        SELECT c.file_path AS cfile, c.start_line AS call_line, c.language AS clang,
+               COALESCE(f.name, '<module>') AS caller, c.name AS callee,
+               COALESCE(
+                   nullif(c.receiver, ''),
+                   CASE WHEN ends_with(trim(split_part(c.peek, '(', 1)), '::' || c.name)
+                        THEN left(trim(split_part(c.peek, '(', 1)),
+                                  length(trim(split_part(c.peek, '(', 1))) - length(c.name) - 2)
+                        WHEN ends_with(trim(split_part(c.peek, '(', 1)), '.' || c.name)
+                        THEN left(trim(split_part(c.peek, '(', 1)),
+                                  length(trim(split_part(c.peek, '(', 1))) - length(c.name) - 1)
+                   END) AS qual
+        FROM ast c
+        LEFT JOIN named_fn nf
+          ON nf.node_id = c.scope.function AND nf.file_path = c.file_path
+        LEFT JOIN ast f
+          ON f.node_id = nf.named_id AND f.file_path = c.file_path
+        WHERE c.semantic_type = 'COMPUTATION_CALL'
+          AND c.name IS NOT NULL AND c.name != ''
+    ),
+    imp AS (
+        SELECT i.file_path AS ifile, i.module AS imod, i.imported_name AS iname,
+               i.alias AS ialias, i.form AS iform
+        FROM ast_import_aliases(source) i
+    ),
+    -- imports of `name` itself: local = the spelling the file calls it by
+    sym AS (
+        SELECT ifile, coalesce(ialias, iname) AS local, ialias IS NOT NULL AS aliased,
+               (module IS NULL OR imod = module OR ends_with(imod, '::' || module)
+                OR ends_with(imod, '/' || module) OR ends_with(imod, '.' || module)) AS hit
+        FROM imp WHERE iname = name AND iform <> 'namespace'
+    ),
+    -- Go dot imports: `. "m"` puts every name of m in scope
+    dot AS (
+        SELECT ifile,
+               (module IS NULL OR imod = module OR ends_with(imod, '::' || module)
+                OR ends_with(imod, '/' || module) OR ends_with(imod, '.' || module)) AS hit
+        FROM imp WHERE iform = 'import_alias' AND ialias = '.'
+    ),
+    -- imports that bind a module: local = what a qualifier can be, path = what it points at
+    modb AS (
+        SELECT ifile, local, path,
+               (module IS NULL OR path = module OR ends_with(path, '::' || module)
+                OR ends_with(path, '/' || module) OR ends_with(path, '.' || module)) AS hit
+        FROM (
+            SELECT ifile,
+                   CASE WHEN iform IN ('use', 'use_as') THEN coalesce(ialias, iname)
+                        WHEN iform = 'import_alias' THEN nullif(nullif(ialias, '.'), '_')
+                        WHEN iform = 'import' AND iname IS NULL
+                             THEN regexp_extract(imod, '([^/]+)$', 1)
+                        WHEN iform = 'import' THEN imod
+                        WHEN iform = 'from' THEN iname
+                        ELSE ialias END AS local,
+                   CASE WHEN iform IN ('use', 'use_as', 'from', 'from_as')
+                        THEN CASE WHEN imod IS NULL THEN iname
+                                  WHEN iform IN ('from', 'from_as') THEN imod || '.' || iname
+                                  ELSE imod || '::' || iname END
+                        WHEN iform = 'namespace_alias' THEN iname
+                        ELSE imod END AS path
+            FROM imp
+            WHERE iform IN ('use', 'use_as', 'import_alias', 'import', 'import_as',
+                            'from', 'from_as', 'namespace', 'namespace_alias')
+        ) WHERE local IS NOT NULL
+    )
+    SELECT file_path, call_line, language, caller, callee, callee_qualifier, matched_by
+    FROM (
+        SELECT c.cfile AS file_path, c.call_line, c.clang AS language, c.caller, c.callee,
+               c.qual AS callee_qualifier,
+               CASE
+                   WHEN c.callee = name AND c.qual IS NULL THEN
+                       CASE WHEN c.cfile IN (SELECT ifile FROM dot WHERE hit) THEN 'dot_import'
+                            WHEN module IS NULL
+                              OR (c.cfile, c.callee) IN (SELECT ifile, local FROM sym
+                                                         WHERE hit AND NOT aliased) THEN 'bare'
+                       END
+                   WHEN c.callee <> name AND c.qual IS NULL
+                        AND (c.cfile, c.callee) IN (SELECT ifile, local FROM sym
+                                                    WHERE hit AND aliased) THEN 'alias'
+                   WHEN c.callee = name AND c.qual IS NOT NULL THEN
+                       CASE WHEN module IS NULL
+                              OR (c.cfile, c.qual) IN (SELECT ifile, local FROM modb WHERE hit)
+                              OR c.qual = module OR ends_with(c.qual, '::' || module)
+                              OR ends_with(c.qual, '.' || module) OR ends_with(c.qual, '/' || module)
+                            THEN 'qualifier'
+                       END
+               END AS matched_by,
+               c.cfile AS sort_file
+        FROM calls c
+    )
+    WHERE matched_by IS NOT NULL
+    ORDER BY file_path, call_line;
+
+
+-- =============================================================================
 -- ast_find_references: Find all uses of a symbol via scope-chain resolution
 -- =============================================================================
 --
