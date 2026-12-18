@@ -1,0 +1,76 @@
+# name: test/sql/scope_resolution/import_aliases.test
+# group: [scope_resolution]
+
+# ast_import_aliases: one row per imported name with its alias, for the forms that
+# ast_imports drops or loses (Rust `use a::b as c`, Go `import ev "m"`, TS
+# `import { b as c }`, Python `from m import p as q`, C++ alias declarations).
+#
+# Fixtures: test/import_aliases/. They sit OUTSIDE test/data on purpose: several
+# tests glob test/data/**/*.<ext> and pin counts.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+query IIIII
+SELECT line, module, imported_name, alias, form
+FROM ast_import_aliases('test/import_aliases/aliases.rs') ORDER BY line, imported_name;
+----
+1	crate::events	emit_event	notify	use_as
+2	crate::events	emit_event	n2	use_as
+2	crate::events	other	NULL	use
+3	crate	events	NULL	use
+
+query IIIII
+SELECT line, module, imported_name, alias, form
+FROM ast_import_aliases('test/import_aliases/aliases.go') ORDER BY line;
+----
+4	example.com/kit/events	NULL	ev	import_alias
+5	example.com/kit/dot	NULL	.	import_alias
+6	example.com/kit/plain	NULL	NULL	import
+9	example.com/kit/single	NULL	single	import_alias
+
+query IIIII
+SELECT line, module, imported_name, alias, form
+FROM ast_import_aliases('test/import_aliases/aliases.ts') ORDER BY line, imported_name;
+----
+1	./events	*	events	namespace
+2	./events	emitEvent	notify	named
+2	./events	other	NULL	named
+3	./d	default	def	default
+
+query IIIII
+SELECT line, module, imported_name, alias, form
+FROM ast_import_aliases('test/import_aliases/aliases.py') ORDER BY line, imported_name;
+----
+1	x	NULL	y	import_as
+2	m	p	q	from_as
+2	m	r	NULL	from
+3	os.path	NULL	NULL	import
+
+query IIIII
+SELECT line, module, imported_name, alias, form
+FROM ast_import_aliases('test/import_aliases/aliases.cpp') ORDER BY line;
+----
+1	std	string	NULL	using
+2	NULL	std::vector<int>	Alias	using_alias
+3	NULL	std::filesystem	fs	namespace_alias
+
+query I
+SELECT DISTINCT language FROM ast_import_aliases('test/import_aliases/*.*') ORDER BY 1;
+----
+cpp
+go
+python
+rust
+typescript
+
+# The alias rows the callers benchmark needs: emit_event under three spellings.
+query II
+SELECT language, alias FROM ast_import_aliases('test/import_aliases/*.*')
+WHERE imported_name IN ('emit_event', 'emitEvent') ORDER BY language, alias;
+----
+rust	n2
+rust	notify
+typescript	notify

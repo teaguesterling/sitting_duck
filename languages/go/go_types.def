@@ -68,7 +68,8 @@
 DEF_TYPE("source_file", DEFINITION_MODULE, NONE, NONE, ASTNodeFlags::IS_SCOPE)
 DEF_TYPE("package_clause", DEFINITION_MODULE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 DEF_TYPE("package_identifier", NAME_IDENTIFIER, NODE_TEXT, NONE, 0)
-DEF_TYPE("import_declaration", EXTERNAL_IMPORT | SemanticRefinements::Import::MODULE, NONE, NONE, 0)
+// #465: the declaration only wraps its import_spec children; IS_CONSTITUENT makes `.import` return each import once.
+DEF_TYPE("import_declaration", EXTERNAL_IMPORT | SemanticRefinements::Import::MODULE, NONE, NONE, ASTNodeFlags::IS_CONSTITUENT)
 DEF_TYPE("import_spec", EXTERNAL_IMPORT | SemanticRefinements::Import::MODULE, NODE_TEXT, NONE, 0)
 DEF_TYPE("import_spec_list", ORGANIZATION_LIST | SemanticRefinements::Organization::COLLECTION, NONE, NONE, 0)
 /** @} */
