@@ -202,3 +202,42 @@ r.cpp	3	c	emit_event	a.b()	qualifier
 query IIIIII
 SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/r.cpp', 'emit_event', module := 'events') ORDER BY file_path, call_line;
 ----
+
+# --- receiver edge cases (#482): a string with a paren, and a multi-line chain ---
+# `f(g(1), ")").emit()` keeps `f(g(1), ")")`; a chain over several lines keeps its text with the
+# newlines and indent removed (`x().y()`); Go has the dot at the end of the line.
+
+# Python: string paren and multi-line chain
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/e.py', 'emit') ORDER BY file_path, call_line;
+----
+e.py	1	a	emit	f(g(1), ")")	qualifier
+e.py	3	b	emit	x().y()	qualifier
+
+# Rust: string paren and multi-line chain
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/e.rs', 'emit_event') ORDER BY file_path, call_line;
+----
+e.rs	1	a	emit_event	f(g(1), ")")	qualifier
+e.rs	3	b	emit_event	x().y()	qualifier
+
+# Go: string paren and multi-line chain
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/e.go', 'EmitEvent') ORDER BY file_path, call_line;
+----
+e.go	3	a	EmitEvent	f(g(1), ")")	qualifier
+e.go	5	b	EmitEvent	x().y()	qualifier
+
+# TS: string paren and multi-line chain
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/e.ts', 'emitEvent') ORDER BY file_path, call_line;
+----
+e.ts	1	a	emitEvent	f(g(1), ")")	qualifier
+e.ts	3	b	emitEvent	x().y()	qualifier
+
+# C++: string paren and multi-line chain
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/e.cpp', 'emit_event') ORDER BY file_path, call_line;
+----
+e.cpp	1	a	emit_event	f(g(1), ")")	qualifier
+e.cpp	3	b	emit_event	x().y()	qualifier
