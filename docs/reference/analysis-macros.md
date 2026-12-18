@@ -559,7 +559,9 @@ WHERE alias IS NOT NULL;
 | `alias` | Local name, or NULL. `.` for a Go dot import, `_` for a blank import |
 | `form` | `use`, `use_as` (Rust); `import`, `import_alias` (Go); `namespace`, `named`, `default` (TS/JS); `import`, `import_as`, `from`, `from_as` (Python); `using`, `using_alias`, `namespace_alias` (C++) |
 
-Not covered: Rust glob and nested use lists, `from m import *`, C++ `using namespace`, `#include`.
+Rust nested use groups give the full module path at any depth, `crate::`, `super::` and `self::` prefixes included: `use a::{b::{c as e, f}, g};` gives (`a::b`, `c`, `e`), (`a::b`, `f`) and (`a`, `g`). `self` in a group names the group's own path: `use a::{self, k}` gives (NULL, `a`) and (`a`, `k`), and `use a::b::{self as m}` gives (`a`, `b`, `m`).
+
+Not covered: Rust glob imports (`use a::*`), `from m import *`, C++ `using namespace`, `#include`. TS/JS re-exports (`export {x as y} from 'm'`, `export * from 'm'`, `export * as q from 'm'`), side-effect imports (`import './x'`) and `require()` give no row. `import type` rows look the same as value imports; `form` does not mark them.
 
 ---
 
