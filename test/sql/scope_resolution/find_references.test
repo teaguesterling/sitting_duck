@@ -290,3 +290,17 @@ ORDER BY start_line;
 ----
 definition	method_declaration	27	<module>
 reference	field_identifier	32	Run
+
+# =============================================================================
+# Section: a call from another file (#471)
+# =============================================================================
+
+# load_cart is defined in shop.py and called in report.py (line 5): the call is a
+# reference to the definition in the other file, as ast_callers shows.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/cross_file/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/cross_file/*.py', 'load_cart')
+ORDER BY file_path, start_line;
+----
+report.py	call	5	report
+shop.py	definition	1	<module>
