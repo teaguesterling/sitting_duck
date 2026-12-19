@@ -1,0 +1,31 @@
+# name: test/sql/bugs/432_cpp_returned_function_pointer_name.test
+# description: #432 -- a C++ function that returns a function pointer keeps its name
+# group: [bugs]
+
+# `int (*fp(int a))(char) { return 0; }` has two function_declarators on its
+# declarator path. The function_definition name read stopped at the outer one
+# (`(char)`), and reported ''. The name is the declarator-id found by the
+# declarator walk (core/include/declarator_walk.hpp), as for #324 and #318.
+
+require sitting_duck
+
+query I
+SELECT name
+FROM parse_ast('int (*fp(int a))(char) { return 0; }', 'cpp')
+WHERE type = 'function_definition';
+----
+fp
+
+# Other definition shapes keep their names.
+query I
+SELECT name
+FROM parse_ast('int plain() { return 0; }
+int* ptr() { return 0; }
+struct A { int m(); };
+int A::m() { return 0; }', 'cpp')
+WHERE type = 'function_definition'
+ORDER BY node_id;
+----
+plain
+ptr
+m

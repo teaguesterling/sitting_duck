@@ -1,0 +1,37 @@
+# name: test/sql/bugs/433_434_c_pointer_return_types.test
+# description: #433 #434 -- a C function returning a pointer keeps the `*` and a leading const in its return type
+# group: [bugs]
+
+# tree-sitter-c puts the `*` of a return type in the DECLARATOR, as
+# tree-sitter-cpp does (#342):
+#
+#     int* f() {}
+#
+#     function_definition
+#       type: primitive_type             int
+#       declarator: pointer_declarator   * f()
+#         declarator: function_declarator
+#
+# and a leading `const` is a type_qualifier sibling of the type. The C
+# return-type read took only the type node, so `int* f()` reported `int`
+# (#433) and `const char* cs()` reported `char` (#434).
+
+require sitting_duck
+
+query II
+SELECT name, signature_type
+FROM parse_ast('int* f() { return 0; }
+int *h() { return 0; }
+char** pp() { return 0; }
+const char* cs() { return 0; }
+const int plain_const() { return 0; }
+int plain() { return 0; }', 'c', context := 'native')
+WHERE type = 'function_definition'
+ORDER BY node_id;
+----
+f	int*
+h	int*
+pp	char**
+cs	const char*
+plain_const	const int
+plain	int
