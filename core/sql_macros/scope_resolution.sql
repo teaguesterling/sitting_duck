@@ -868,7 +868,8 @@ CREATE OR REPLACE MACRO ast_callers_of(
 -- Given a target name, finds every reference and call site that resolves to
 -- a definition of that name through the scope chain. Handles shadowed names
 -- correctly: if two scopes define the same name, only references that resolve
--- to the specific definition are returned.
+-- to the specific definition are returned. A call to a name that its own file does
+-- not define also matches a definition of that name in another file of the source.
 --
 -- Usage:
 --   SELECT * FROM ast_find_references('src/**/*.py', 'process');
@@ -948,12 +949,37 @@ CREATE OR REPLACE MACRO ast_find_references(
               AND td.file_path = d.file_path
         ),
         -- Pick closest definition per reference (innermost scope)
-        resolved_refs AS (
+        in_file_refs AS (
             SELECT DISTINCT ON (ref_node_id)
                 ref_node_id, ref_line, ref_type, file_path, parent_id,
                 def_node_id, def_line
             FROM candidates
             ORDER BY ref_node_id, scope_distance DESC
+        ),
+        -- A call whose name no scope of its own file defines refers to a definition
+        -- in another file of the source (an import, a shared module): match it to
+        -- the target definition there.
+        cross_file_refs AS (
+            SELECT DISTINCT ON (r.file_path, r.ref_node_id)
+                r.ref_node_id, r.ref_line, r.ref_type, r.file_path, r.parent_id,
+                td.def_node_id, td.def_line
+            FROM refs r
+            JOIN ast p ON p.node_id = r.parent_id AND p.file_path = r.file_path
+            JOIN target_defs td ON td.file_path <> r.file_path
+            WHERE is_function_call(p.semantic_type)
+              AND NOT EXISTS (
+                  SELECT 1 FROM search_scopes ss
+                  JOIN ast d ON d.scope.current = ss.search_scope_id
+                    AND d.file_path = ss.file_path
+                    AND d.name = ss.ref_name
+                    AND is_name_definition(d.flags)
+                  WHERE ss.ref_node_id = r.ref_node_id AND ss.file_path = r.file_path)
+            ORDER BY r.file_path, r.ref_node_id, td.file_path, td.def_node_id
+        ),
+        resolved_refs AS (
+            SELECT * FROM in_file_refs
+            UNION ALL
+            SELECT * FROM cross_file_refs
         ),
         -- Classify: if the ref's parent is a call node, this is a call site.
         -- For calls, promote to the call node (type, line, peek).
