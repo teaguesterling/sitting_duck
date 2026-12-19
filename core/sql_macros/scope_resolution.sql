@@ -758,14 +758,29 @@ CREATE OR REPLACE MACRO ast_callers_of(
                                   length(trim(split_part(c.peek, '(', 1))) - length(c.name) - 1)
                    END,
                    -- receiver is itself a call (`C().emit()`, `a.b().emit()`): the text
-                   -- before the first `.name(` or `::name(` whose prefix has balanced parens
-                   nullif(CASE WHEN c.name = name THEN left(c.peek, list_filter(range(2, length(c.peek) + 1), lambda i:
-                       (substr(c.peek, i, length(c.name) + 2) = '.' || c.name || '('
-                        OR substr(c.peek, i, length(c.name) + 3) = '::' || c.name || '(')
-                       AND length(left(c.peek, i - 1)) - length(replace(left(c.peek, i - 1), '(', ''))
-                         = length(left(c.peek, i - 1)) - length(replace(left(c.peek, i - 1), ')', '')))[1] - 1) END,
+                   -- before the first `.name(` or `::name(` whose prefix has balanced parens.
+                   -- c.np is the call text with each newline and the blanks around it removed;
+                   -- c.mk is c.np with string and char literals blanked out (same length),
+                   -- so a paren inside a literal does not count in the balance.
+                   nullif(CASE WHEN c.name = name THEN left(c.np, list_filter(range(2, length(c.np) + 1), lambda i:
+                       (substr(c.mk, i, length(c.name) + 2) = '.' || c.name || '('
+                        OR substr(c.mk, i, length(c.name) + 3) = '::' || c.name || '(')
+                       AND length(left(c.mk, i - 1)) - length(replace(left(c.mk, i - 1), '(', ''))
+                         = length(left(c.mk, i - 1)) - length(replace(left(c.mk, i - 1), ')', '')))[1] - 1) END,
                        '')) AS qual
-        FROM ast c
+        FROM (
+            SELECT a.file_path, a.start_line, a.language, a.name, a.receiver, a.peek, a.scope,
+                   a.semantic_type, p.np,
+                   list_reduce(list_prepend(p.np, regexp_extract_all(p.np,
+                       CASE WHEN a.language = 'rust'
+                            THEN '"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)'''
+                            ELSE '"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|`[^`]*`' END)),
+                       lambda m, lit: replace(m, lit, repeat('_', length(lit)))) AS mk
+            FROM ast a,
+                 LATERAL (SELECT regexp_replace(a.peek, '\s*[\r\n]\s*', '', 'g') AS np) p
+            WHERE a.semantic_type = 'COMPUTATION_CALL'
+              AND a.name IS NOT NULL AND a.name != ''
+        ) c
         LEFT JOIN named_fn nf
           ON nf.node_id = c.scope.function AND nf.file_path = c.file_path
         LEFT JOIN ast f
