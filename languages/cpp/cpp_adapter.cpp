@@ -1,5 +1,6 @@
 #include "language_adapter.hpp"
 #include "unified_ast_backend_impl.hpp"
+#include "declarator_walk.hpp"
 #include "semantic_types.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -195,6 +196,18 @@ string CPPAdapter::ExtractCppCustomName(TSNode node, const string &content, cons
 						break;
 					}
 				}
+			}
+		}
+
+		// #432. A function returning a function pointer has TWO
+		// function_declarators on its path, `int (*fp(int a))(char)`, behind a
+		// parenthesized_declarator that the scan above does not enter. The
+		// declarator walk (#360) finds the one nearest the name.
+		TSNode own_declarator = FindFunctionDeclaratorNode(node);
+		if (!ts_node_is_null(own_declarator)) {
+			string result = ExtractFromFuncDecl(own_declarator);
+			if (!result.empty()) {
+				return result;
 			}
 		}
 	}
