@@ -241,3 +241,33 @@ SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, call
 ----
 e.cpp	1	a	emit_event	f(g(1), ")")	qualifier
 e.cpp	3	b	emit_event	x().y()	qualifier
+
+# --- a newline between two words keeps one blank (F1 of #482) ---
+# `f(x as\n u8)` is `f(x as u8)`, not `f(x asu8)`.
+
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/n.py', 'emit') ORDER BY file_path, call_line;
+----
+n.py	1	a	emit	f(a or b)	qualifier
+
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/n.rs', 'emit_event') ORDER BY file_path, call_line;
+----
+n.rs	1	a	emit_event	f(x as u8)	qualifier
+n.rs	3	b	emit_event	f(x as u8 as u16 as u32)	qualifier
+
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/n.ts', 'emitEvent') ORDER BY file_path, call_line;
+----
+n.ts	1	a	emitEvent	f(await g())	qualifier
+n.ts	3	b	emitEvent	f(new Foo())	qualifier
+
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/n.go', 'EmitEvent') ORDER BY file_path, call_line;
+----
+n.go	3	a	EmitEvent	f(func() int { return 1 }())	qualifier
+
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/n.cpp', 'emit_event') ORDER BY file_path, call_line;
+----
+n.cpp	1	a	emit_event	f(a and b)	qualifier
