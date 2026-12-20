@@ -173,6 +173,12 @@ Each language's `.def` file documents language-specific patterns. Key considerat
 - Multiple return values handled in native extraction
 - Interfaces map to DEFINITION_CLASS
 
+### C and C++
+- A declaration with several declarators, `int *c, d;`, is one tree-sitter node and so one row. Its name is the first declarator (`c`), as in Go (`var a, b int` is one `var_spec` row named `a`) and TypeScript (`let a, b` names its `lexical_declaration` `a`). This is measured and pinned for `field_declaration` in a struct or class. A file-scope `declaration` is not changed: it names the last direct identifier, or nothing for `int *e, f;` with a pointer first.
+- Every declarator keeps its own `identifier` or `field_identifier` row, so each name can be found by name. TypeScript has one `variable_declarator` node per name, and so one definition row each. C and C++ have such a node only for `x = 1`.
+- The row has one type, the declaration's. Per-declarator pointer levels (`c` is `int*`, `d` is `int`) are not on the row.
+- A return type keeps a leading `const` or `volatile`, its pointer levels, and a sized type (`unsigned long*`, `long long`), in both languages.
+
 ### Java
 - Constructors get Function::CONSTRUCTOR refinement
 - Annotations map to METADATA_ANNOTATION
