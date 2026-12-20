@@ -208,8 +208,11 @@ DEF_TYPE("optional_parameter_declaration", DEFINITION_VARIABLE, FIND_IN_DECLARAT
 
 /**
  * @brief Field declaration in class: `Type name;`
+ *
+ * #485. FIND_IN_DECLARATOR, as C (#431): `int *x;` has no direct identifier
+ * child. `int *c, d;` is one row, named after the first declarator.
  */
-DEF_TYPE("field_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("field_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, FIND_IN_DECLARATOR, NONE, ASTNodeFlags::NAME_DEFINITION)
 
 /**
  * @brief Initializing declarator: `name = value` in declaration

@@ -58,7 +58,8 @@ public:
 
 			if (strcmp(child_type, "primitive_type") == 0 || strcmp(child_type, "type_identifier") == 0 ||
 			    strcmp(child_type, "struct_specifier") == 0 || strcmp(child_type, "union_specifier") == 0 ||
-			    strcmp(child_type, "enum_specifier") == 0) {
+			    strcmp(child_type, "enum_specifier") == 0 ||
+			    strcmp(child_type, "sized_type_specifier") == 0) {
 				uint32_t start = ts_node_start_byte(child);
 				uint32_t end = ts_node_end_byte(child);
 				if (start < content.length() && end <= content.length()) {
