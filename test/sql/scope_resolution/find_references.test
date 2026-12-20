@@ -317,7 +317,7 @@ shop.py	definition	1	<module>
 # to a.py's function, so d.py has only its definition row.
 query IIII
 SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
-FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f')
+FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f', follow_imports := true)
 ORDER BY file_path, start_line;
 ----
 py/a.py	definition	1	<module>
@@ -328,7 +328,7 @@ py/d.py	definition	2	<module>
 # Rust: `use crate::a; a::f()` in b.rs, `use crate::a::f as h; h()` in c.rs
 query IIII
 SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
-FROM ast_find_references('test/data/find_references/qualified/rs/*.rs', 'f')
+FROM ast_find_references('test/data/find_references/qualified/rs/*.rs', 'f', follow_imports := true)
 ORDER BY file_path, start_line;
 ----
 rs/a.rs	definition	1	<module>
@@ -338,7 +338,7 @@ rs/c.rs	call	4	use_alias
 # Go: `events.F()` through the import of the package that defines F
 query IIII
 SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
-FROM ast_find_references('test/data/find_references/qualified/go/**/*.go', 'F')
+FROM ast_find_references('test/data/find_references/qualified/go/**/*.go', 'F', follow_imports := true)
 ORDER BY file_path, start_line;
 ----
 go/events/emit.go	definition	3	<module>
@@ -347,7 +347,7 @@ go/main.go	call	6	useQualified
 # TypeScript: `import * as ns from './a'; ns.f(1)` in b.ts, `import { f as h }` in c.ts
 query IIII
 SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
-FROM ast_find_references('test/data/find_references/qualified/ts/*.ts', 'f')
+FROM ast_find_references('test/data/find_references/qualified/ts/*.ts', 'f', follow_imports := true)
 ORDER BY file_path, start_line;
 ----
 ts/a.ts	definition	1	<module>
@@ -360,7 +360,7 @@ ts/c.ts	call	4	useAlias
 # told apart by def_node_id).
 query IIIII
 SELECT replace(file_path, 'test/data/find_references/qualified/dup/', ''), ref_kind, start_line, scope_name, def_node_id
-FROM ast_find_references('test/data/find_references/qualified/dup/*.py', 'f')
+FROM ast_find_references('test/data/find_references/qualified/dup/*.py', 'f', follow_imports := true)
 ORDER BY file_path, start_line, def_node_id;
 ----
 a.py	definition	1	<module>	1
@@ -373,7 +373,7 @@ d.py	call	2	no_import	5
 # `main`, `index`) is still keyed by its own name: pkg/mod.py is `pkg.mod`, not `pkg`.
 query IIII
 SELECT replace(file_path, 'test/data/find_references/qualified/pymod/', ''), ref_kind, start_line, scope_name
-FROM ast_find_references('test/data/find_references/qualified/pymod/**/*.py', 'f')
+FROM ast_find_references('test/data/find_references/qualified/pymod/**/*.py', 'f', follow_imports := true)
 ORDER BY file_path, start_line;
 ----
 pkg/mod.py	definition	1	<module>
@@ -384,9 +384,42 @@ user2.py	call	5	from_import
 # a method of a local class. Only the call that matches the module gets a row.
 query IIII
 SELECT replace(file_path, 'test/data/find_references/qualified/sameline/', ''), ref_kind, start_line, scope_name
-FROM ast_find_references('test/data/find_references/qualified/sameline/*.py', 'f')
+FROM ast_find_references('test/data/find_references/qualified/sameline/*.py', 'f', follow_imports := true)
 ORDER BY file_path, start_line;
 ----
 a.py	definition	1	<module>
 b.py	definition	5	<module>
 b.py	call	10	both
+
+# =============================================================================
+# Section: the import pass is opt-in (follow_imports)
+# =============================================================================
+# The pass above parses the source three more times, so it runs only with
+# follow_imports := true. By default a call through a module qualifier or an alias in
+# another file gets no row; a bare call of the name still does (shown above).
+
+# Python: b.py (`a.f(1)`) and c.py (`h(1)` for `f as h`) have no row by default.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f')
+ORDER BY file_path, start_line;
+----
+py/a.py	definition	1	<module>
+py/d.py	definition	2	<module>
+
+# The same call with follow_imports := false is the default
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f', follow_imports := false)
+ORDER BY file_path, start_line;
+----
+py/a.py	definition	1	<module>
+py/d.py	definition	2	<module>
+
+# Go: `events.F()` has no row by default
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/go/**/*.go', 'F')
+ORDER BY file_path, start_line;
+----
+go/events/emit.go	definition	3	<module>
