@@ -7489,16 +7489,20 @@ CREATE OR REPLACE MACRO ast_callers_of(
 -- not define also matches a definition of that name in another file of the source:
 -- through an import, an alias or a module qualifier (as ast_callers_of matches it),
 -- or, with no import, every definition of the name in the other files.
+-- The import, alias and qualifier match parses the source three more times, so it runs
+-- only with follow_imports := true (default false).
 --
 -- Usage:
 --   SELECT * FROM ast_find_references('src/**/*.py', 'process');
+--   SELECT * FROM ast_find_references('src/**/*.py', 'process', follow_imports := true);
 --   SELECT * FROM ast_find_references('src/main.py', 'x') WHERE ref_kind = 'call';
 --   SELECT * FROM ast_find_references('src/*.py', 'Service', language := 'python');
 
 CREATE OR REPLACE MACRO ast_find_references(
     source,
     target_name,
-    language := NULL
+    language := NULL,
+    follow_imports := false
 ) AS TABLE
     WITH
         ast AS (
@@ -7593,7 +7597,7 @@ CREATE OR REPLACE MACRO ast_find_references(
         -- Is any node named like the target in a file other than a definition file? If not,
         -- no call from another file can exist and the import pass below is skipped.
         cross_file_possible AS (
-            SELECT EXISTS (
+            SELECT follow_imports AND EXISTS (
                 SELECT 1 FROM ast n
                 JOIN target_defs td ON td.file_path <> n.file_path
                 WHERE n.name = target_name OR ends_with(n.name, '::' || target_name)) AS ok
@@ -7713,6 +7717,9 @@ CREATE OR REPLACE MACRO ast_find_references(
         scope_name,
         def_node_id
     FROM combined
+
+)SQLMACRO"
+        R"SQLMACRO(
     ORDER BY file_path, start_line, ref_kind;
 )SQLMACRO"},
     {"duck_blocks.sql", R"SQLMACRO(
@@ -10250,7 +10257,7 @@ static const std::vector<EmbeddedMacroDoc> EMBEDDED_MACRO_DOCS = {
     {"ast_callees", "What does each function call?", {"SELECT * FROM ast_callees('src/**/*.py');", "SELECT caller, callee FROM ast_callees('src/*.py') WHERE caller = 'main';"}},
     {"ast_callers", "Who calls a given function?", {"SELECT * FROM ast_callers('src/**/*.py');", "SELECT caller, callee FROM ast_callers('src/*.py') WHERE callee = 'execute';"}},
     {"ast_callers_of", "Who calls `name`, through its bare name, an alias, or a module?", {"SELECT file_path, call_line, caller FROM ast_callers_of('src/**/*.rs', 'emit_event');", "SELECT * FROM ast_callers_of('app/*.go', 'EmitEvent', module := 'events');"}},
-    {"ast_find_references", "Find all uses of a symbol via scope-chain resolution", {"SELECT * FROM ast_find_references('src/**/*.py', 'process');", "SELECT * FROM ast_find_references('src/main.py', 'x') WHERE ref_kind = 'call';", "SELECT * FROM ast_find_references('src/*.py', 'Service', language := 'python');"}},
+    {"ast_find_references", "Find all uses of a symbol via scope-chain resolution", {"SELECT * FROM ast_find_references('src/**/*.py', 'process');", "SELECT * FROM ast_find_references('src/**/*.py', 'process', follow_imports := true);", "SELECT * FROM ast_find_references('src/main.py', 'x') WHERE ref_kind = 'call';", "SELECT * FROM ast_find_references('src/*.py', 'Service', language := 'python');"}},
     {"ast_to_blocks_from", "the converter engine, operates on a pre-parsed AST table (name resolved via query_table). Parse once with read_ast(..., peek := 'full'), convert many times with different styles", {}},
     {"ast_to_blocks", "convenience wrapper that parses source files (with the peek := 'full' that complete bodies require) and delegates to the converter engine. Same CTE-delegation pattern as ast_select -> ast_select_from", {}},
     {"ast_to_blocks_list", "one row per file with the blocks pre-aggregated into a LIST(duck_block) ready for consumers that take a whole document, e.g. duck_block_utils rendering:", {}},

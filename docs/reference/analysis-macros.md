@@ -494,7 +494,7 @@ WHERE caller = 'main';
 | `call_type` | Call classification |
 | `call_count` | Number of calls |
 
-### `ast_find_references(source, target_name, language := NULL)`
+### `ast_find_references(source, target_name, language := NULL, follow_imports := false)`
 
 Find all uses of a symbol via scope-chain resolution. Handles shadowed names correctly — if two scopes define the same name, only references that resolve to the specific definition are returned.
 
@@ -507,7 +507,14 @@ FROM ast_find_references('src/**/*.py', 'process');
 SELECT start_line, peek
 FROM ast_find_references('src/**/*.py', 'execute')
 WHERE ref_kind = 'call';
+
+-- Also match calls through an import, an alias or a module qualifier
+SELECT file_path, start_line, peek
+FROM ast_find_references('src/**/*.py', 'process', follow_imports := true)
+WHERE ref_kind = 'call';
 ```
+
+`follow_imports` (default `false`) turns on the import pass described below. It parses `source` three more times, so on a large tree a name used across files can take about 10x as long.
 
 | Column | Description |
 |--------|-------------|
@@ -522,7 +529,7 @@ WHERE ref_kind = 'call';
 
 **Calls to a definition in another file.** A call whose name no scope of its own file defines is matched to a definition of that name in another file of `source`:
 
-- *Through an import:* a bare call of an imported name (`from a import f; f()`), a call through an alias (`from a import f as h; h()`, `use a::f as h`, `{ f as h }`), and a call through a module qualifier (`a.f()`, `a::f()`, `pkg.F()`, `ns.f()`) are matched by `ast_callers_of`, with `module` set to the name of the file that defines the target (its folder for Go files and for the module files of other languages: Rust `mod.rs`, `lib.rs`, `main.rs`, TS/JS `index.*`, Python `__init__.py`; a Python `pkg/mod.py` is `mod`, so `import pkg.mod` and `from pkg import mod` match). When two calls of the name share a line (`a.f(1) + obj.f(2)`), only the call whose callee expression ends in the matched qualifier gets a row. The import pass runs only when a node named like the target exists in a file other than a definition file; otherwise it is skipped and costs nothing. The import text is matched, not opened. A call is attributed only to the definition in the module it imports.
+- *Through an import (only with `follow_imports := true`):* a bare call of an imported name (`from a import f; f()`), a call through an alias (`from a import f as h; h()`, `use a::f as h`, `{ f as h }`), and a call through a module qualifier (`a.f()`, `a::f()`, `pkg.F()`, `ns.f()`) are matched by `ast_callers_of`, with `module` set to the name of the file that defines the target (its folder for Go files and for the module files of other languages: Rust `mod.rs`, `lib.rs`, `main.rs`, TS/JS `index.*`, Python `__init__.py`; a Python `pkg/mod.py` is `mod`, so `import pkg.mod` and `from pkg import mod` match). When two calls of the name share a line (`a.f(1) + obj.f(2)`), only the call whose callee expression ends in the matched qualifier gets a row. With `follow_imports := true` the pass runs only when a node named like the target exists in a file other than a definition file; otherwise it is skipped and costs nothing. The import text is matched, not opened. A call is attributed only to the definition in the module it imports.
 - *With no import:* a bare call with no import of the name is matched to every definition of that name in the other files, one row per definition, told apart by `def_node_id` (a node ID is unique only inside one file).
 - *Not matched:* a call on an object that is not an imported module (`obj.f()` on a local instance), and a call to a name defined in the same file's scope chain, which resolves there as before.
 
