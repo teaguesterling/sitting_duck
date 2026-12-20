@@ -105,6 +105,29 @@ string CPPAdapter::ExtractNodeName(TSNode node, const string &content) const {
 string CPPAdapter::ExtractCppCustomName(TSNode node, const string &content, const char *node_type_str) const {
 	string node_type = string(node_type_str);
 
+	// #485. A field is named after its first declarator, as in C (#431), so
+	// `int *x;` has a name. A method declaration, `void f();`, is a
+	// field_declaration too, and keeps the name it had, from FIND_IDENTIFIER;
+	// the function_declarator row carries the function name (#360).
+	if (node_type == "field_declaration") {
+		TSNode declarator = ts_node_child_by_field_name(node, "declarator", 10);
+		// A function pointer field, `void (*cb)(int);`, has a function_declarator
+		// whose own declarator is parenthesized: its name is the one inside.
+		TSNode own_function = FindFunctionDeclaratorNode(node);
+		bool is_method = false;
+		if (!ts_node_is_null(own_function)) {
+			TSNode own_name = ts_node_child_by_field_name(own_function, "declarator", 10);
+			is_method = ts_node_is_null(own_name) || strcmp(ts_node_type(own_name), "parenthesized_declarator") != 0;
+		}
+		if (!ts_node_is_null(declarator) && !is_method) {
+			TSNode id = FindDeclaratorIdNode(declarator);
+			if (!ts_node_is_null(id)) {
+				return ExtractNodeText(id, content);
+			}
+		}
+		return ExtractByStrategy(node, content, ExtractionStrategy::FIND_IDENTIFIER);
+	}
+
 	if (node_type == "function_definition") {
 		// For function_definition: Look for function_declarator, possibly inside
 		// reference_declarator or pointer_declarator wrappers (for return-type decorators)
