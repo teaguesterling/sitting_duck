@@ -368,3 +368,25 @@ b.py	definition	4	<module>	5
 c.py	call	5	via_import	1
 d.py	call	2	no_import	1
 d.py	call	2	no_import	5
+
+# A Python file named like a module-file convention of another language (`mod`, `lib`,
+# `main`, `index`) is still keyed by its own name: pkg/mod.py is `pkg.mod`, not `pkg`.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/pymod/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/pymod/**/*.py', 'f')
+ORDER BY file_path, start_line;
+----
+pkg/mod.py	definition	1	<module>
+user1.py	call	5	dotted
+user2.py	call	5	from_import
+
+# One line with two calls of the same name: a.f(1) is the module's function, obj.f(2) is
+# a method of a local class. Only the call that matches the module gets a row.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/sameline/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/sameline/*.py', 'f')
+ORDER BY file_path, start_line;
+----
+a.py	definition	1	<module>
+b.py	definition	5	<module>
+b.py	call	10	both
