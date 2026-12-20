@@ -184,6 +184,11 @@ CREATE TABLE corpus_defs AS SELECT * FROM ast_definitions_from('corpus');
 # rename here. #342 (C++ return types) changes no pinned definition row.
 # 3733 measured on the merged build.
 #
+# 3733 -> 3735 with #431: a C field_declaration is named after its declarator.
+# Per row over the pinned files, against a build of the base commit: 2 added
+# (calls.c:5 seek_fn, test.c:12 next; each had no name), 1 renamed (calls.c:4,
+# FILE -> fp, the type before). Every changed row is a C field_declaration.
+#
 # #389: the count is over a PINNED FILE LIST, not over all of test/data/**.
 # The count is meant to show that the binding rule did not change; a new
 # fixture is not a change in the rule. Over the whole tree, each new fixture
@@ -209,7 +214,7 @@ query I
 SELECT count(*) FROM corpus_defs
 WHERE replace(file_path, '\', '/') IN (SELECT path FROM pinned_files);
 ----
-3733
+3735
 
 # No surviving row has a same-name parent that also survived.
 query I
