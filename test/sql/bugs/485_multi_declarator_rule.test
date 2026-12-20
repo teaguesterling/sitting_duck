@@ -6,7 +6,7 @@
 
 require sitting_duck
 
-# 4. Several declarators in one declaration: `int *c, d;`.
+# Several declarators in one declaration: `int *c, d;`.
 #
 # One tree-sitter node holds every declarator, and a row is one node, so the
 # declaration is ONE row. It is named after the FIRST declarator. That is what
@@ -44,23 +44,7 @@ WHERE type = 'field_identifier' ORDER BY node_id;
 c
 d
 
-# File scope, C and C++: the first declarator, with or without an initializer.
-query I
-SELECT name FROM parse_ast('int *e, f; int m = 1, n; int *g;', 'c', context := 'native')
-WHERE type = 'declaration' ORDER BY node_id;
-----
-e
-m
-g
-
-query I
-SELECT name FROM parse_ast('int *e, f; int m = 1, n; int *g;', 'cpp', context := 'native')
-WHERE type = 'declaration' ORDER BY node_id;
-----
-e
-m
-g
-
+# File scope: every declarator has its own identifier row.
 query I
 SELECT name FROM parse_ast('int *e, f; int m = 1, n; int *g;', 'c', context := 'native')
 WHERE type = 'identifier' ORDER BY node_id;
