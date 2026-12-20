@@ -7477,7 +7477,9 @@ CREATE OR REPLACE MACRO ast_callers_of(
 -- a definition of that name through the scope chain. Handles shadowed names
 -- correctly: if two scopes define the same name, only references that resolve
 -- to the specific definition are returned. A call to a name that its own file does
--- not define also matches a definition of that name in another file of the source.
+-- not define also matches a definition of that name in another file of the source:
+-- through an import, an alias or a module qualifier (as ast_callers_of matches it),
+-- or, with no import, every definition of the name in the other files.
 --
 -- Usage:
 --   SELECT * FROM ast_find_references('src/**/*.py', 'process');
@@ -7564,17 +7566,45 @@ CREATE OR REPLACE MACRO ast_find_references(
             FROM candidates
             ORDER BY ref_node_id, scope_distance DESC
         ),
-        -- A call whose name no scope of its own file defines refers to a definition
-        -- in another file of the source (an import, a shared module): match it to
-        -- the target definition there.
+        -- Calls through an import (`from a import f`, `a.f()`, `a::f()`, an alias) are
+        -- matched by ast_callers_of itself, once per module that defines the target:
+        -- the module key is the definition file's name (its folder for Go and for
+        -- mod, lib, main, index, __init__), which is what an import points at.
+        def_mods AS (
+            SELECT DISTINCT td.file_path AS def_file,
+                CASE WHEN td.file_path LIKE '%.go'
+                       OR regexp_extract(td.file_path, '([^/.]+)(\.[^/]*)?$', 1)
+                          IN ('mod', 'lib', 'main', 'index', '__init__')
+                     THEN regexp_extract(td.file_path, '([^/]+)/[^/]+$', 1)
+                     ELSE regexp_extract(td.file_path, '([^/.]+)(\.[^/]*)?$', 1) END AS mod_key
+            FROM target_defs td
+        ),
+        qualified_calls AS (
+            SELECT DISTINCT m.def_file, c.file_path AS call_file, c.call_line, c.callee
+            FROM (SELECT DISTINCT mod_key FROM def_mods WHERE mod_key <> '') k,
+                 LATERAL (SELECT * FROM ast_callers_of(source, target_name, module := k.mod_key)
+                          WHERE matched_by IN ('bare', 'alias', 'qualifier', 'dot_import')) c
+            JOIN def_mods m ON m.mod_key = k.mod_key AND m.def_file <> c.file_path
+        ),
+        qualified_refs AS (
+            SELECT r.node_id AS ref_node_id, r.start_line AS ref_line, r.type AS ref_type,
+                   r.file_path, r.node_id AS parent_id, td.def_node_id, td.def_line
+            FROM qualified_calls q
+            JOIN ast r ON r.file_path = q.call_file AND r.start_line = q.call_line
+                      AND r.semantic_type = 'COMPUTATION_CALL' AND r.name = q.callee
+            JOIN target_defs td ON td.file_path = q.def_file
+        ),
+        -- A call whose name no scope of its own file defines, and that no import
+        -- resolved above, refers to a definition in another file of the source (a
+        -- shared module): match it to every definition of the name in the other files.
         cross_file_refs AS (
-            SELECT DISTINCT ON (r.file_path, r.ref_node_id)
-                r.ref_node_id, r.ref_line, r.ref_type, r.file_path, r.parent_id,
-                td.def_node_id, td.def_line
+            SELECT r.ref_node_id, r.ref_line, r.ref_type, r.file_path, r.parent_id,
+                   td.def_node_id, td.def_line
             FROM refs r
             JOIN ast p ON p.node_id = r.parent_id AND p.file_path = r.file_path
             JOIN target_defs td ON td.file_path <> r.file_path
             WHERE is_function_call(p.semantic_type)
+              AND (r.file_path, r.parent_id) NOT IN (SELECT file_path, parent_id FROM qualified_refs)
               AND NOT EXISTS (
                   SELECT 1 FROM search_scopes ss
                   JOIN ast d ON d.scope.current = ss.search_scope_id
@@ -7582,12 +7612,13 @@ CREATE OR REPLACE MACRO ast_find_references(
                     AND d.name = ss.ref_name
                     AND is_name_definition(d.flags)
                   WHERE ss.ref_node_id = r.ref_node_id AND ss.file_path = r.file_path)
-            ORDER BY r.file_path, r.ref_node_id, td.file_path, td.def_node_id
         ),
         resolved_refs AS (
             SELECT * FROM in_file_refs
             UNION ALL
             SELECT * FROM cross_file_refs
+            UNION ALL
+            SELECT * FROM qualified_refs
         ),
         -- Classify: if the ref's parent is a call node, this is a call site.
         -- For calls, promote to the call node (type, line, peek).
