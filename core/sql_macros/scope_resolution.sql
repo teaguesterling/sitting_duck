@@ -777,7 +777,12 @@ CREATE OR REPLACE MACRO ast_callers_of(
                             ELSE '"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|`[^`]*`' END)),
                        lambda m, lit: replace(m, lit, repeat('_', length(lit)))) AS mk
             FROM ast a,
-                 LATERAL (SELECT regexp_replace(a.peek, '\s*[\r\n]\s*', '', 'g') AS np) p
+                 -- two passes: a word shared by two seams (a\n b\n c) is consumed by the first match
+                 LATERAL (SELECT regexp_replace(
+                              regexp_replace(
+                                  regexp_replace(a.peek, '([\pL\pN_])\s*[\r\n]\s*([\pL\pN_])', '\1 \2', 'g'),
+                                  '([\pL\pN_])\s*[\r\n]\s*([\pL\pN_])', '\1 \2', 'g'),
+                              '\s*[\r\n]\s*', '', 'g') AS np) p
             WHERE a.semantic_type = 'COMPUTATION_CALL'
               AND a.name IS NOT NULL AND a.name != ''
         ) c
