@@ -1,0 +1,21 @@
+# name: test/sql/bugs/485_cpp_pointer_field_names.test
+# description: #485 Lows -- C++ pointer fields get their name, as C did for #431
+# group: [bugs]
+
+# Review of #485 left this Low.
+
+require sitting_duck
+
+# 2. C++ pointer fields get their name.
+query I
+SELECT name
+FROM parse_ast('struct S { int *x; char **pp; int y; int arr[3]; void (*cb)(int); S *next; };', 'cpp')
+WHERE type = 'field_declaration'
+ORDER BY node_id;
+----
+x
+pp
+y
+arr
+cb
+next

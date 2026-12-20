@@ -1,0 +1,36 @@
+# name: test/sql/bugs/485_sized_type_specifier_return.test
+# description: #485 Lows -- C and C++ return types read a sized type specifier
+# group: [bugs]
+
+# Review of #485 left this Low.
+
+require sitting_duck
+
+# 3. Sized type specifiers in return types, C and C++.
+query II
+SELECT name, signature_type
+FROM parse_ast('unsigned long *u() { return 0; }
+long long ll() { return 0; }
+unsigned un() { return 0; }
+short int si() { return 0; }', 'c', context := 'native')
+WHERE type = 'function_definition'
+ORDER BY node_id;
+----
+u	unsigned long*
+ll	long long
+un	unsigned
+si	short int
+
+query II
+SELECT name, signature_type
+FROM parse_ast('unsigned long *u() { return 0; }
+long long ll() { return 0; }
+unsigned un() { return 0; }
+short int si() { return 0; }', 'cpp', context := 'native')
+WHERE type = 'function_definition'
+ORDER BY node_id;
+----
+u	unsigned long*
+ll	long long
+un	unsigned
+si	short int

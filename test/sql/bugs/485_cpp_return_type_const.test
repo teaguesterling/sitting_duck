@@ -1,0 +1,24 @@
+# name: test/sql/bugs/485_cpp_return_type_const.test
+# description: #485 Lows -- C++ return types keep a leading const, as C does
+# group: [bugs]
+
+# Review of #485 left this Low.
+
+require sitting_duck
+
+# 1. C++ return types keep const.
+query II
+SELECT name, signature_type
+FROM parse_ast('static inline const char *sif(void) { return 0; }
+const int *const q() { return 0; }
+const int ci() { return 0; }
+volatile int *vp() { return 0; }
+int plain() { return 0; }', 'cpp', context := 'native')
+WHERE type = 'function_definition'
+ORDER BY node_id;
+----
+sif	const char*
+q	const int*
+ci	const int
+vp	volatile int*
+plain	int
