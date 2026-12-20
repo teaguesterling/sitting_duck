@@ -304,3 +304,52 @@ ORDER BY file_path, start_line;
 ----
 report.py	call	5	report
 shop.py	definition	1	<module>
+
+# =============================================================================
+# Section: module-qualified and aliased calls from another file (widens #471)
+# =============================================================================
+# A call through a module qualifier (`a.f()`, `a::f()`, `events.F()`, `ns.f()`) or
+# through an import alias (`h` for `f`) is a reference to the definition in the other
+# file, as ast_callers_of shows. Each query lists the definition and both call forms.
+
+# Python: `import a; a.f(1)` in b.py, `from a import f as h; h(1)` in c.py. d.py defines
+# its own method `f` and calls `obj.f()` on a local instance: that call is not attributed
+# to a.py's function, so d.py has only its definition row.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f')
+ORDER BY file_path, start_line;
+----
+py/a.py	definition	1	<module>
+py/b.py	call	5	use_qualified
+py/c.py	call	5	use_alias
+py/d.py	definition	2	<module>
+
+# Rust: `use crate::a; a::f()` in b.rs, `use crate::a::f as h; h()` in c.rs
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/rs/*.rs', 'f')
+ORDER BY file_path, start_line;
+----
+rs/a.rs	definition	1	<module>
+rs/b.rs	call	4	use_qualified
+rs/c.rs	call	4	use_alias
+
+# Go: `events.F()` through the import of the package that defines F
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/go/**/*.go', 'F')
+ORDER BY file_path, start_line;
+----
+go/events/emit.go	definition	3	<module>
+go/main.go	call	6	useQualified
+
+# TypeScript: `import * as ns from './a'; ns.f(1)` in b.ts, `import { f as h }` in c.ts
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/ts/*.ts', 'f')
+ORDER BY file_path, start_line;
+----
+ts/a.ts	definition	1	<module>
+ts/b.ts	call	4	useQualified
+ts/c.ts	call	4	useAlias
