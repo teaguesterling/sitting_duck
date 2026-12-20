@@ -271,3 +271,19 @@ query IIIIII
 SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/recv/n.cpp', 'emit_event') ORDER BY file_path, call_line;
 ----
 n.cpp	1	a	emit_event	f(a and b)	qualifier
+
+# --- a newline between two non-ASCII letters keeps one blank (Low 1 of #483) ---
+# `f(é\n ü)` is `f(é ü)`, not `f(éü)`; `\w` in RE2 is ASCII only.
+
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/uni/u.rs', 'emit_event') ORDER BY file_path, call_line;
+----
+u.rs	1	a	emit_event	f(é ü)	qualifier
+u.rs	3	b	emit_event	f(x ü)	qualifier
+
+query IIIIII
+SELECT regexp_extract(file_path, '[^/]+$') AS f, call_line, caller, callee, callee_qualifier, matched_by FROM ast_callers_of('test/callers_of/uni/u.py', 'emit') ORDER BY file_path, call_line;
+----
+u.py	1	a	emit	f(é ü)	qualifier
+u.py	3	b	emit	f(éa üb)	qualifier
+u.py	5	c	emit	f(x ü)	qualifier
