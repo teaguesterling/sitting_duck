@@ -7593,11 +7593,13 @@ CREATE OR REPLACE MACRO ast_find_references(
                      THEN regexp_extract(td.file_path, '([^/]+)/[^/]+$', 1)
                      ELSE regexp_extract(td.file_path, '([^/.]+)(\.[^/]*)?$', 1) END AS mod_key
             FROM target_defs td
+            -- a constant false here lets the planner drop the whole import pass
+            WHERE follow_imports
         ),
         -- Is any node named like the target in a file other than a definition file? If not,
         -- no call from another file can exist and the import pass below is skipped.
         cross_file_possible AS (
-            SELECT follow_imports AND EXISTS (
+            SELECT EXISTS (
                 SELECT 1 FROM ast n
                 JOIN target_defs td ON td.file_path <> n.file_path
                 WHERE n.name = target_name OR ends_with(n.name, '::' || target_name)) AS ok
@@ -7606,7 +7608,7 @@ CREATE OR REPLACE MACRO ast_find_references(
             SELECT DISTINCT m.def_file, c.file_path AS call_file, c.call_line, c.callee, c.callee_qualifier
             FROM (SELECT DISTINCT mod_key FROM def_mods WHERE mod_key <> '') k,
                  LATERAL (SELECT * FROM ast_callers_of(source, target_name, module := k.mod_key,
-                                                gate := (SELECT ok FROM cross_file_possible))
+                                                gate := follow_imports AND (SELECT ok FROM cross_file_possible))
                           WHERE matched_by IN ('bare', 'alias', 'qualifier', 'dot_import')) c
             JOIN def_mods m ON m.mod_key = k.mod_key AND m.def_file <> c.file_path
         ),
@@ -7647,6 +7649,10 @@ CREATE OR REPLACE MACRO ast_find_references(
                     AND d.name = ss.ref_name
                     AND is_name_definition(d.flags)
                   WHERE ss.ref_node_id = r.ref_node_id AND ss.file_path = r.file_path)
+            -- without follow_imports, one row per call: the first definition by file
+            QUALIFY follow_imports OR row_number() OVER (
+                PARTITION BY r.file_path, r.ref_node_id
+                ORDER BY td.file_path, td.def_node_id) = 1
         ),
         resolved_refs AS (
             SELECT * FROM in_file_refs
@@ -7701,6 +7707,9 @@ CREATE OR REPLACE MACRO ast_find_references(
         combined AS (
             SELECT file_path, name, ref_kind, node_type, start_line,
                    peek, scope_name, def_node_id
+
+)SQLMACRO"
+        R"SQLMACRO(
             FROM def_sites
             UNION
             SELECT file_path, name, ref_kind, node_type, start_line,
@@ -7717,9 +7726,6 @@ CREATE OR REPLACE MACRO ast_find_references(
         scope_name,
         def_node_id
     FROM combined
-
-)SQLMACRO"
-        R"SQLMACRO(
     ORDER BY file_path, start_line, ref_kind;
 )SQLMACRO"},
     {"duck_blocks.sql", R"SQLMACRO(
