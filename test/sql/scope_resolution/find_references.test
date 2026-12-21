@@ -423,3 +423,14 @@ FROM ast_find_references('test/data/find_references/qualified/go/**/*.go', 'F')
 ORDER BY file_path, start_line;
 ----
 go/events/emit.go	definition	3	<module>
+
+# By default a bare call that two files could define gets one row, as before the import pass
+query IIIII
+SELECT replace(file_path, 'test/data/find_references/qualified/dup/', ''), ref_kind, start_line, scope_name, def_node_id
+FROM ast_find_references('test/data/find_references/qualified/dup/*.py', 'f')
+ORDER BY file_path, start_line, def_node_id;
+----
+a.py	definition	1	<module>	1
+b.py	definition	4	<module>	5
+c.py	call	5	via_import	1
+d.py	call	2	no_import	1
