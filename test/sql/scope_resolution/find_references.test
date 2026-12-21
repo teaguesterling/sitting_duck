@@ -290,3 +290,169 @@ ORDER BY start_line;
 ----
 definition	method_declaration	27	<module>
 reference	field_identifier	32	Run
+
+# =============================================================================
+# Section: a call from another file (#471)
+# =============================================================================
+
+# load_cart is defined in shop.py and called in report.py (line 5): the call is a
+# reference to the definition in the other file, as ast_callers shows.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/cross_file/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/cross_file/*.py', 'load_cart')
+ORDER BY file_path, start_line;
+----
+report.py	call	5	report
+shop.py	definition	1	<module>
+
+# =============================================================================
+# Section: module-qualified and aliased calls from another file (widens #471)
+# =============================================================================
+# A call through a module qualifier (`a.f()`, `a::f()`, `events.F()`, `ns.f()`) or
+# through an import alias (`h` for `f`) is a reference to the definition in the other
+# file, as ast_callers_of shows. Each query lists the definition and both call forms.
+
+# Python: `import a; a.f(1)` in b.py, `from a import f as h; h(1)` in c.py. d.py defines
+# its own method `f` and calls `obj.f()` on a local instance: that call is not attributed
+# to a.py's function, so d.py has only its definition row.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+py/a.py	definition	1	<module>
+py/b.py	call	5	use_qualified
+py/c.py	call	5	use_alias
+py/d.py	definition	2	<module>
+
+# Rust: `use crate::a; a::f()` in b.rs, `use crate::a::f as h; h()` in c.rs
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/rs/*.rs', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+rs/a.rs	definition	1	<module>
+rs/b.rs	call	4	use_qualified
+rs/c.rs	call	4	use_alias
+
+# Go: `events.F()` through the import of the package that defines F
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/go/**/*.go', 'F', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+go/events/emit.go	definition	3	<module>
+go/main.go	call	6	useQualified
+
+# TypeScript: `import * as ns from './a'; ns.f(1)` in b.ts, `import { f as h }` in c.ts
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/ts/*.ts', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+ts/a.ts	definition	1	<module>
+ts/b.ts	call	4	useQualified
+ts/c.ts	call	4	useAlias
+
+# A call that two files could define (rule in docs/reference): a.py and b.py both define f.
+# c.py imports f from a, so its call belongs to a.py's f alone. d.py calls f with no import
+# and no local f: it is matched to each definition in another file (one row per definition,
+# told apart by def_node_id).
+query IIIII
+SELECT replace(file_path, 'test/data/find_references/qualified/dup/', ''), ref_kind, start_line, scope_name, def_node_id
+FROM ast_find_references('test/data/find_references/qualified/dup/*.py', 'f', follow_imports := true)
+ORDER BY file_path, start_line, def_node_id;
+----
+a.py	definition	1	<module>	1
+b.py	definition	4	<module>	5
+c.py	call	5	via_import	1
+d.py	call	2	no_import	1
+d.py	call	2	no_import	5
+
+# A Python file named like a module-file convention of another language (`mod`, `lib`,
+# `main`, `index`) is still keyed by its own name: pkg/mod.py is `pkg.mod`, not `pkg`.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/pymod/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/pymod/**/*.py', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+pkg/mod.py	definition	1	<module>
+user1.py	call	5	dotted
+user2.py	call	5	from_import
+
+# One line with two calls of the same name: a.f(1) is the module's function, obj.f(2) is
+# a method of a local class. Only the call that matches the module gets a row.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/sameline/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/sameline/*.py', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+a.py	definition	1	<module>
+b.py	definition	5	<module>
+b.py	call	10	both
+
+# A qualified call keeps its row however it is spelled: the row is joined on the call
+# node that ast_callers_of matched, not on the callee text.
+# TypeScript optional chaining: `a?.f(1)`
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/optchain/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/optchain/*.ts', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+a.ts	definition	1	<module>
+b.ts	call	4	optional
+
+# Python: blanks around the dot, a comment inside a parenthesised chain, a `\` continuation
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/pyspelling/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/pyspelling/*.py', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+a.py	definition	1	<module>
+b.py	call	4	spaced
+b.py	call	7	commented
+b.py	call	11	continued
+
+# =============================================================================
+# Section: the import pass is opt-in (follow_imports)
+# =============================================================================
+# The pass above parses the source three more times, so it runs only with
+# follow_imports := true. By default a call through a module qualifier or an alias in
+# another file gets no row; a bare call of the name still does (shown above).
+
+# Python: b.py (`a.f(1)`) and c.py (`h(1)` for `f as h`) have no row by default.
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f')
+ORDER BY file_path, start_line;
+----
+py/a.py	definition	1	<module>
+py/d.py	definition	2	<module>
+
+# The same call with follow_imports := false is the default
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/py/*.py', 'f', follow_imports := false)
+ORDER BY file_path, start_line;
+----
+py/a.py	definition	1	<module>
+py/d.py	definition	2	<module>
+
+# Go: `events.F()` has no row by default
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/go/**/*.go', 'F')
+ORDER BY file_path, start_line;
+----
+go/events/emit.go	definition	3	<module>
+
+# By default a bare call that two files could define gets one row, as before the import pass
+query IIIII
+SELECT replace(file_path, 'test/data/find_references/qualified/dup/', ''), ref_kind, start_line, scope_name, def_node_id
+FROM ast_find_references('test/data/find_references/qualified/dup/*.py', 'f')
+ORDER BY file_path, start_line, def_node_id;
+----
+a.py	definition	1	<module>	1
+b.py	definition	4	<module>	5
+c.py	call	5	via_import	1
+d.py	call	2	no_import	1

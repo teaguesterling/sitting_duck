@@ -494,7 +494,7 @@ WHERE caller = 'main';
 | `call_type` | Call classification |
 | `call_count` | Number of calls |
 
-### `ast_find_references(source, target_name, language := NULL)`
+### `ast_find_references(source, target_name, language := NULL, follow_imports := false)`
 
 Find all uses of a symbol via scope-chain resolution. Handles shadowed names correctly — if two scopes define the same name, only references that resolve to the specific definition are returned.
 
@@ -507,7 +507,14 @@ FROM ast_find_references('src/**/*.py', 'process');
 SELECT start_line, peek
 FROM ast_find_references('src/**/*.py', 'execute')
 WHERE ref_kind = 'call';
+
+-- Also match calls through an import, an alias or a module qualifier
+SELECT file_path, start_line, peek
+FROM ast_find_references('src/**/*.py', 'process', follow_imports := true)
+WHERE ref_kind = 'call';
 ```
+
+`follow_imports` (default `false`) turns on the import pass described below. It parses `source` two more times, so on a large tree a name used across files can take about 15x as long.
 
 | Column | Description |
 |--------|-------------|
@@ -519,6 +526,12 @@ WHERE ref_kind = 'call';
 | `peek` | Code preview |
 | `scope_name` | Containing function (or `<module>`) |
 | `def_node_id` | Resolved definition's node ID |
+
+**Calls to a definition in another file.** A call whose name no scope of its own file defines is matched to a definition of that name in another file of `source`:
+
+- *Through an import (only with `follow_imports := true`):* a bare call of an imported name (`from a import f; f()`), a call through an alias (`from a import f as h; h()`, `use a::f as h`, `{ f as h }`), and a call through a module qualifier (`a.f()`, `a::f()`, `pkg.F()`, `ns.f()`) are matched by `ast_callers_of`, with `module` set to the name of the file that defines the target (its folder for Go files and for the module files of other languages: Rust `mod.rs`, `lib.rs`, `main.rs`, TS/JS `index.*`, Python `__init__.py`; a Python `pkg/mod.py` is `mod`, so `import pkg.mod` and `from pkg import mod` match). When two calls of the name share a line (`a.f(1) + obj.f(2)`), only the call that `ast_callers_of` matched gets a row. With `follow_imports := true` the pass runs only when a node named like the target exists in a file other than a definition file; otherwise it is skipped and costs nothing. The import text is matched, not opened. A call is attributed only to the definition in the module it imports.
+- *With no import:* a bare call with no import of the name is matched to a definition of that name in another file. By default it gets one row, for the first definition by file. With `follow_imports := true` it gets one row per definition, told apart by `def_node_id` (a node ID is unique only inside one file).
+- *Not matched:* a call on an object that is not an imported module (`obj.f()` on a local instance), and a call to a name defined in the same file's scope chain, which resolves there as before.
 
 ### `ast_callees(source, language := NULL)`
 
@@ -554,6 +567,7 @@ FROM ast_callers_of('src/**/*.rs', 'emit_event', module := 'events');
 | Column | Description |
 |--------|-------------|
 | `file_path`, `call_line`, `language` | Where the call is |
+| `call_node_id` | The `read_ast` `node_id` of the call (last column; unique only inside one file) |
 | `caller` | Nearest enclosing named function, as in `ast_callers`; `<module>` for none |
 | `callee` | The name as the call spells it (`emit_event`, or the alias `notify`) |
 | `callee_qualifier` | The receiver (Go, TS) or the text before the name (Rust `events` of `events::emit_event(..)`); for a call on a call expression, that expression (`C()` of `C().emit()`, `x().y()` of `x().y().emit()`). That text has each newline and the blanks around it removed (a chain over several lines gives `x().y()`); a newline between two words becomes one blank (`f(x as\n u8)` gives `f(x as u8)`). A string literal that holds a newline is rewritten by the same rule, and a Python `\` line continuation leaves the backslash in the text. A paren inside a string or char literal does not count (`f(g(1), ")")` of `f(g(1), ")").emit()`). Not covered: a paren inside a comment in the receiver, a Rust raw string that holds a `"` (`r"..."` and `r#"..."#` otherwise work), a Python triple-quoted string, a TS regex literal with a paren (`/\)/`), a C++ digit separator next to a char literal (`1'000, ')'`), and a call whose text the `peek` column cuts before the name; NULL for a bare call |
@@ -562,6 +576,8 @@ FROM ast_callers_of('src/**/*.rs', 'emit_event', module := 'events');
 Without `module`, every call spelled `name` is returned, homonyms included (`audit::emit_event` has `matched_by = 'qualifier'` and `callee_qualifier = 'audit'`). With `module`, a row stays only when its import points at that module. A path matches `module` when it equals it or ends in `::module`, `/module` or `.module`: `module := 'events'` matches `crate::events`, `./events` and `example.com/kit/events`. A bare call needs an import of `name` (or a Go dot import) from that module.
 
 There is no `language` parameter: it would shadow the `language` column.
+
+`gate := false` skips the parse and returns no rows (default `true`; `ast_find_references` uses it).
 
 This is a match on the text of the import, not a resolution of files. Not covered:
 
@@ -574,6 +590,8 @@ This is a match on the text of the import, not a resolution of files. Not covere
 ### `ast_import_aliases(source)`
 
 One row per imported name, with the alias it is bound to. `ast_imports` loses several alias forms (Rust `use a::b as c`, Python `from m import p as q`, TS `import { b as c }`, Go `import ev "m"`); this macro keeps them.
+
+`gate := false` skips the parse and returns no rows (default `true`; `ast_callers_of` passes it on).
 
 ```sql
 SELECT file_path, line, module, imported_name, alias

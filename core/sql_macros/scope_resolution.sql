@@ -245,12 +245,13 @@ CREATE OR REPLACE MACRO ast_imports(
 --   SELECT * FROM ast_import_aliases('src/**/*.rs');
 --   SELECT module, imported_name, alias FROM ast_import_aliases('src/*.ts') WHERE alias IS NOT NULL;
 
-CREATE OR REPLACE MACRO ast_import_aliases(source) AS TABLE
+CREATE OR REPLACE MACRO ast_import_aliases(source, gate := true) AS TABLE
     WITH RECURSIVE
         ast AS (
-            SELECT node_id, parent_id, type, name, peek, start_line, file_path,
-                   language, descendant_count
-            FROM read_ast(source)
+            SELECT a.node_id, a.parent_id, a.type, a.name, a.peek, a.start_line, a.file_path,
+                   a.language, a.descendant_count
+            FROM read_ast(source) a
+            JOIN (SELECT 1 AS k WHERE gate) g ON true
         ),
         -- Rust: `use a::b as c;`  (use_as_clause under use_declaration)
         rust_as AS (
@@ -708,7 +709,8 @@ CREATE OR REPLACE MACRO ast_callers(
 -- `::module`, `/module` or `.module`. Without it, every call spelled `name` is
 -- returned, homonyms included: matched_by says how each one matched.
 --
--- Columns: file_path, call_line, language, caller, callee, callee_qualifier, matched_by.
+-- Columns: file_path, call_line, language, caller, callee, callee_qualifier, matched_by,
+-- call_node_id (the read_ast node_id of the call).
 -- `caller` is the nearest enclosing NAMED function ('<module>' for none), as in
 -- ast_callers. callee_qualifier is the receiver column (Go, TS) or the text before the
 -- name in the call (Rust `events` of `events::name(..)`); NULL for a bare call.
@@ -724,10 +726,14 @@ CREATE OR REPLACE MACRO ast_callers(
 CREATE OR REPLACE MACRO ast_callers_of(
     source,
     name,
-    module := NULL
+    module := NULL,
+    gate := true
 ) AS TABLE
     WITH RECURSIVE ast AS (
-        SELECT * FROM read_ast(source)
+        -- `gate` false makes the join empty, which ends the scan at once: a caller that
+        -- already knows nothing can match (ast_find_references) pays no parse
+        SELECT a.* FROM read_ast(source) a
+        JOIN (SELECT 1 AS k WHERE gate) g ON true
     ),
     fn AS (
         SELECT f.file_path, f.node_id, f.name, f.scope.function AS outer_id
@@ -744,10 +750,22 @@ CREATE OR REPLACE MACRO ast_callers_of(
         JOIN named_fn n ON n.file_path = u.file_path AND n.node_id = u.outer_id
         WHERE u.name IS NULL OR u.name = ''
     ),
+    imp AS (
+        SELECT i.file_path AS ifile, i.module AS imod, i.imported_name AS iname,
+               i.alias AS ialias, i.form AS iform
+        FROM ast_import_aliases(source, gate := gate) i
+    ),
+    -- imports of `name` itself: local = the spelling the file calls it by
+    sym AS (
+        SELECT ifile, coalesce(ialias, iname) AS local, ialias IS NOT NULL AS aliased,
+               (module IS NULL OR imod = module OR ends_with(imod, '::' || module)
+                OR ends_with(imod, '/' || module) OR ends_with(imod, '.' || module)) AS hit
+        FROM imp WHERE iname = name AND iform <> 'namespace'
+    ),
     -- calls with the text before the name split off as the qualifier
     calls AS (
         SELECT c.file_path AS cfile, c.start_line AS call_line, c.language AS clang,
-               COALESCE(f.name, '<module>') AS caller, c.name AS callee,
+               COALESCE(f.name, '<module>') AS caller, c.name AS callee, c.node_id AS cnode,
                COALESCE(
                    nullif(c.receiver, ''),
                    CASE WHEN ends_with(trim(split_part(c.peek, '(', 1)), '::' || c.name)
@@ -769,7 +787,7 @@ CREATE OR REPLACE MACRO ast_callers_of(
                          = length(left(c.mk, i - 1)) - length(replace(left(c.mk, i - 1), ')', '')))[1] - 1) END,
                        '')) AS qual
         FROM (
-            SELECT a.file_path, a.start_line, a.language, a.name, a.receiver, a.peek, a.scope,
+            SELECT a.node_id, a.file_path, a.start_line, a.language, a.name, a.receiver, a.peek, a.scope,
                    a.semantic_type, p.np,
                    list_reduce(list_prepend(p.np, regexp_extract_all(p.np,
                        CASE WHEN a.language = 'rust'
@@ -785,6 +803,10 @@ CREATE OR REPLACE MACRO ast_callers_of(
                               '\s*[\r\n]\s*', '', 'g') AS np) p
             WHERE a.semantic_type = 'COMPUTATION_CALL'
               AND a.name IS NOT NULL AND a.name != ''
+              -- only a call spelled `name`, or a call in a file that imports `name`
+              -- under an alias, can match: skip the text work for every other call
+              AND (a.name = name
+                   OR a.file_path IN (SELECT ifile FROM sym WHERE hit AND aliased))
         ) c
         LEFT JOIN named_fn nf
           ON nf.node_id = c.scope.function AND nf.file_path = c.file_path
@@ -792,18 +814,6 @@ CREATE OR REPLACE MACRO ast_callers_of(
           ON f.node_id = nf.named_id AND f.file_path = c.file_path
         WHERE c.semantic_type = 'COMPUTATION_CALL'
           AND c.name IS NOT NULL AND c.name != ''
-    ),
-    imp AS (
-        SELECT i.file_path AS ifile, i.module AS imod, i.imported_name AS iname,
-               i.alias AS ialias, i.form AS iform
-        FROM ast_import_aliases(source) i
-    ),
-    -- imports of `name` itself: local = the spelling the file calls it by
-    sym AS (
-        SELECT ifile, coalesce(ialias, iname) AS local, ialias IS NOT NULL AS aliased,
-               (module IS NULL OR imod = module OR ends_with(imod, '::' || module)
-                OR ends_with(imod, '/' || module) OR ends_with(imod, '.' || module)) AS hit
-        FROM imp WHERE iname = name AND iform <> 'namespace'
     ),
     -- Go dot imports: `. "m"` puts every name of m in scope
     dot AS (
@@ -837,7 +847,8 @@ CREATE OR REPLACE MACRO ast_callers_of(
                             'from', 'from_as', 'namespace', 'namespace_alias')
         ) WHERE local IS NOT NULL
     )
-    SELECT file_path, call_line, language, caller, callee, callee_qualifier, matched_by
+    SELECT file_path, call_line, language, caller, callee, callee_qualifier, matched_by,
+           call_node_id
     FROM (
         SELECT c.cfile AS file_path, c.call_line, c.clang AS language, c.caller, c.callee,
                c.qual AS callee_qualifier,
@@ -859,7 +870,7 @@ CREATE OR REPLACE MACRO ast_callers_of(
                             THEN 'qualifier'
                        END
                END AS matched_by,
-               c.cfile AS sort_file
+               c.cfile AS sort_file, c.cnode AS call_node_id
         FROM calls c
     )
     WHERE matched_by IS NOT NULL
@@ -873,17 +884,24 @@ CREATE OR REPLACE MACRO ast_callers_of(
 -- Given a target name, finds every reference and call site that resolves to
 -- a definition of that name through the scope chain. Handles shadowed names
 -- correctly: if two scopes define the same name, only references that resolve
--- to the specific definition are returned.
+-- to the specific definition are returned. A call to a name that its own file does
+-- not define also matches a definition of that name in another file of the source:
+-- through an import, an alias or a module qualifier (as ast_callers_of matches it),
+-- or, with no import, every definition of the name in the other files.
+-- The import, alias and qualifier match parses the source two more times, so it runs
+-- only with follow_imports := true (default false).
 --
 -- Usage:
 --   SELECT * FROM ast_find_references('src/**/*.py', 'process');
+--   SELECT * FROM ast_find_references('src/**/*.py', 'process', follow_imports := true);
 --   SELECT * FROM ast_find_references('src/main.py', 'x') WHERE ref_kind = 'call';
 --   SELECT * FROM ast_find_references('src/*.py', 'Service', language := 'python');
 
 CREATE OR REPLACE MACRO ast_find_references(
     source,
     target_name,
-    language := NULL
+    language := NULL,
+    follow_imports := false
 ) AS TABLE
     WITH
         ast AS (
@@ -953,12 +971,87 @@ CREATE OR REPLACE MACRO ast_find_references(
               AND td.file_path = d.file_path
         ),
         -- Pick closest definition per reference (innermost scope)
-        resolved_refs AS (
+        in_file_refs AS (
             SELECT DISTINCT ON (ref_node_id)
                 ref_node_id, ref_line, ref_type, file_path, parent_id,
                 def_node_id, def_line
             FROM candidates
             ORDER BY ref_node_id, scope_distance DESC
+        ),
+        -- Calls through an import (`from a import f`, `a.f()`, `a::f()`, an alias) are
+        -- matched by ast_callers_of itself, once per module that defines the target:
+        -- the module key is the definition file's name (its folder for Go, and for the
+        -- files other languages use as a module: Rust mod/lib/main.rs, TS/JS index.*,
+        -- Python __init__.py), which is what an import points at.
+        def_mods AS (
+            SELECT DISTINCT td.file_path AS def_file,
+                CASE WHEN td.file_path LIKE '%.go'
+                       OR (regexp_extract(td.file_path, '([^/]+)$', 1)
+                           IN ('mod.rs', 'lib.rs', 'main.rs', '__init__.py', 'index.ts', 'index.tsx',
+                               'index.js', 'index.jsx', 'index.mjs', 'index.cjs', 'index.mts', 'index.cts'))
+                     THEN regexp_extract(td.file_path, '([^/]+)/[^/]+$', 1)
+                     ELSE regexp_extract(td.file_path, '([^/.]+)(\.[^/]*)?$', 1) END AS mod_key
+            FROM target_defs td
+            -- a constant false here lets the planner drop the whole import pass
+            WHERE follow_imports
+        ),
+        -- Is any node named like the target in a file other than a definition file? If not,
+        -- no call from another file can exist and the import pass below is skipped.
+        cross_file_possible AS (
+            SELECT EXISTS (
+                SELECT 1 FROM ast n
+                JOIN target_defs td ON td.file_path <> n.file_path
+                WHERE n.name = target_name OR ends_with(n.name, '::' || target_name)) AS ok
+        ),
+        qualified_calls AS (
+            SELECT DISTINCT m.def_file, c.file_path AS call_file, c.call_line, c.callee, c.call_node_id
+            FROM (SELECT DISTINCT mod_key FROM def_mods WHERE mod_key <> '') k,
+                 LATERAL (SELECT * FROM ast_callers_of(source, target_name, module := k.mod_key,
+                                                gate := follow_imports AND (SELECT ok FROM cross_file_possible))
+                          WHERE matched_by IN ('bare', 'alias', 'qualifier', 'dot_import')) c
+            JOIN def_mods m ON m.mod_key = k.mod_key AND m.def_file <> c.file_path
+        ),
+        qualified_refs AS (
+            SELECT r.node_id AS ref_node_id, r.start_line AS ref_line, r.type AS ref_type,
+                   r.file_path, r.node_id AS parent_id, td.def_node_id, td.def_line
+            FROM qualified_calls q
+            -- joined on the call node, not on its text: `a?.f(1)`, `a . f(1)` and a chain
+            -- with a comment keep their row, and of `a.f(1) + obj.f(2)` only the matched
+            -- call gets one. line and name guard against a parse under another `language`
+            JOIN ast r ON r.file_path = q.call_file AND r.node_id = q.call_node_id
+                      AND r.start_line = q.call_line AND r.name = q.callee
+                      AND r.semantic_type = 'COMPUTATION_CALL'
+            JOIN target_defs td ON td.file_path = q.def_file
+        ),
+        -- A call whose name no scope of its own file defines, and that no import
+        -- resolved above, refers to a definition in another file of the source (a
+        -- shared module): match it to every definition of the name in the other files.
+        cross_file_refs AS (
+            SELECT r.ref_node_id, r.ref_line, r.ref_type, r.file_path, r.parent_id,
+                   td.def_node_id, td.def_line
+            FROM refs r
+            JOIN ast p ON p.node_id = r.parent_id AND p.file_path = r.file_path
+            JOIN target_defs td ON td.file_path <> r.file_path
+            WHERE is_function_call(p.semantic_type)
+              AND (r.file_path, r.parent_id) NOT IN (SELECT file_path, parent_id FROM qualified_refs)
+              AND NOT EXISTS (
+                  SELECT 1 FROM search_scopes ss
+                  JOIN ast d ON d.scope.current = ss.search_scope_id
+                    AND d.file_path = ss.file_path
+                    AND d.name = ss.ref_name
+                    AND is_name_definition(d.flags)
+                  WHERE ss.ref_node_id = r.ref_node_id AND ss.file_path = r.file_path)
+            -- without follow_imports, one row per call: the first definition by file
+            QUALIFY follow_imports OR row_number() OVER (
+                PARTITION BY r.file_path, r.ref_node_id
+                ORDER BY td.file_path, td.def_node_id) = 1
+        ),
+        resolved_refs AS (
+            SELECT * FROM in_file_refs
+            UNION ALL
+            SELECT * FROM cross_file_refs
+            UNION ALL
+            SELECT * FROM qualified_refs
         ),
         -- Classify: if the ref's parent is a call node, this is a call site.
         -- For calls, promote to the call node (type, line, peek).
