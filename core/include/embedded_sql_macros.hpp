@@ -7433,21 +7433,18 @@ CREATE OR REPLACE MACRO ast_callers_of(
                 OR ends_with(path, '/' || module) OR ends_with(path, '.' || module)) AS hit
         FROM (
             SELECT ifile,
+
+)SQLMACRO"
+        R"SQLMACRO(
                    CASE WHEN iform IN ('use', 'use_as') THEN coalesce(ialias, iname)
                         WHEN iform = 'import_alias' THEN nullif(nullif(ialias, '.'), '_')
                         WHEN iform = 'import' AND iname IS NULL
                              THEN regexp_extract(imod, '([^/]+)$', 1)
                         WHEN iform = 'import' THEN imod
-
-)SQLMACRO"
-        R"SQLMACRO(
                         WHEN iform = 'from' THEN iname
                         ELSE ialias END AS local,
                    CASE WHEN iform IN ('use', 'use_as', 'from', 'from_as')
                         THEN CASE WHEN imod IS NULL THEN iname
-
-)SQLMACRO"
-        R"SQLMACRO(
                                   WHEN iform IN ('from', 'from_as') THEN imod || '.' || iname
                                   ELSE imod || '::' || iname END
                         WHEN iform = 'namespace_alias' THEN iname
@@ -7708,6 +7705,9 @@ CREATE OR REPLACE MACRO ast_find_references(
                 td.def_peek AS peek,
                 COALESCE(f.name, '<module>') AS scope_name,
                 td.def_node_id
+
+)SQLMACRO"
+        R"SQLMACRO(
             FROM target_defs td
             LEFT JOIN ast d ON d.node_id = td.def_node_id AND d.file_path = td.file_path
             LEFT JOIN ast f ON f.node_id = d.scope.function AND f.file_path = td.file_path
@@ -7715,9 +7715,6 @@ CREATE OR REPLACE MACRO ast_find_references(
         combined AS (
             SELECT file_path, name, ref_kind, node_type, start_line,
                    peek, scope_name, def_node_id
-
-)SQLMACRO"
-        R"SQLMACRO(
             FROM def_sites
             UNION
             SELECT file_path, name, ref_kind, node_type, start_line,
