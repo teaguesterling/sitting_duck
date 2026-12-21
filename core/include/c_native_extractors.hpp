@@ -44,21 +44,63 @@ public:
 	static string ExtractCReturnType(TSNode node, const string &content) {
 		// Look for type specifier before function name
 		uint32_t child_count = ts_node_child_count(node);
+		string qualifiers;
 		for (uint32_t i = 0; i < child_count; i++) {
 			TSNode child = ts_node_child(node, i);
 			const char *child_type = ts_node_type(child);
 
+			// #434. A leading `const` or `volatile` is a type_qualifier sibling
+			// of the type, before it.
+			if (strcmp(child_type, "type_qualifier") == 0) {
+				qualifiers += ExtractText(child, content) + " ";
+				continue;
+			}
+
 			if (strcmp(child_type, "primitive_type") == 0 || strcmp(child_type, "type_identifier") == 0 ||
 			    strcmp(child_type, "struct_specifier") == 0 || strcmp(child_type, "union_specifier") == 0 ||
-			    strcmp(child_type, "enum_specifier") == 0) {
+			    strcmp(child_type, "enum_specifier") == 0 ||
+			    strcmp(child_type, "sized_type_specifier") == 0) {
 				uint32_t start = ts_node_start_byte(child);
 				uint32_t end = ts_node_end_byte(child);
 				if (start < content.length() && end <= content.length()) {
-					return content.substr(start, end - start);
+					return qualifiers + content.substr(start, end - start) + ExtractCReturnTypeLevels(node);
 				}
 			}
 		}
 		return ""; // No explicit return type (defaults to int in C)
+	}
+
+	// #433. The `*` of `int* f()` is in the declarator, not in the type node:
+	//
+	//     function_definition
+	//       declarator: pointer_declarator    * f()
+	//         declarator: function_declarator
+	//
+	// One `*` per pointer_declarator above the function's own
+	// function_declarator, with no space (`int *f()` and `int* f()` both give
+	// `int*`), as the C++ extractor does for #342. A function returning a
+	// function pointer, `int (*fp(int a))(char)`, has the function_declarator
+	// first, so it has no levels: that `*` belongs to the returned pointer.
+	static string ExtractCReturnTypeLevels(TSNode node) {
+		string levels;
+		TSNode current = ts_node_child_by_field_name(node, "declarator", 10);
+		while (!ts_node_is_null(current) && strcmp(ts_node_type(current), "pointer_declarator") == 0) {
+			levels += "*";
+			current = ts_node_child_by_field_name(current, "declarator", 10);
+		}
+		if (ts_node_is_null(current) || strcmp(ts_node_type(current), "function_declarator") != 0) {
+			return "";
+		}
+		return levels;
+	}
+
+	static string ExtractText(TSNode node, const string &content) {
+		uint32_t start = ts_node_start_byte(node);
+		uint32_t end = ts_node_end_byte(node);
+		if (start < content.length() && end <= content.length()) {
+			return content.substr(start, end - start);
+		}
+		return "";
 	}
 
 	static vector<ParameterInfo> ExtractCParameters(TSNode node, const string &content) {

@@ -208,8 +208,12 @@ DEF_TYPE("optional_parameter_declaration", DEFINITION_VARIABLE, FIND_IN_DECLARAT
 
 /**
  * @brief Field declaration in class: `Type name;`
+ *
+ * #485. CUSTOM (CPPAdapter::ExtractCppCustomName), as C is named for #431:
+ * `int *x;` has no direct identifier child. `int *c, d;` is one row, named
+ * after the first declarator. A method declaration keeps FIND_IDENTIFIER.
  */
-DEF_TYPE("field_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("field_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
 
 /**
  * @brief Initializing declarator: `name = value` in declaration

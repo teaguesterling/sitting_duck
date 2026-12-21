@@ -1,0 +1,70 @@
+# name: test/sql/bugs/485_multi_declarator_rule.test
+# description: #485 Lows -- a declaration with several declarators is one row named after the first
+# group: [bugs]
+
+# Review of #485 left this Low.
+
+require sitting_duck
+
+# Several declarators in one declaration: `int *c, d;`.
+#
+# One tree-sitter node holds every declarator, and a row is one node, so the
+# declaration is ONE row. It is named after the FIRST declarator. That is what
+# the grammars with the same shape give: Go `var a, b int` is one var_spec row
+# named `a`, and TypeScript `let a, b` names its lexical_declaration `a`.
+# (TypeScript also has one variable_declarator node per name, and so one row
+# each; C and C++ have such a node only for `x = 1`.) Every declarator keeps
+# its own identifier row, so each name is findable by name.
+
+# C field.
+query I
+SELECT name FROM parse_ast('struct S { int *c, d; };', 'c', context := 'native')
+WHERE type = 'field_declaration';
+----
+c
+
+query I
+SELECT name FROM parse_ast('struct S { int *c, d; };', 'c', context := 'native')
+WHERE type = 'field_identifier' ORDER BY node_id;
+----
+c
+d
+
+# C++ field.
+query I
+SELECT name FROM parse_ast('struct S { int *c, d; };', 'cpp', context := 'native')
+WHERE type = 'field_declaration';
+----
+c
+
+query I
+SELECT name FROM parse_ast('struct S { int *c, d; };', 'cpp', context := 'native')
+WHERE type = 'field_identifier' ORDER BY node_id;
+----
+c
+d
+
+# File scope: every declarator has its own identifier row.
+query I
+SELECT name FROM parse_ast('int *e, f; int m = 1, n; int *g;', 'c', context := 'native')
+WHERE type = 'identifier' ORDER BY node_id;
+----
+e
+f
+m
+n
+g
+
+# The same rule in the two languages it was measured against.
+query I
+SELECT name FROM parse_ast('package m
+var a, b int', 'go', context := 'native')
+WHERE type = 'var_spec';
+----
+a
+
+query I
+SELECT name FROM parse_ast('let a, b = 1, 2;', 'typescript', context := 'native')
+WHERE type = 'lexical_declaration';
+----
+a

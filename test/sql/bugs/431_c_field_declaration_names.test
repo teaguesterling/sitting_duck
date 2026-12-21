@@ -1,0 +1,29 @@
+# name: test/sql/bugs/431_c_field_declaration_names.test
+# description: #431 -- a C struct field is named after its declarator, not left empty
+# group: [bugs]
+
+# tree-sitter-c parses `struct S *next;` as
+#
+#     field_declaration
+#       type: struct_specifier           struct S
+#       declarator: pointer_declarator
+#         declarator: field_identifier   next
+#
+# languages/c/c_types.def gave field_declaration FIND_IDENTIFIER, which finds
+# no direct identifier child and reports ''. The declarator walk of #318 and
+# #355 (FIND_IN_DECLARATOR) reaches the field_identifier at every depth.
+
+require sitting_duck
+
+query I
+SELECT name
+FROM parse_ast('struct S { struct S *next; int x; char *s; char **pp; int arr[3]; int (*cb)(int); };', 'c')
+WHERE type = 'field_declaration'
+ORDER BY node_id;
+----
+next
+x
+s
+pp
+arr
+cb

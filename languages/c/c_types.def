@@ -200,8 +200,11 @@ DEF_TYPE("type_definition", DEFINITION_CLASS, FIND_IDENTIFIER, NONE, ASTNodeFlag
 
 /**
  * @brief Field in struct/union: `type name;`
+ *
+ * #431. FIND_IN_DECLARATOR, as parameter_declaration (#355): `struct S *next;`
+ * has no direct identifier child, so FIND_IDENTIFIER gave ''.
  */
-DEF_TYPE("field_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("field_declaration", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, FIND_IN_DECLARATOR, NONE, ASTNodeFlags::NAME_DEFINITION)
 
 /**
  * @brief Enumerator: `NAME` or `NAME = value` in enum

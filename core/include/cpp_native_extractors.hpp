@@ -538,10 +538,20 @@ private:
 			}
 		}
 
+		string qualifiers;
+
 		// First pass: find function name and look for explicit return type
 		for (uint32_t i = 0; i < child_count; i++) {
 			TSNode child = ts_node_child(node, i);
 			const char *child_type = ts_node_type(child);
+
+			// A leading `const` or `volatile` is a type_qualifier sibling
+			// before the type, as in C (#434).
+			string qualifier = ReturnTypeQualifier(child, content);
+			if (!qualifier.empty()) {
+				qualifiers += qualifier + " ";
+				continue;
+			}
 
 			// Stop when we reach the function_declarator - return type comes before it
 			if (strcmp(child_type, "function_declarator") == 0) {
@@ -559,7 +569,7 @@ private:
 					string type_text = content.substr(start, end - start);
 					// Skip modifiers like "static", "const" that are not the actual return type
 					if (!IsModifierKeyword(type_text)) {
-						return type_text + levels;
+						return qualifiers + type_text + levels;
 					}
 				}
 			}
@@ -624,6 +634,21 @@ private:
 		       strcmp(child_type, "decltype") == 0;
 	}
 
+	// #434. The text of a `const` or `volatile` type_qualifier node, else "".
+	// `constexpr` is a type_qualifier too, and is not part of the type.
+	static string ReturnTypeQualifier(TSNode child, const string &content) {
+		if (strcmp(ts_node_type(child), "type_qualifier") != 0) {
+			return "";
+		}
+		uint32_t start = ts_node_start_byte(child);
+		uint32_t end = ts_node_end_byte(child);
+		if (start >= content.length() || end > content.length() || end <= start) {
+			return "";
+		}
+		string text = content.substr(start, end - start);
+		return (text == "const" || text == "volatile") ? text : "";
+	}
+
 	// Check if a type text is actually a modifier keyword
 	static bool IsModifierKeyword(const string &type_text) {
 		return type_text == "static" || type_text == "const" || type_text == "inline" || type_text == "virtual" ||
@@ -636,6 +661,7 @@ private:
 
 		// Parent could be: declaration, function_definition, field_declaration, etc.
 		uint32_t child_count = ts_node_child_count(parent);
+		string qualifiers;
 
 		for (uint32_t i = 0; i < child_count; i++) {
 			TSNode child = ts_node_child(parent, i);
@@ -643,6 +669,12 @@ private:
 			// Stop when we reach our function_declarator - type comes before it
 			if (ts_node_eq(child, declarator_node)) {
 				break;
+			}
+
+			string qualifier = ReturnTypeQualifier(child, content);
+			if (!qualifier.empty()) {
+				qualifiers += qualifier + " ";
+				continue;
 			}
 
 			const char *child_type = ts_node_type(child);
@@ -654,7 +686,7 @@ private:
 				if (start < content.length() && end <= content.length() && end > start) {
 					string type_text = content.substr(start, end - start);
 					if (!IsModifierKeyword(type_text)) {
-						return type_text;
+						return qualifiers + type_text;
 					}
 				}
 			}
