@@ -7489,7 +7489,7 @@ CREATE OR REPLACE MACRO ast_callers_of(
 -- not define also matches a definition of that name in another file of the source:
 -- through an import, an alias or a module qualifier (as ast_callers_of matches it),
 -- or, with no import, every definition of the name in the other files.
--- The import, alias and qualifier match parses the source three more times, so it runs
+-- The import, alias and qualifier match parses the source two more times, so it runs
 -- only with follow_imports := true (default false).
 --
 -- Usage:
