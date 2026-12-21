@@ -391,6 +391,28 @@ a.py	definition	1	<module>
 b.py	definition	5	<module>
 b.py	call	10	both
 
+# A qualified call keeps its row however it is spelled: the row is joined on the call
+# node that ast_callers_of matched, not on the callee text.
+# TypeScript optional chaining: `a?.f(1)`
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/optchain/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/optchain/*.ts', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+a.ts	definition	1	<module>
+b.ts	call	4	optional
+
+# Python: blanks around the dot, a comment inside a parenthesised chain, a `\` continuation
+query IIII
+SELECT replace(file_path, 'test/data/find_references/qualified/pyspelling/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/qualified/pyspelling/*.py', 'f', follow_imports := true)
+ORDER BY file_path, start_line;
+----
+a.py	definition	1	<module>
+b.py	call	4	spaced
+b.py	call	7	commented
+b.py	call	11	continued
+
 # =============================================================================
 # Section: the import pass is opt-in (follow_imports)
 # =============================================================================

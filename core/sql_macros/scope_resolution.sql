@@ -709,7 +709,8 @@ CREATE OR REPLACE MACRO ast_callers(
 -- `::module`, `/module` or `.module`. Without it, every call spelled `name` is
 -- returned, homonyms included: matched_by says how each one matched.
 --
--- Columns: file_path, call_line, language, caller, callee, callee_qualifier, matched_by.
+-- Columns: file_path, call_line, language, caller, callee, callee_qualifier, matched_by,
+-- call_node_id (the read_ast node_id of the call).
 -- `caller` is the nearest enclosing NAMED function ('<module>' for none), as in
 -- ast_callers. callee_qualifier is the receiver column (Go, TS) or the text before the
 -- name in the call (Rust `events` of `events::name(..)`); NULL for a bare call.
@@ -764,7 +765,7 @@ CREATE OR REPLACE MACRO ast_callers_of(
     -- calls with the text before the name split off as the qualifier
     calls AS (
         SELECT c.file_path AS cfile, c.start_line AS call_line, c.language AS clang,
-               COALESCE(f.name, '<module>') AS caller, c.name AS callee,
+               COALESCE(f.name, '<module>') AS caller, c.name AS callee, c.node_id AS cnode,
                COALESCE(
                    nullif(c.receiver, ''),
                    CASE WHEN ends_with(trim(split_part(c.peek, '(', 1)), '::' || c.name)
@@ -786,7 +787,7 @@ CREATE OR REPLACE MACRO ast_callers_of(
                          = length(left(c.mk, i - 1)) - length(replace(left(c.mk, i - 1), ')', '')))[1] - 1) END,
                        '')) AS qual
         FROM (
-            SELECT a.file_path, a.start_line, a.language, a.name, a.receiver, a.peek, a.scope,
+            SELECT a.node_id, a.file_path, a.start_line, a.language, a.name, a.receiver, a.peek, a.scope,
                    a.semantic_type, p.np,
                    list_reduce(list_prepend(p.np, regexp_extract_all(p.np,
                        CASE WHEN a.language = 'rust'
@@ -846,7 +847,8 @@ CREATE OR REPLACE MACRO ast_callers_of(
                             'from', 'from_as', 'namespace', 'namespace_alias')
         ) WHERE local IS NOT NULL
     )
-    SELECT file_path, call_line, language, caller, callee, callee_qualifier, matched_by
+    SELECT file_path, call_line, language, caller, callee, callee_qualifier, matched_by,
+           call_node_id
     FROM (
         SELECT c.cfile AS file_path, c.call_line, c.clang AS language, c.caller, c.callee,
                c.qual AS callee_qualifier,
@@ -868,7 +870,7 @@ CREATE OR REPLACE MACRO ast_callers_of(
                             THEN 'qualifier'
                        END
                END AS matched_by,
-               c.cfile AS sort_file
+               c.cfile AS sort_file, c.cnode AS call_node_id
         FROM calls c
     )
     WHERE matched_by IS NOT NULL
@@ -1002,7 +1004,7 @@ CREATE OR REPLACE MACRO ast_find_references(
                 WHERE n.name = target_name OR ends_with(n.name, '::' || target_name)) AS ok
         ),
         qualified_calls AS (
-            SELECT DISTINCT m.def_file, c.file_path AS call_file, c.call_line, c.callee, c.callee_qualifier
+            SELECT DISTINCT m.def_file, c.file_path AS call_file, c.call_line, c.callee, c.call_node_id
             FROM (SELECT DISTINCT mod_key FROM def_mods WHERE mod_key <> '') k,
                  LATERAL (SELECT * FROM ast_callers_of(source, target_name, module := k.mod_key,
                                                 gate := follow_imports AND (SELECT ok FROM cross_file_possible))
@@ -1013,19 +1015,12 @@ CREATE OR REPLACE MACRO ast_find_references(
             SELECT r.node_id AS ref_node_id, r.start_line AS ref_line, r.type AS ref_type,
                    r.file_path, r.node_id AS parent_id, td.def_node_id, td.def_line
             FROM qualified_calls q
-            JOIN ast r ON r.file_path = q.call_file AND r.start_line = q.call_line
-                      AND r.semantic_type = 'COMPUTATION_CALL' AND r.name = q.callee
-                      -- two calls of one name on one line (`a.f(1) + obj.f(2)`): the callee
-                      -- expression (the call's first child) must end in the qualifier
-                      -- ast_callers_of matched, or be the bare name
-            JOIN ast fc ON fc.file_path = r.file_path AND fc.parent_id = r.node_id
-                       AND fc.node_id = r.node_id + 1
-                       AND (CASE WHEN q.callee_qualifier IS NULL THEN fc.peek = q.callee
-                            ELSE replace(regexp_replace(fc.peek, '\s*[\r\n]\s*', '', 'g'), '::', '.')
-                                     IN (replace(q.callee_qualifier, '::', '.') || '.' || q.callee)
-                                 OR ends_with(replace(regexp_replace(fc.peek, '\s*[\r\n]\s*', '', 'g'), '::', '.'),
-                                              '.' || replace(q.callee_qualifier, '::', '.') || '.' || q.callee)
-                            END)
+            -- joined on the call node, not on its text: `a?.f(1)`, `a . f(1)` and a chain
+            -- with a comment keep their row, and of `a.f(1) + obj.f(2)` only the matched
+            -- call gets one. line and name guard against a parse under another `language`
+            JOIN ast r ON r.file_path = q.call_file AND r.node_id = q.call_node_id
+                      AND r.start_line = q.call_line AND r.name = q.callee
+                      AND r.semantic_type = 'COMPUTATION_CALL'
             JOIN target_defs td ON td.file_path = q.def_file
         ),
         -- A call whose name no scope of its own file defines, and that no import
