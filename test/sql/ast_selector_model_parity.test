@@ -136,7 +136,10 @@ simple_type	570	570
 simple_type_candidates	256	256
 
 # A NULL selector is outside the model: the C++ side returns no rows.
+# The selector must reach the C++ function as a column. A literal NULL does not: with the
+# NULL handling of 94d2574 (before the fix) the literal form also gave 0 rows, and this test
+# passed with no fix at all. The LATERAL form gave 7 rows there (measured).
 query I
-SELECT count(*) FROM ast_selector_model_cpp(NULL);
+SELECT count(*) FROM (SELECT NULL::VARCHAR AS s) t, LATERAL ast_selector_model_cpp(t.s);
 ----
 0
