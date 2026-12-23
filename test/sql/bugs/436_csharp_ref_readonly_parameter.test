@@ -1,0 +1,16 @@
+# name: test/sql/bugs/436_csharp_ref_readonly_parameter.test
+# description: #436 -- a C# `ref readonly` parameter keeps both words in its type
+# group: [bugs]
+
+# `ref readonly int` and `ref int` differ: the first forbids writes through the
+# reference. #321 kept `ref`, but the grammar gives `readonly` as a second modifier
+# and the extractor dropped it, so the two parameters read the same.
+
+require sitting_duck
+
+query I
+SELECT list_transform(parameters, lambda p: p.name || ' : ' || p.type)::VARCHAR
+FROM parse_ast(E'class K {\n  void F(ref readonly int x, ref int y, in int z) {}\n}\n', 'csharp', context := 'native')
+WHERE type = 'method_declaration';
+----
+[x : ref readonly int, y : ref int, z : in int]
