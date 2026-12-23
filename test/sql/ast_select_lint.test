@@ -131,6 +131,35 @@ SELECT code, text, start_column, end_column FROM ast_select_lint('li:nth-child(2
 ----
 unsupported-form	2x	14	16
 
+# :nth-seen(), :Nth() and :nth-in-doc() count matches from 1, and ast_select
+# raises an error for a position of 0 or less (#359). The linter reports that
+# before the query runs (#443). :nth-child(0) is legal CSS and matches
+# nothing, so it stays clean.
+query TT
+SELECT code, text FROM ast_select_lint('li:nth-seen(0)');
+----
+unsupported-form	0
+
+query TT
+SELECT code, text FROM ast_select_lint('li:Nth(0)');
+----
+unsupported-form	0
+
+query TT
+SELECT code, text FROM ast_select_lint('li:nth-in-doc(-1)');
+----
+unsupported-form	-1
+
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-seen(1)');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-child(0)');
+----
+0
+
 # A word argument does not parse at all; the engine calls it malformed, and
 # the linter reports one syntax finding, not one per ERROR node.
 query TT
@@ -273,6 +302,22 @@ SELECT count(*) FROM ast_select_lint(chr(9) || chr(11) || 'function_definition' 
 # Control: whitespace does not hide a real syntax finding.
 query I
 SELECT count(*) > 0 FROM ast_select_lint(chr(9) || '[name=foo' || chr(10)) WHERE code = 'syntax';
+----
+true
+
+# --- a leading byte order mark (#441) -----------------------------------------
+# Why: ast_select reads a selector that starts with U+FEFF (a BOM, which an
+# editor or a file read puts there) the same as one without it. The linter said
+# "does not parse" for a selector the engine runs, so a valid selector read from
+# a file looked broken.
+query I
+SELECT count(*) FROM ast_select_lint(chr(65279) || 'function_definition');
+----
+0
+
+# Control: the BOM does not hide a real syntax finding.
+query I
+SELECT count(*) > 0 FROM ast_select_lint(chr(65279) || '[name=foo') WHERE code = 'syntax';
 ----
 true
 
@@ -464,7 +509,8 @@ SELECT count(*) FROM ast_select_lint(
     '.fn:first-child:last-child:nth-child:empty:root:named:syntax:definition:reference'
     ':declaration:async:static:abstract:const:public:private:protected:decorated:typed'
     ':void:variadic:calls:called-by:is-called:is-referenced:exported:match:contains'
-    ':is-scope:in-scope:precedes:follows:nth-of-type:first-of-type:last-of-type:Nth')
+    ':is-scope:in-scope:precedes:follows:nth-of-type:first-of-type:last-of-type:Nth'
+    ':nth-seen:nth-in-doc')
 WHERE code LIKE 'unknown-%';
 ----
 0
@@ -503,3 +549,23 @@ query T
 SELECT text FROM ast_select_lint('.fn[name][zzz][line]') WHERE code LIKE 'unknown-%';
 ----
 zzz
+
+# Why (#444): the three selectors above are the only check that the linter
+# accepts each name in the engine's lists. A name added to both lists (the
+# guard above passes) but not written into a selector is never run through
+# the linter, so a drift in it goes unseen. This reads the selectors from this
+# file and lists each engine name that none of them writes.
+# :nth-seen, :Nth and :nth-in-doc come from ast_selector_doc_order_names().
+query T
+WITH seg AS (
+    SELECT regexp_extract(content, '(?s)The linter uses its copies:.*?# Controls:', 0) AS txt
+    FROM read_text('test/sql/ast_select_lint.test')),
+written AS (
+    SELECT unnest(regexp_extract_all(regexp_replace(txt, '::[a-z-]+', '', 'g'), ':([A-Za-z][A-Za-z0-9-]*)', 1)) AS name FROM seg
+    UNION ALL SELECT unnest(regexp_extract_all(txt, '::([a-z-]+)', 1)) FROM seg
+    UNION ALL SELECT unnest(regexp_extract_all(txt, '\[([a-z]+)\]', 1)) FROM seg),
+known AS (
+    SELECT unnest(engine) AS name FROM mirror_pairs
+    UNION ALL SELECT unnest(ast_selector_doc_order_names()))
+SELECT DISTINCT name FROM known WHERE name NOT IN (SELECT name FROM written) ORDER BY name;
+----

@@ -167,3 +167,24 @@ SELECT count(*) FROM duck_blocks_errors(
     (SELECT list(block) FROM ast_to_blocks('test/data/python/macros/blocks_demo.py', style := 'flat')));
 ----
 0
+
+# =============================================================================
+# The inline copy above is the vendored file (#446)
+# =============================================================================
+# Why: sqllogictest cannot run a plain SQL file, so this test keeps a copy of
+# four macros. Nothing checked that the copy still equals third_party/. When
+# the vendored file is bumped, the copy could stay old and the conformance run
+# above would check output against rules the spec no longer has. This compares
+# the text of each copied macro with the vendored statement of the same name.
+# The copy leaves out the vendored comment lines, so those are dropped first.
+# `checked` is pinned so an empty extraction cannot pass.
+query II
+WITH vend AS (SELECT content AS c FROM read_text('third_party/duck_block_utils/duck_block_conformance.sql')),
+inl AS (SELECT content AS c FROM read_text('test/sql/duck_blocks_conformance.test')),
+names AS (SELECT DISTINCT unnest(regexp_extract_all(inl.c, 'CREATE OR REPLACE MACRO ([a-z_]+)\(', 1)) AS name FROM inl),
+stmts AS (SELECT name, regexp_replace(regexp_extract(vend.c, '(?s)CREATE OR REPLACE MACRO ' || name || '\(.*?;\n', 0), '(?m)^[ \t]*--[^\n]*\n', '', 'g') AS stmt FROM names, vend)
+SELECT count(*) AS checked,
+       count(*) FILTER (WHERE stmt = '' OR strpos(inl.c, stmt) = 0) AS drifted
+FROM stmts, inl;
+----
+4	0

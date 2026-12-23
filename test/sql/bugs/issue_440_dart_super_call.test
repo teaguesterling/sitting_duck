@@ -1,0 +1,19 @@
+# name: test/sql/bugs/issue_440_dart_super_call.test
+# description: dart `super.g()` is a call named after the method, like `this.h()` and `x.k()`
+# group: [bugs]
+
+# Issue #440: the callee of `super.g()` is the sibling before the call
+# selector, and for `super` that sibling is the member selector `.g` itself,
+# not a wrapping `selector`. The name came out empty, so `.call#g` found
+# nothing and the call graph lost every super call.
+
+require sitting_duck
+
+query I
+SELECT name FROM read_ast('test/data/conformance/dart_super_call.dart')
+WHERE is_semantic_type(semantic_type, 'CALL') AND NOT is_syntax_only(flags)
+ORDER BY node_id;
+----
+g
+h
+k

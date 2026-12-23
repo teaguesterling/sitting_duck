@@ -624,6 +624,16 @@ SELECT ast_source_bytes('test/data/python/macros/blocks_demo.py', 174)
 ----
 true	true	true	true
 
+# The one-argument form has no size limit (#447). That is a documented
+# default, not an oversight: a caller who must bound memory passes max_bytes,
+# so the description of the one-argument form has to say there is no limit.
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name = 'ast_source_bytes' AND parameters = ['path']
+  AND description LIKE '%no size limit%';
+----
+1
+
 # Over the limit is an error that names the file, its size and the limit, and
 # not a NULL: NULL means "no such file", and the splice would report that.
 statement error

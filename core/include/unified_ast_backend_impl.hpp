@@ -301,14 +301,17 @@ ASTResult UnifiedASTBackend::ParseToASTResultTemplated(const AdapterType *adapte
 			// Extract source text (peek) with configurable size and mode
 			uint32_t start_byte = ts_node_start_byte(entry.node); // By-value copy
 			uint32_t end_byte = ts_node_end_byte(entry.node);     // By-value copy
-			if (start_byte < content.size() && end_byte <= content.size() && end_byte > start_byte) {
+			// #473: peek 'none' keeps nothing, so it must not copy the slice. The copy
+			// grows with nesting depth: every ancestor copies all of its descendants' text.
+			const bool peek_none = config.peek == PeekLevel::NONE || config.peek_size == 0;
+			if (peek_none) {
+				ast_node.peek = ""; // Empty string will become NULL in output
+			} else if (start_byte < content.size() && end_byte <= content.size() && end_byte > start_byte) {
 				// MEMORY SAFETY: Create owned copy of source text slice
 				string source_text = content.substr(start_byte, end_byte - start_byte); // COPY
 
 				// Apply peek configuration and sanitize UTF-8
-				if (config.peek == PeekLevel::NONE || config.peek_size == 0) {
-					ast_node.peek = ""; // Empty string will become NULL in output
-				} else if (config.peek == PeekLevel::FULL || config.peek_size == -1) {
+				if (config.peek == PeekLevel::FULL || config.peek_size == -1) {
 					ast_node.peek = SanitizeUTF8(source_text);
 				} else if (config.peek == PeekLevel::SMART) {
 					// Smart mode: adapt to content size and type

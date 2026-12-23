@@ -172,12 +172,13 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             -- start_byte and end_byte do. The whitespace around the list is
             -- what tree-sitter-css skips: ASCII tab, LF, VT, FF, CR and space
             -- (#402). Not ltrim()/rtrim(): they strip U+00A0, which the
-            -- grammar reads as part of a name, and keep a tab.
+            -- grammar reads as part of a name, and keep a tab. A leading U+FEFF
+            -- (a byte order mark) is skipped too (#441), as ast_select does.
             SELECT NULL, NULL, NULL, NULL
             WHERE NOT EXISTS (
                 SELECT 1 FROM sel s
                 WHERE s.type = 'selectors'
-                  AND s.start_byte = strlen(regexp_extract(selector, '^[\t\n\x0B\f\r ]*'))
+                  AND s.start_byte = strlen(regexp_extract(selector, '^(\x{FEFF}|[\t\n\x0B\f\r ])*'))
                   AND s.end_byte = strlen(selector)
                                    - strlen(regexp_extract(selector, '[\t\n\x0B\f\r ]*$')))
         ),
@@ -269,6 +270,16 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
               AND NOT regexp_full_match(
                       lower(regexp_replace(substr(ab.text, 2, length(ab.text) - 2), '\s', '', 'g')),
                       'odd|even|[+-]?[0-9]+|[+-]?[0-9]*n([+-][0-9]+)?')
+            UNION ALL
+            -- :nth-seen(), :Nth() and :nth-in-doc() count from 1: ast_select raises
+            -- an error for a position of 0 or less (#443).
+            SELECT ab.node_id, substr(ab.text, 2, length(ab.text) - 2),
+                   ab.start_column + 1, ab.end_column - 1
+            FROM arg_blocks ab
+            WHERE list_contains(ast_selector_doc_order_names(), ab.pseudo_name)
+              AND regexp_full_match(
+                      regexp_replace(substr(ab.text, 2, length(ab.text) - 2), '\s', '', 'g'),
+                      '\+?0+|-[0-9]+')
             UNION ALL
             -- A selector, not a bare name, as the argument of :calls() / :called-by().
             SELECT i.node_id, i.text, i.start_column, i.end_column

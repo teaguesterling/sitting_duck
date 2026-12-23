@@ -102,8 +102,8 @@ public:
 	// #321: a by-reference passing mode is part of the parameter's type. `ref int`
 	// is not `int`, the same judgement #283 made for C++ qualifiers. The grammar
 	// gives the keyword as a `modifier` child of `parameter`, beside the type.
-	// `this` (an extension method's receiver), `scoped` and `readonly` are not
-	// passing modes, so they stay out of the type.
+	// `this` (an extension method's receiver) and `scoped` are not passing modes, so
+	// they stay out of the type. `readonly` after `ref` is part of the mode (#436).
 	static bool IsPassingModeModifier(const string &modifier_text) {
 		return modifier_text == "ref" || modifier_text == "out" || modifier_text == "in";
 	}
@@ -130,6 +130,9 @@ public:
 				string modifier_text = ExtractNodeText(child, content);
 				if (IsPassingModeModifier(modifier_text)) {
 					passing_mode = modifier_text;
+				} else if (modifier_text == "readonly" && passing_mode == "ref") {
+					// #436: `ref readonly` is one passing mode, spelled with two modifiers.
+					passing_mode = "ref readonly";
 				}
 			} else if (strcmp(child_type, "equals_value_clause") == 0) {
 				param.is_optional = true;
