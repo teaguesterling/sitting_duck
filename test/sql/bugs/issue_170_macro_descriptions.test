@@ -43,6 +43,8 @@ require sitting_duck
 # The list is a floor on COVERAGE, not a census. Documenting a 68th macro does
 # not fail this file; add its name here when you do. Nine names arrived together
 # in M2 stage 3 (the `_from` variants of tasks 4, 5 and 6), taking 58 to 67.
+# ast_select_from left the list in #160 phase 1b: it is a table function now, and
+# ast_select_from_bind.test checks that it has a description. 67 -> 66.
 #
 # A sibling query asserting these same names are REGISTERED came out with the
 # diagnostics. A described macro is necessarily present, so it tested nothing
@@ -50,7 +52,7 @@ require sitting_duck
 #
 # It passes by naming nothing, so it cannot pass on silence.
 query I
-SELECT coalesce(string_agg(n, ' ' ORDER BY n), 'ALL 67 DESCRIBED') FROM (VALUES
+SELECT coalesce(string_agg(n, ' ' ORDER BY n), 'ALL 66 DESCRIBED') FROM (VALUES
   ('ast_ancestors'), ('ast_call_arguments'), ('ast_call_graph'), ('ast_callees'),
   ('ast_callers'), ('ast_capture'), ('ast_children'), ('ast_class_members'),
   ('ast_containing_line'), ('ast_containing_line_from'), ('ast_dead_code'), ('ast_definition_parent'),
@@ -63,7 +65,7 @@ SELECT coalesce(string_agg(n, ' ' ORDER BY n), 'ALL 67 DESCRIBED') FROM (VALUES
   ('ast_not_has'), ('ast_not_has_from'), ('ast_patch'), ('ast_pattern'),
   ('ast_pattern_list'), ('ast_precedes'), ('ast_precedes_from'), ('ast_replace'),
   ('ast_resolve'), ('ast_resolve_entity'), ('ast_security_audit'), ('ast_select'),
-  ('ast_select_from'), ('ast_select_list'), ('ast_select_rules'), ('ast_selector_for'),
+  ('ast_select_list'), ('ast_select_rules'), ('ast_selector_for'),
   ('ast_siblings'), ('ast_source_of'), ('ast_source_of_from'), ('ast_to_blocks'),
   ('ast_to_blocks_from'), ('ast_to_blocks_list'), ('ast_unparse'), ('ast_unparse_code'),
   ('ast_unparse_custom'), ('ast_unparse_exact'), ('ast_unparse_exact_code'), ('ast_unparse_exact_from'),
@@ -73,7 +75,7 @@ WHERE n NOT IN (SELECT function_name FROM duckdb_functions()
                 WHERE function_type IN ('macro', 'table_macro')
                   AND description IS NOT NULL AND description <> '');
 ----
-ALL 67 DESCRIBED
+ALL 66 DESCRIBED
 
 query I
 SELECT COUNT(*) >= 67 FROM duckdb_functions()

@@ -69,7 +69,11 @@
 -- =============================================================================
 
 -- =============================================================================
--- ast_select_from: the selector engine, operates on a pre-parsed AST table.
+-- ast_select_from_legacy: Internal and deprecated. The SQL macro that the C++ table function ast_select_from replaced.
+--
+-- Kept, undocumented for users, until the removal release (#160 phase 1b). It runs checks
+-- 1-16 in SQL; ast_select_from_unguarded (select_unguarded.sql, generated from the text
+-- below) runs 15-16 only. The selector engine, operates on a pre-parsed AST table.
 -- The `source` parameter is a table name (string) resolved via query_table().
 -- This separates parsing (expensive) from querying (cheap), enabling callers
 -- to parse once and query many times with different selectors.
@@ -92,7 +96,7 @@ CREATE OR REPLACE MACRO ast_selector_nth_in_doc_names() AS ['nth-in-doc'];
 CREATE OR REPLACE MACRO ast_selector_doc_order_names() AS
     list_concat(ast_selector_nth_seen_names(), ast_selector_nth_in_doc_names());
 
-CREATE OR REPLACE MACRO ast_select_from(
+CREATE OR REPLACE MACRO ast_select_from_legacy(
     source,
     selector
 ) AS TABLE

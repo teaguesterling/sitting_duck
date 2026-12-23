@@ -336,6 +336,12 @@ jobs:
             echo '::error file=core/sql_macros/selector_model.sql::selector_model.sql is out of sync with core/sql_macros/css_selectors.sql. Run `python3 scripts/gen_selector_model_macro.py` and `python3 scripts/embed_sql_macros.py`, then commit both.'
             exit 1
           fi
+      - name: Unguarded select macro matches css_selectors.sql
+        run: |
+          if ! python3 scripts/gen_select_unguarded_macro.py --check; then
+            echo '::error file=core/sql_macros/select_unguarded.sql::select_unguarded.sql is out of sync with core/sql_macros/css_selectors.sql. Run `python3 scripts/gen_select_unguarded_macro.py` and `python3 scripts/embed_sql_macros.py`, then commit both.'
+            exit 1
+          fi
       - name: Selector corpus matches the tests
         run: |
           python3 scripts/collect_test_selectors.py

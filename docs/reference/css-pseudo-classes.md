@@ -404,7 +404,9 @@ SELECT name FROM ast_select('src/**/*.py', '.call:called-by(process_request)');
 
 ### `:is-called` — Function Is Called
 
-Matches function definitions that are called somewhere in the file:
+Matches function definitions that are called somewhere in the file.
+
+> **Per file, by design** ([#472](https://github.com/teaguesterling/sitting_duck/issues/472)). A call in one file does not count for a definition in another file. For a call graph across files, use `ast_dead_code` or `ast_callers_of`.
 
 ```sql
 -- Functions that are actually called

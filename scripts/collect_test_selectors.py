@@ -20,6 +20,9 @@ SELECTOR_ARG = {
     "ast_replace": 1,
     "ast_select_lint": 0,
 }
+# Tests whose selectors are invalid on purpose. The model is defined only for selectors that
+# pass checks 1-14 (tracker/features/046), so the parity test must not read them.
+SKIP_FILES = {"test/sql/ast_select_from_bind.test"}
 CALL = re.compile(r"\b(" + "|".join(SELECTOR_ARG) + r")\s*\(")
 
 
@@ -77,6 +80,8 @@ def strip_comment_lines(text):
 def main():
     found = set()
     for path in sorted(glob.glob("test/sql/**/*.test", recursive=True)):
+        if path in SKIP_FILES:
+            continue
         text = strip_comment_lines(open(path, encoding="utf-8", errors="replace").read())
         for m in CALL.finditer(text):
             args = split_args(text, m.end())

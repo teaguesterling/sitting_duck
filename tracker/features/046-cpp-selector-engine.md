@@ -1,6 +1,6 @@
 # 046 — C++ selector engine for `ast_select_from`
 
-**Status:** In progress. This file is the single spec. Issue: #160.
+**Status:** In progress. Phase 1 (1a and 1b) is implemented. This file is the single spec. Issue: #160.
 **Related:** #89 (silent empties), #117 (attributes from source columns),
 duckdb/duckdb#26036 (planning cost grows super-linearly with statement size),
 043 (diagnosis), bugs/040.
@@ -138,7 +138,7 @@ descendant combinator, attributes and the row-local pseudo-classes come first.
 |---|---|---|
 | 0 | Spike. Done. | Nothing. |
 | 1a | The spec, the C++ parser, `SelectorModel`, `ast_selector_model`, `ast_selector_model_cpp`, and the model parity test. The model is defined only for selectors that pass validations 1-14: it is undefined for selectors that fail them, and 1b must reject each of these at bind time: `.fn[`, `.a::`, `[a="`, `,,,`, `> > >`, `::::`, and `.fn:nth-child(99999999999999999999)`. | Nothing. |
-| 1b | Validations 1-14 in C++. The generated unguarded macro. `ast_select_from` switched to `bind_replace`. | About 0.4 s less on every selector (I). Bind-time errors. |
+| 1b | Done. Validations 1-14 in C++ (`core/selector_validation.cpp`). The generated unguarded macro (`core/sql_macros/select_unguarded.sql`). `ast_select_from` is a `bind_replace` table function. About 0.4 s less on every selector (M, below). Bind-time errors. |
 | 2 | Specialisation for the selector shapes duckeye sends: type, `.class`, `#id`, attributes, lists, `:has`, `:not`, descendant and `>` combinators, row-local pseudo-classes. Other selectors fall back to the unguarded macro. | duckeye `-Q` near the floor. |
 | 3 | `~` and `+` combinators, the pseudo-class hit-set group, `:nth-*`. | |
 | 4 | Pseudo-elements, custom predicates. The unguarded macro has no caller. | Everything fast. |
@@ -151,6 +151,48 @@ That list fixes phase 2.
 
 #117 (attributes from the source's columns) and the lint that shares the parser
 follow phase 2 and phase 1, each as its own change.
+
+### Phase 1b: what shipped, and what changed for users
+
+**Components.** `core/selector_validation.cpp` holds checks 1-14, one function per macro CTE, in the order of
+`selector_guard`. The messages are copied from the macro. `core/ast_select_from_function.cpp` is the table
+function: parse, check, then `SELECT * FROM ast_select_from_unguarded(source, selector)` through
+`bind_replace`. `scripts/gen_select_unguarded_macro.py` cuts the unguarded macro out of `css_selectors.sql`
+(selector_guard replaced by checks 15-16). CI fails if the generated file is out of date, the same way as for
+`selector_model.sql`. The old macro is `ast_select_from_legacy`: internal, kept until phase 5.
+
+**Behaviour changes (for the release notes).**
+
+| Before | Now |
+|---|---|
+| A malformed selector raised when the query ran. `EXPLAIN` and `PREPARE` succeeded. | It raises at bind time, so `EXPLAIN` and `PREPARE` raise. The message line is the same. DuckDB adds a `LINE 1:` block to a bind-time error. |
+| The selector and the source could be column values (lateral). | Constants only. A column gives DuckDB's `does not support lateral join column parameters` error. |
+| `PREPARE p AS ... ast_select_from('t', $1)` worked. | It still works: DuckDB binds the parameter before the function runs, and `EXECUTE p('.fn[')` raises. |
+| A NULL selector or source returned 0 rows. | It raises `ast_select: the source and the selector must not be NULL.` |
+| An `:nth-*()` integer or coefficient above INT32 raised a CAST error at execution. | The same text, at bind time. |
+
+NULL is outside the model: `ast_selector_model_cpp(NULL)` returns 0 rows, and `ast_selector_model(NULL)` returns 5
+all-NULL rows. The two are not compared for NULL. `ast_select_from` never reaches the model with NULL.
+
+The seven inputs that 1a listed (`.fn[`, `.a::`, `[a="`, `,,,`, `> > >`, `::::`, the INT32 overflow) already raised
+in the macro: six raise check 1, and the overflow raises a CAST error. Only NULL returned 0 rows.
+
+**Measured (M).** Release build, 8 CPUs, median of 5 after one warm-up call, `sample_app.py` first 1,000
+nodes. Rows (md5) and `DESCRIBE` are equal for each selector.
+
+| Selector | Rows | Legacy macro (s) | `ast_select_from` (s) |
+|---|---|---|---|
+| `.fn` | 19 | 1.328 | 0.862 |
+| `.class .fn` | 15 | 1.361 | 0.892 |
+| `.fn:has(.call)` | 16 | 1.344 | 0.866 |
+| `.fn:is-called` | 8 | 1.295 | 0.864 |
+| `.func` (duckeye 6) | 19 | 1.268 | 0.863 |
+| `.class#Config` (duckeye 7) | 1 | 1.331 | 0.867 |
+| `function_definition#load` (duckeye 2) | 1 | 1.339 | 0.902 |
+| `class_definition .call#open` (duckeye 5) | 1 | 1.312 | 0.887 |
+
+The gain is about 0.4 s per call, as the design expected for phase 1. The phase 2 targets (`.fn` at most 0.05 s) need the
+specialisation. The unguarded macro still holds every block, so DuckDB still plans all of them.
 
 ## 6. Risks
 

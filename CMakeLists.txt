@@ -327,6 +327,8 @@ set(EXTENSION_SOURCES
     core/parse_ast_list_function.cpp
     core/selector_model.cpp
     core/ast_selector_model_function.cpp
+    core/selector_validation.cpp
+    core/ast_select_from_function.cpp
     core/unified_ast_backend.cpp
     core/ast_parsing_task.cpp
     core/ast_type.cpp

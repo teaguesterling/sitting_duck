@@ -258,7 +258,9 @@ ast_select_from(source, selector)
 | `source` | VARCHAR | Name of a pre-parsed AST table (string) |
 | `selector` | VARCHAR | CSS selector string |
 
-Same output, same selector syntax. The only difference is the `source` parameter is a table name rather than a file path. On large codebases, this amortizes the parse cost across queries — each subsequent `ast_select_from` call runs in ~1s instead of re-parsing from disk.
+Same output, same selector syntax. The only difference is the `source` parameter is a table name rather than a file path.
+
+`ast_select_from` checks the selector in C++ when the query is bound, so `EXPLAIN` and `PREPARE` of a malformed selector raise. The `source` and the `selector` must be constants (a literal, or a prepared parameter): a column value raises an error. On large codebases, this amortizes the parse cost across queries — each subsequent `ast_select_from` call runs in ~1s instead of re-parsing from disk.
 
 ### `ast_selector_for` — Node to Selector
 

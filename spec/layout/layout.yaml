@@ -126,6 +126,7 @@ sql_macros:
   - {file: parse_ast_list_table.sql, side: core}
   - {file: css_selectors.sql, side: addon}
   - {file: selector_model.sql, side: addon}
+  - {file: select_unguarded.sql, side: addon}
   - {file: css_selector_lint.sql, side: addon}
   - {file: selector_for.sql, side: addon}
   - {file: ast_select_rules.sql, side: addon}
