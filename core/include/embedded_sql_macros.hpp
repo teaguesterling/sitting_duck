@@ -3097,10 +3097,11 @@ CREATE OR REPLACE MACRO parse_ast_list_table(code, language) AS TABLE
 -- =============================================================================
 
 -- =============================================================================
--- ast_select_from_legacy, the SQL macro that the C++ table function ast_select_from replaced
--- (#160 phase 1b). Kept, undocumented, until the removal release. It runs checks 1-16 in SQL;
--- ast_select_from_unguarded (generated from this text) runs 15-16 only.
--- The selector engine, operates on a pre-parsed AST table.
+-- ast_select_from_legacy: Internal and deprecated. The SQL macro that the C++ table function ast_select_from replaced.
+--
+-- Kept, undocumented for users, until the removal release (#160 phase 1b). It runs checks
+-- 1-16 in SQL; ast_select_from_unguarded (select_unguarded.sql, generated from the text
+-- below) runs 15-16 only. The selector engine, operates on a pre-parsed AST table.
 -- The `source` parameter is a table name (string) resolved via query_table().
 -- This separates parsing (expensive) from querying (cheap), enabling callers
 -- to parse once and query many times with different selectors.
@@ -3264,10 +3265,10 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
         -- selector child. Precompute the chosen child node for any pseudo-element
         -- root via a window function so sel_root can do a simple JOIN instead of
         -- correlated LIMIT 1 scalar subqueries.
-        sel_pseudo_element_unwrap AS (
 
 )SQLMACRO"
         R"SQLMACRO(
+        sel_pseudo_element_unwrap AS (
             SELECT c.parent_id AS pe_node_id,
                    c.node_id,
                    row_number() OVER (
@@ -3513,10 +3514,10 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                 (SELECT name FROM simple_type_candidates WHERE rn = 1),
                 -- Root IS a tag_name (bare type selector)
                 CASE WHEN (SELECT type FROM root_type) = 'tag_name'
-                     THEN (SELECT name FROM sel_root) END
 
 )SQLMACRO"
         R"SQLMACRO(
+                     THEN (SELECT name FROM sel_root) END
             ) as type_filter
         ),
 
@@ -3800,10 +3801,10 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
             -- [name^=_] means "starts with underscore", not "any char"). Computed in an
             -- outer SELECT because a sibling alias (attr_value) isn't visible in the same one.
             SELECT attr_name, attr_value, attr_op,
-                   replace(replace(replace(attr_value, '\', '\\'), '%', '\%'), '_', '\_')
 
 )SQLMACRO"
         R"SQLMACRO(
+                   replace(replace(replace(attr_value, '\', '\\'), '%', '\%'), '_', '\_')
                        AS attr_value_esc
             FROM (
                 SELECT fname.name AS attr_name,
@@ -4028,10 +4029,10 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                     ELSE format(
                         'ast_select: unknown pseudo-class ":{}". '
                         'No macro named ast_selector_predicate_{} is registered.',
-                        (SELECT pc.pseudo_name FROM pseudo_classes pc
 
 )SQLMACRO"
         R"SQLMACRO(
+                        (SELECT pc.pseudo_name FROM pseudo_classes pc
                          WHERE pc.pseudo_name NOT IN (SELECT name FROM known_pseudo_class_names)
                            AND NOT EXISTS (
                                SELECT 1 FROM duckdb_functions()
@@ -4257,10 +4258,10 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                 WHEN EXISTS (SELECT 1 FROM attr_conditions WHERE attr_name = 'peek')
                      AND EXISTS (SELECT 1 FROM ast)
                      AND NOT EXISTS (SELECT 1 FROM ast WHERE peek IS NOT NULL)
-                THEN (
 
 )SQLMACRO"
         R"SQLMACRO(
+                THEN (
                     'ast_select: the selector filters on [peek...] but the source has no peek text '
                     '(the peek column is entirely NULL — parsed with peek := ''none''?). '
                     'Re-parse with read_ast(..., peek := ''full'') to use peek filters.'
@@ -13684,6 +13685,7 @@ static const std::vector<EmbeddedMacroDoc> EMBEDDED_MACRO_DOCS = {
     {"ast_follows_from", "Nodes of one type that appear after a node of another type, in a parsed AST table", {"SELECT * FROM ast_follows_from('my_ast', 'expression_statement', 'function_definition')"}},
     {"ast_follows", "Nodes of one type that appear after a node of another type", {}},
     {"parse_ast_list_table", "Table-macro wrapper for parse_ast_list", {}},
+    {"ast_select_from_legacy", "Internal and deprecated. The SQL macro that the C++ table function ast_select_from replaced", {}},
     {"ast_select", "convenience wrapper that parses source files and then runs the selector engine. For one-off queries this is the simplest API. For repeated queries, use ast_select_from with a pre-parsed table", {}},
     {"ast_selector_model", "Debug only. Selector model relations of the SQL macro, one row per relation row", {}},
     {"ast_selector_model_cpp", "Debug only. Selector model relations from the C++ parser, same shape as ast_selector_model", {}},

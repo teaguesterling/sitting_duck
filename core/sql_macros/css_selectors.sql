@@ -69,10 +69,11 @@
 -- =============================================================================
 
 -- =============================================================================
--- ast_select_from_legacy, the SQL macro that the C++ table function ast_select_from replaced
--- (#160 phase 1b). Kept, undocumented, until the removal release. It runs checks 1-16 in SQL;
--- ast_select_from_unguarded (generated from this text) runs 15-16 only.
--- The selector engine, operates on a pre-parsed AST table.
+-- ast_select_from_legacy: Internal and deprecated. The SQL macro that the C++ table function ast_select_from replaced.
+--
+-- Kept, undocumented for users, until the removal release (#160 phase 1b). It runs checks
+-- 1-16 in SQL; ast_select_from_unguarded (select_unguarded.sql, generated from the text
+-- below) runs 15-16 only. The selector engine, operates on a pre-parsed AST table.
 -- The `source` parameter is a table name (string) resolved via query_table().
 -- This separates parsing (expensive) from querying (cheap), enabling callers
 -- to parse once and query many times with different selectors.
