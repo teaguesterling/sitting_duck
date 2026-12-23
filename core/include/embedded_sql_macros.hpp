@@ -6016,12 +6016,13 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             -- start_byte and end_byte do. The whitespace around the list is
             -- what tree-sitter-css skips: ASCII tab, LF, VT, FF, CR and space
             -- (#402). Not ltrim()/rtrim(): they strip U+00A0, which the
-            -- grammar reads as part of a name, and keep a tab.
+            -- grammar reads as part of a name, and keep a tab. A leading U+FEFF
+            -- (a byte order mark) is skipped too (#441), as ast_select does.
             SELECT NULL, NULL, NULL, NULL
             WHERE NOT EXISTS (
                 SELECT 1 FROM sel s
                 WHERE s.type = 'selectors'
-                  AND s.start_byte = strlen(regexp_extract(selector, '^[\t\n\x0B\f\r ]*'))
+                  AND s.start_byte = strlen(regexp_extract(selector, '^(\x{FEFF}|[\t\n\x0B\f\r ])*'))
                   AND s.end_byte = strlen(selector)
                                    - strlen(regexp_extract(selector, '[\t\n\x0B\f\r ]*$')))
         ),
@@ -6098,10 +6099,10 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
             UNION ALL
             -- An attribute filter, a pseudo-class or a combinator inside :has().
             SELECT n.node_id, n.text, n.start_column, n.end_column
-            FROM sel n JOIN innermost_pseudo ip ON ip.node_id = n.node_id
 
 )SQLMACRO"
         R"SQLMACRO(
+            FROM sel n JOIN innermost_pseudo ip ON ip.node_id = n.node_id
             WHERE ip.pseudo_name = 'has'
               AND (n.type IN ('attribute_selector', 'pseudo_class_selector')
                    OR n.type IN (SELECT type FROM combinator_types))
