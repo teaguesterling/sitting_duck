@@ -79,6 +79,9 @@ inline vector<ParameterInfo> ExtractParameters(TSNode function_node, const strin
 		string type = NodeText(ts_node_child_by_field_name(child, "type", 4), content);
 		if (!name.empty()) {
 			parameters.emplace_back(name, type);
+		} else if (NodeText(child, content) == "...") {
+			// #435: a varargs parameter is the anonymous token `...`, with no name or type field.
+			parameters.emplace_back("...", "");
 		}
 	}
 	return parameters;

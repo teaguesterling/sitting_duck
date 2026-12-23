@@ -1,0 +1,24 @@
+# name: test/sql/bugs/435_zig_varargs_parameter.test
+# description: #435 -- a zig varargs parameter `...` is listed in the function's parameters
+# group: [bugs]
+
+# The zig grammar gives `...` as a `parameter` node with no name and no type field. The
+# extractor (#322) skipped every parameter without a name, so a variadic extern
+# reported one parameter too few and a caller could not tell it was variadic.
+
+require sitting_duck
+
+query I
+SELECT list_transform(parameters, lambda p: p.name || ':' || p.type)::VARCHAR
+FROM parse_ast('fn f(a: i32, ...) void {}', 'zig', context := 'native')
+WHERE type = 'function_declaration';
+----
+['a:i32', '...:']
+
+# Control: a function without varargs is unchanged.
+query I
+SELECT list_transform(parameters, lambda p: p.name || ':' || p.type)::VARCHAR
+FROM parse_ast('fn g(a: i32, b: u8) void {}', 'zig', context := 'native')
+WHERE type = 'function_declaration';
+----
+['a:i32', 'b:u8']
