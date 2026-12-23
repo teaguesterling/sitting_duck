@@ -456,6 +456,38 @@ SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-child(99999999999n)');
 ----
 Conversion Error: Could not convert string '99999999999' to INT32
 
+# More messages of checks 10 and 14, through both
+
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:has(.call > .fn)');
+----
+Invalid Input Error: ast_select: combinators inside :has(...) are not supported (only a type, #name, and .class are honored there). Chain ast_select calls to compose structural conditions.
+
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:has(.call > .fn)');
+----
+Invalid Input Error: ast_select: combinators inside :has(...) are not supported (only a type, #name, and .class are honored there). Chain ast_select calls to compose structural conditions.
+
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-child(2x)');
+----
+Invalid Input Error: ast_select: :nth-child(2x) is not supported. Write an integer, odd, even, or An+B such as 2n+1 (issue #337). The "of S" form is not supported.
+
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-child(2x)');
+----
+Invalid Input Error: ast_select: :nth-child(2x) is not supported. Write an integer, odd, even, or An+B such as 2n+1 (issue #337). The "of S" form is not supported.
+
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-in-doc(0)');
+----
+Invalid Input Error: ast_select: :nth-in-doc(0) counts from 1. Write a position of 1 or more.
+
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-in-doc(0)');
+----
+Invalid Input Error: ast_select: :nth-in-doc(0) counts from 1. Write a position of 1 or more.
+
 # =============================================================================
 # Inputs that the 1a model leaves undefined (046): each raises at bind time
 # =============================================================================
