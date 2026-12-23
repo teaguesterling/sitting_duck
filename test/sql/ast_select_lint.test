@@ -131,6 +131,35 @@ SELECT code, text, start_column, end_column FROM ast_select_lint('li:nth-child(2
 ----
 unsupported-form	2x	14	16
 
+# :nth-seen(), :Nth() and :nth-in-doc() count matches from 1, and ast_select
+# raises an error for a position of 0 or less (#359). The linter reports that
+# before the query runs (#443). :nth-child(0) is legal CSS and matches
+# nothing, so it stays clean.
+query TT
+SELECT code, text FROM ast_select_lint('li:nth-seen(0)');
+----
+unsupported-form	0
+
+query TT
+SELECT code, text FROM ast_select_lint('li:Nth(0)');
+----
+unsupported-form	0
+
+query TT
+SELECT code, text FROM ast_select_lint('li:nth-in-doc(-1)');
+----
+unsupported-form	-1
+
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-seen(1)');
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_lint('li:nth-child(0)');
+----
+0
+
 # A word argument does not parse at all; the engine calls it malformed, and
 # the linter reports one syntax finding, not one per ERROR node.
 query TT
