@@ -464,7 +464,8 @@ SELECT count(*) FROM ast_select_lint(
     '.fn:first-child:last-child:nth-child:empty:root:named:syntax:definition:reference'
     ':declaration:async:static:abstract:const:public:private:protected:decorated:typed'
     ':void:variadic:calls:called-by:is-called:is-referenced:exported:match:contains'
-    ':is-scope:in-scope:precedes:follows:nth-of-type:first-of-type:last-of-type:Nth')
+    ':is-scope:in-scope:precedes:follows:nth-of-type:first-of-type:last-of-type:Nth'
+    ':nth-seen:nth-in-doc')
 WHERE code LIKE 'unknown-%';
 ----
 0
