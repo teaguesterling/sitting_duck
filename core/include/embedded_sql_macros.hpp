@@ -6117,6 +6117,16 @@ CREATE OR REPLACE MACRO ast_select_lint(selector, language := NULL) AS TABLE
                       lower(regexp_replace(substr(ab.text, 2, length(ab.text) - 2), '\s', '', 'g')),
                       'odd|even|[+-]?[0-9]+|[+-]?[0-9]*n([+-][0-9]+)?')
             UNION ALL
+            -- :nth-seen(), :Nth() and :nth-in-doc() count from 1: ast_select raises
+            -- an error for a position of 0 or less (#443).
+            SELECT ab.node_id, substr(ab.text, 2, length(ab.text) - 2),
+                   ab.start_column + 1, ab.end_column - 1
+            FROM arg_blocks ab
+            WHERE list_contains(ast_selector_doc_order_names(), ab.pseudo_name)
+              AND regexp_full_match(
+                      regexp_replace(substr(ab.text, 2, length(ab.text) - 2), '\s', '', 'g'),
+                      '\+?0+|-[0-9]+')
+            UNION ALL
             -- A selector, not a bare name, as the argument of :calls() / :called-by().
             SELECT i.node_id, i.text, i.start_column, i.end_column
             FROM arg_items i
