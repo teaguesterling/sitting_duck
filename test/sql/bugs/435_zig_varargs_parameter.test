@@ -13,7 +13,7 @@ SELECT list_transform(parameters, lambda p: p.name || ':' || p.type)::VARCHAR
 FROM parse_ast('fn f(a: i32, ...) void {}', 'zig', context := 'native')
 WHERE type = 'function_declaration';
 ----
-[a:i32, ...:]
+['a:i32', '...:']
 
 # Control: a function without varargs is unchanged.
 query I
@@ -21,4 +21,4 @@ SELECT list_transform(parameters, lambda p: p.name || ':' || p.type)::VARCHAR
 FROM parse_ast('fn g(a: i32, b: u8) void {}', 'zig', context := 'native')
 WHERE type = 'function_declaration';
 ----
-[a:i32, b:u8]
+['a:i32', 'b:u8']
