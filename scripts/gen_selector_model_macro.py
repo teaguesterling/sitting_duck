@@ -65,7 +65,7 @@ def cte_chunks(lines):
 
 def generate():
     lines = SRC.read_text(encoding="utf-8").split("\n")
-    begin = next(i for i, l in enumerate(lines) if l.startswith("CREATE OR REPLACE MACRO ast_select_from("))
+    begin = next(i for i, l in enumerate(lines) if l.startswith("CREATE OR REPLACE MACRO ast_select_from_legacy("))
     # Every model relation comes before sel_props; the matching arms after it
     # have their own indentation and their own CTEs.
     end = next(i for i, l in enumerate(lines) if i > begin and l.startswith("        sel_props AS ("))

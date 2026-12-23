@@ -15,7 +15,7 @@
 
 namespace duckdb {
 
-static vector<SelectorNode> ParseSelectorNodes(const string &selector) {
+vector<SelectorNode> ParseSelectorNodes(const string &selector) {
 	vector<SelectorNode> nodes;
 	ASTResult result;
 	try {
