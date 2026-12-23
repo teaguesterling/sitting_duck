@@ -517,14 +517,19 @@ img#logo
 import_statement ~ class_definition
 integer
 jsx_element
+li:Nth(0)
 li:Nth(2x)
 li:Nth(3n-1)
+li:nth-child(0)
 li:nth-child(2n+1)
 li:nth-child(2x)
 li:nth-child(3n-1)
 li:nth-child(foo)
+li:nth-in-doc(-1)
 li:nth-of-type(2x)
 li:nth-of-type(3n-1)
+li:nth-seen(0)
+li:nth-seen(1)
 main > section#shop
 method_declaration
 method_declaration ~ method_declaration
