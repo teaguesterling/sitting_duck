@@ -115,7 +115,8 @@ void RegisterASTSourceBytesFunction(ExtensionLoader &loader) {
 	    "Read a file's pristine bytes as a BLOB, one row at a time. NULL when the path does not exist (including "
 	    "the '<inline>' pseudo-path of parse_ast()). This is the per-row substrate byte-exact unparse needs, which "
 	    "read_blob() cannot provide because table functions take only constant arguments. With max_bytes, a larger "
-	    "file is an error that names the file, its size and the limit; 0 or a negative max_bytes means no limit.",
+	    "file is an error that names the file, its size and the limit; 0 or a negative max_bytes means no limit. "
+	    "Without max_bytes there is no size limit: the whole file is read into memory.",
 	    {{"path"}, {"path", "max_bytes"}},
 	    {"SELECT ast_source_bytes('src/main.py')",
 	     "SELECT fp, ast_source_bytes(fp) AS cblob FROM (SELECT DISTINCT file_path AS fp FROM nodes)",
