@@ -1,0 +1,655 @@
+# name: test/sql/ast_select_from_bind.test
+# group: [sql]
+
+# #160 phase 1b: ast_select_from is a bind_replace table function. It runs the selector
+# checks 1-14 in C++ at bind time, then a generated macro (ast_select_from_unguarded).
+#
+# Contract pinned here:
+#   - Every check raises the text of the legacy macro, byte for byte. The expected text
+#     below was collected from the macro on the build before this change (82ba989).
+#   - A bad selector raises at bind time: EXPLAIN and PREPARE raise too. The legacy macro
+#     raised only on execution.
+#   - The source and the selector are constants.
+#   - A table, a CTE, a nested CTE, ast_select and ast_replace -> ast_patch all resolve.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+statement ok
+CREATE TABLE t AS SELECT * FROM read_ast('test/data/python/sample_app.py');
+
+# =============================================================================
+# Checks 1-14: one selector per check, through the new function and the legacy macro
+# =============================================================================
+
+# check 1: .fn[  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn[');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "[". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: .fn[  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn[');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "[". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: .a::  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.a::');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "::". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: .a::  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.a::');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "::". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: [a="  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '[a="');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "a". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: [a="  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '[a="');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "a". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: ,,,  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', ',,,');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near ",". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: ,,,  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', ',,,');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near ",". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: > > >  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '> > >');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near ">". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: > > >  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '> > >');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near ">". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: ::::  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '::::');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "::". Check brackets, quotes, and pseudo-class syntax.
+
+# check 1: ::::  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '::::');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near "::". Check brackets, quotes, and pseudo-class syntax.
+
+# check 2: .fn:scope  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:scope');
+----
+Invalid Input Error: ast_select: :scope is not a pseudo-class -- it was ambiguous between three different operations. Use ::scope (pseudo-element) to MAP each match to its enclosing scope; :is-scope or :is-scope(X) to FILTER to nodes that ARE a scope (:is-scope(function), :is-scope(.fn#foo)); or :in-scope(X) to FILTER by the scope a node is IN (.fn:in-scope(.class#Animal)).
+
+# check 2: .fn:scope  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:scope');
+----
+Invalid Input Error: ast_select: :scope is not a pseudo-class -- it was ambiguous between three different operations. Use ::scope (pseudo-element) to MAP each match to its enclosing scope; :is-scope or :is-scope(X) to FILTER to nodes that ARE a scope (:is-scope(function), :is-scope(.fn#foo)); or :in-scope(X) to FILTER by the scope a node is IN (.fn:in-scope(.class#Animal)).
+
+# check 3: .fn:bogus  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:bogus');
+----
+Invalid Input Error: ast_select: unknown pseudo-class ":bogus". For dynamic custom predicates: INSTALL func_apply FROM community; then PRAGMA sitting_duck_enable_dynamic_predicates; Then define: CREATE MACRO ast_selector_predicate_bogus(node, arg) AS (...). Or override ast_dispatch_predicate directly (see docs).
+
+# check 3: .fn:bogus  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:bogus');
+----
+Invalid Input Error: ast_select: unknown pseudo-class ":bogus". For dynamic custom predicates: INSTALL func_apply FROM community; then PRAGMA sitting_duck_enable_dynamic_predicates; Then define: CREATE MACRO ast_selector_predicate_bogus(node, arg) AS (...). Or override ast_dispatch_predicate directly (see docs).
+
+# check 3: .fn:match("a"):contains("b")  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:match("a"):contains("b")');
+----
+Invalid Input Error: ast_select: only one :match or :contains pattern per selector. To combine multiple patterns, chain ast_select calls via CTE.
+
+# check 3: .fn:match("a"):contains("b")  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:match("a"):contains("b")');
+----
+Invalid Input Error: ast_select: only one :match or :contains pattern per selector. To combine multiple patterns, chain ast_select calls via CTE.
+
+# check 4: .fn::bogus  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn::bogus');
+----
+Invalid Input Error: ast_select: unknown pseudo-element "::bogus". Supported: ::parent, ::parent-definition, ::scope, ::next-sibling, ::prev-sibling, ::callers, ::callees, ::call-sites.
+
+# check 4: .fn::bogus  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn::bogus');
+----
+Invalid Input Error: ast_select: unknown pseudo-element "::bogus". Supported: ::parent, ::parent-definition, ::scope, ::next-sibling, ::prev-sibling, ::callers, ::callees, ::call-sites.
+
+# check 5: .fn[bogus=1]  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn[bogus=1]');
+----
+Invalid Input Error: ast_select: unknown attribute "[bogus...]". Supported attributes: name, type, language, semantic, modifier, annotation, qualified, signature, params, peek, receiver, file, line.
+
+# check 5: .fn[bogus=1]  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn[bogus=1]');
+----
+Invalid Input Error: ast_select: unknown attribute "[bogus...]". Supported attributes: name, type, language, semantic, modifier, annotation, qualified, signature, params, peek, receiver, file, line.
+
+# check 5: .fn[language^=py]  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn[language^=py]');
+----
+Invalid Input Error: ast_select: attribute "language" only supports exact match (=), not "^=". For prefix/suffix/substring matching on node types use the type attribute operators — [type^=call], [type$=_statement], [type*=expr] (a bare type selector like `call` is now an EXACT match), or filter the result rows in SQL.
+
+# check 5: .fn[language^=py]  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn[language^=py]');
+----
+Invalid Input Error: ast_select: attribute "language" only supports exact match (=), not "^=". For prefix/suffix/substring matching on node types use the type attribute operators — [type^=call], [type$=_statement], [type*=expr] (a bare type selector like `call` is now an EXACT match), or filter the result rows in SQL.
+
+# check 5: .fn[modifier^=x]  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn[modifier^=x]');
+----
+Invalid Input Error: ast_select: attribute "modifier" supports = and *= (both meaning "has this modifier" — modifiers is a list), not ^= or $=.
+
+# check 5: .fn[modifier^=x]  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn[modifier^=x]');
+----
+Invalid Input Error: ast_select: attribute "modifier" supports = and *= (both meaning "has this modifier" — modifiers is a list), not ^= or $=.
+
+# check 6: .frobnicate  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.frobnicate');
+----
+Invalid Input Error: ast_select: unknown semantic class ".frobnicate". Full list: SELECT selector, resolves_to FROM ast_semantic_aliases().
+
+# check 6: .frobnicate  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.frobnicate');
+----
+Invalid Input Error: ast_select: unknown semantic class ".frobnicate". Full list: SELECT selector, resolves_to FROM ast_semantic_aliases().
+
+# check 6: .annotation  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.annotation');
+----
+Invalid Input Error: ast_select: unknown semantic class ".annotation". There is an ATTRIBUTE filter of that name -- did you mean [annotation*="..."]? A semantic class selects by node kind; an attribute filters by value.
+
+# check 6: .annotation  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.annotation');
+----
+Invalid Input Error: ast_select: unknown semantic class ".annotation". There is an ATTRIBUTE filter of that name -- did you mean [annotation*="..."]? A semantic class selects by node kind; an attribute filters by value.
+
+# check 6: .funx  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.funx');
+----
+Invalid Input Error: ast_select: unknown semantic class ".funx". Did you mean: .func, .function? Full list: SELECT selector, resolves_to FROM ast_semantic_aliases().
+
+# check 6: .funx  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.funx');
+----
+Invalid Input Error: ast_select: unknown semantic class ".funx". Did you mean: .func, .function? Full list: SELECT selector, resolves_to FROM ast_semantic_aliases().
+
+# check 7: .class .fn .call  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.class .fn .call');
+----
+Invalid Input Error: ast_select: combinator chains of more than two steps (e.g. "A B C" or "A > B > C") are not supported yet and would match nothing (issue #127). Split the chain across ast_select calls, or express the inner step with :has().
+
+# check 7: .class .fn .call  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.class .fn .call');
+----
+Invalid Input Error: ast_select: combinator chains of more than two steps (e.g. "A B C" or "A > B > C") are not supported yet and would match nothing (issue #127). Split the chain across ast_select calls, or express the inner step with :has().
+
+# check 7: .fn:async .call  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:async .call');
+----
+Invalid Input Error: ast_select: attribute and pseudo-class filters are only supported on the last step of a combinator ("A B[name=x]", "A B:has(C)"), not on an earlier step ("A[name=x] B") (issue #127).
+
+# check 7: .fn:async .call  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:async .call');
+----
+Invalid Input Error: ast_select: attribute and pseudo-class filters are only supported on the last step of a combinator ("A B[name=x]", "A B:has(C)"), not on an earlier step ("A[name=x] B") (issue #127).
+
+# check 7: .fn[name=x] .call  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn[name=x] .call');
+----
+Invalid Input Error: ast_select: attribute and pseudo-class filters are only supported on the last step of a combinator ("A B[name=x]", "A B:has(C)"), not on an earlier step ("A[name=x] B") (issue #127).
+
+# check 7: .fn[name=x] .call  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn[name=x] .call');
+----
+Invalid Input Error: ast_select: attribute and pseudo-class filters are only supported on the last step of a combinator ("A B[name=x]", "A B:has(C)"), not on an earlier step ("A[name=x] B") (issue #127).
+
+# check 7: :first-child > .call  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', ':first-child > .call');
+----
+Invalid Input Error: ast_select: attribute and pseudo-class filters are only supported on the last step of a combinator ("A B[name=x]", "A B:has(C)"), not on an earlier step ("A[name=x] B") (issue #127).
+
+# check 7: :first-child > .call  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', ':first-child > .call');
+----
+Invalid Input Error: ast_select: attribute and pseudo-class filters are only supported on the last step of a combinator ("A B[name=x]", "A B:has(C)"), not on an earlier step ("A[name=x] B") (issue #127).
+
+# check 8: .fn, .call:async  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn, .call:async');
+----
+Invalid Input Error: ast_select: a selector list ("A, B") may only hold type, .class and #id items, and ".call:async" is not one (issue #330). Run that item in its own ast_select call and combine the results with UNION.
+
+# check 8: .fn, .call:async  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn, .call:async');
+----
+Invalid Input Error: ast_select: a selector list ("A, B") may only hold type, .class and #id items, and ".call:async" is not one (issue #330). Run that item in its own ast_select call and combine the results with UNION.
+
+# check 9: .fn:not([name=x])  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:not([name=x])');
+----
+Invalid Input Error: ast_select: "[name=x]" inside :not(...) is not supported (only a type, #name, .class, a pseudo-class or :has() are honored there; issue #330). Filter it in SQL over the result, or chain ast_select calls.
+
+# check 9: .fn:not([name=x])  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:not([name=x])');
+----
+Invalid Input Error: ast_select: "[name=x]" inside :not(...) is not supported (only a type, #name, .class, a pseudo-class or :has() are honored there; issue #330). Filter it in SQL over the result, or chain ast_select calls.
+
+# check 10: .fn:has([name=x])  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:has([name=x])');
+----
+Invalid Input Error: ast_select: attribute filters inside :has(...) are not supported (only a type, #name, and .class are honored there). Filter the attribute in SQL over the result, or chain ast_select calls.
+
+# check 10: .fn:has([name=x])  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:has([name=x])');
+----
+Invalid Input Error: ast_select: attribute filters inside :has(...) are not supported (only a type, #name, and .class are honored there). Filter the attribute in SQL over the result, or chain ast_select calls.
+
+# check 10: .fn:has(:async)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:has(:async)');
+----
+Invalid Input Error: ast_select: pseudo-classes inside :has(...) are not supported (only a type, #name, and .class are honored there). Chain ast_select calls to compose conditions.
+
+# check 10: .fn:has(:async)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:has(:async)');
+----
+Invalid Input Error: ast_select: pseudo-classes inside :has(...) are not supported (only a type, #name, and .class are honored there). Chain ast_select calls to compose conditions.
+
+# check 10: .fn:has(.a > .b)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:has(.a > .b)');
+----
+Invalid Input Error: ast_select: unknown semantic class ".a". Did you mean: .access, .arith, .array, .attr? Full list: SELECT selector, resolves_to FROM ast_semantic_aliases().
+
+# check 10: .fn:has(.a > .b)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:has(.a > .b)');
+----
+Invalid Input Error: ast_select: unknown semantic class ".a". Did you mean: .access, .arith, .array, .attr? Full list: SELECT selector, resolves_to FROM ast_semantic_aliases().
+
+# check 11: .fn:async(x)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:async(x)');
+----
+Invalid Input Error: ast_select: :async takes no argument. It is a boolean predicate -- write it with no parentheses.
+
+# check 11: .fn:async(x)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:async(x)');
+----
+Invalid Input Error: ast_select: :async takes no argument. It is a boolean predicate -- write it with no parentheses.
+
+# check 11: .fn:typed(None)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:typed(None)');
+----
+Invalid Input Error: ast_select: :typed takes no argument. It tests only WHETHER a type annotation is present. To filter on the type itself use the attribute form, e.g. [signature="None"] or [signature*="int"].
+
+# check 11: .fn:typed(None)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:typed(None)');
+----
+Invalid Input Error: ast_select: :typed takes no argument. It tests only WHETHER a type annotation is present. To filter on the type itself use the attribute form, e.g. [signature="None"] or [signature*="int"].
+
+# check 11: .fn:decorated(by="p")  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:decorated(by="p")');
+----
+Invalid Input Error: ast_select: :decorated takes no argument. It tests only WHETHER a decorator is present. To filter on which decorator, use the attribute form, e.g. [annotation*="property"].
+
+# check 11: .fn:decorated(by="p")  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:decorated(by="p")');
+----
+Invalid Input Error: ast_select: :decorated takes no argument. It tests only WHETHER a decorator is present. To filter on which decorator, use the attribute form, e.g. [annotation*="property"].
+
+# check 12: .fn:calls(#x)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:calls(#x)');
+----
+Invalid Input Error: ast_select: :calls() takes a function NAME, for example :calls(execute). The argument given is not a name. It would be ignored, and the filter would then match every node with any call. Selector arguments (#name, .class, .class#name) are not supported here. To match regardless of name, write the pseudo-class bare, with no parentheses.
+
+# check 12: .fn:calls(#x)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:calls(#x)');
+----
+Invalid Input Error: ast_select: :calls() takes a function NAME, for example :calls(execute). The argument given is not a name. It would be ignored, and the filter would then match every node with any call. Selector arguments (#name, .class, .class#name) are not supported here. To match regardless of name, write the pseudo-class bare, with no parentheses.
+
+# check 13: .fn:is-scope(function#a#b)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:is-scope(function#a#b)');
+----
+Invalid Input Error: ast_select: :is-scope(function#a#b) — malformed #name filter. Write one name after a single #, e.g. :is-scope(function#foo), :is-scope(.fn#foo) or :is-scope(function_definition#foo).
+
+# check 13: .fn:is-scope(function#a#b)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:is-scope(function#a#b)');
+----
+Invalid Input Error: ast_select: :is-scope(function#a#b) — malformed #name filter. Write one name after a single #, e.g. :is-scope(function#foo), :is-scope(.fn#foo) or :is-scope(function_definition#foo).
+
+# check 13: .fn:in-scope  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:in-scope');
+----
+Invalid Input Error: ast_select: :in-scope requires an argument — a scope kind (:in-scope(function)), a named scope (:in-scope(.fn#foo)), or a node type (:in-scope(function_definition)). Use bare :is-scope to select scope boundaries themselves.
+
+# check 13: .fn:in-scope  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:in-scope');
+----
+Invalid Input Error: ast_select: :in-scope requires an argument — a scope kind (:in-scope(function)), a named scope (:in-scope(.fn#foo)), or a node type (:in-scope(function_definition)). Use bare :is-scope to select scope boundaries themselves.
+
+# check 13: .fn:in-scope(.call)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:in-scope(.call)');
+----
+Invalid Input Error: ast_select: :in-scope(.call) is not supported. The semantic-class form of :scope / :in-scope currently accepts only function, class, or module (e.g. :scope(.fn), :in-scope(.class#Foo), :scope(.mod)). Arbitrary semantic scopes and full selectors are deferred to issue #145.
+
+# check 13: .fn:in-scope(.call)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:in-scope(.call)');
+----
+Invalid Input Error: ast_select: :in-scope(.call) is not supported. The semantic-class form of :scope / :in-scope currently accepts only function, class, or module (e.g. :scope(.fn), :in-scope(.class#Foo), :scope(.mod)). Arbitrary semantic scopes and full selectors are deferred to issue #145.
+
+# check 14: .fn:nth-child(foo)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-child(foo)');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near ":". Check brackets, quotes, and pseudo-class syntax.
+
+# check 14: .fn:nth-child(foo)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-child(foo)');
+----
+Invalid Input Error: ast_select: malformed selector — the parse does not cover the whole selector text (unclosed bracket, stray token, or unknown construct) near ":". Check brackets, quotes, and pseudo-class syntax.
+
+# check 14: .fn:nth-seen(0)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-seen(0)');
+----
+Invalid Input Error: ast_select: :nth-seen(0) counts from 1. Write a position of 1 or more.
+
+# check 14: .fn:nth-seen(0)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-seen(0)');
+----
+Invalid Input Error: ast_select: :nth-seen(0) counts from 1. Write a position of 1 or more.
+
+# check 14: .fn:nth-child(99999999999999999999)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-child(99999999999999999999)');
+----
+Conversion Error: Could not convert string '99999999999999999999' to INT32 when casting from source column nth_norm
+
+# check 14: .fn:nth-child(99999999999999999999)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-child(99999999999999999999)');
+----
+Conversion Error: Could not convert string '99999999999999999999' to INT32 when casting from source column nth_norm
+
+# check 14: .fn:nth-child(99999999999n)  (ast_select_from)
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-child(99999999999n)');
+----
+Conversion Error: Could not convert string '99999999999' to INT32
+
+# check 14: .fn:nth-child(99999999999n)  (ast_select_from_legacy)
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-child(99999999999n)');
+----
+Conversion Error: Could not convert string '99999999999' to INT32
+
+# =============================================================================
+# Inputs that the 1a model leaves undefined (046): each raises at bind time
+# =============================================================================
+
+# NULL: the legacy macro returned 0 rows, silently. The function raises.
+query I
+SELECT count(*) FROM ast_select_from_legacy('t', NULL::VARCHAR);
+----
+0
+
+statement error
+SELECT count(*) FROM ast_select_from('t', NULL::VARCHAR);
+----
+ast_select: the source and the selector must not be NULL.
+
+statement error
+SELECT count(*) FROM ast_select_from(NULL::VARCHAR, '.fn');
+----
+ast_select: the source and the selector must not be NULL.
+
+# An :nth-*() integer or coefficient that overflows INTEGER: the macro raised a CAST
+# error at execution; the function raises the same text at bind time.
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-child(99999999999999999999)');
+----
+Conversion Error: Could not convert string '99999999999999999999' to INT32 when casting from source column nth_norm
+
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-child(99999999999999999999)');
+----
+Conversion Error: Could not convert string '99999999999999999999' to INT32 when casting from source column nth_norm
+
+statement error
+SELECT count(*) FROM ast_select_from('t', '.fn:nth-child(99999999999n)');
+----
+Conversion Error: Could not convert string '99999999999' to INT32
+
+# The offset of An+B is TRY_CAST: it does not raise, in either.
+query I
+SELECT (SELECT count(*) FROM ast_select_from('t', '.fn:nth-child(2n+99999999999)'))
+     = (SELECT count(*) FROM ast_select_from_legacy('t', '.fn:nth-child(2n+99999999999)'));
+----
+true
+
+# `* > .call` passes check 7 in both.
+query I
+SELECT (SELECT count(*) FROM ast_select_from('t', '* > .call'))
+     = (SELECT count(*) FROM ast_select_from_legacy('t', '* > .call'));
+----
+true
+
+# =============================================================================
+# Bind time: EXPLAIN and PREPARE of a bad selector raise. The macro raised only on execution.
+# =============================================================================
+
+statement error
+EXPLAIN SELECT * FROM ast_select_from('t', '.fn[');
+----
+ast_select: malformed selector
+
+statement error
+PREPARE bad_new AS SELECT * FROM ast_select_from('t', '.fn[');
+----
+ast_select: malformed selector
+
+statement ok
+PREPARE bad_legacy AS SELECT * FROM ast_select_from_legacy('t', '.fn[');
+
+statement error
+EXECUTE bad_legacy;
+----
+ast_select: malformed selector
+
+# =============================================================================
+# Constant source and selector only
+# =============================================================================
+
+statement error
+SELECT count(*) FROM (SELECT '.fn' AS s) x, LATERAL ast_select_from('t', x.s);
+----
+does not support lateral join column parameters
+
+statement error
+SELECT count(*) FROM (SELECT 't' AS s) x, LATERAL ast_select_from(x.s, '.fn');
+----
+does not support lateral join column parameters
+
+# A prepared parameter is bound before the function runs: it works, and it is checked.
+statement ok
+PREPARE p_new AS SELECT count(*) FROM ast_select_from('t', $1);
+
+query I
+EXECUTE p_new('.fn');
+----
+20
+
+statement error
+EXECUTE p_new('.fn[');
+----
+ast_select: malformed selector
+
+# =============================================================================
+# Source shapes: the same rows as the legacy macro, EXCEPT both ways
+# =============================================================================
+
+# a table
+query I
+SELECT count(*) FROM (
+    (SELECT * FROM ast_select_from('t', '.fn:has(.call)') EXCEPT ALL SELECT * FROM ast_select_from_legacy('t', '.fn:has(.call)'))
+    UNION ALL
+    (SELECT * FROM ast_select_from_legacy('t', '.fn:has(.call)') EXCEPT ALL SELECT * FROM ast_select_from('t', '.fn:has(.call)')));
+----
+0
+
+query I
+SELECT count(*) FROM ast_select_from('t', '.fn:has(.call)') HAVING count(*) > 0;
+----
+17
+
+# a CTE, and a CTE over a CTE
+query I
+WITH s AS (SELECT * FROM t WHERE node_id < 600)
+SELECT count(*) FROM (
+    (SELECT * FROM ast_select_from('s', '.fn') EXCEPT ALL SELECT * FROM ast_select_from_legacy('s', '.fn'))
+    UNION ALL
+    (SELECT * FROM ast_select_from_legacy('s', '.fn') EXCEPT ALL SELECT * FROM ast_select_from('s', '.fn')));
+----
+0
+
+query I
+WITH s AS (SELECT * FROM t WHERE node_id < 600), s2 AS (SELECT * FROM s WHERE node_id > 10)
+SELECT (SELECT count(*) FROM ast_select_from('s2', '.fn')) = (SELECT count(*) FROM ast_select_from_legacy('s2', '.fn'))
+   AND (SELECT count(*) FROM ast_select_from('s2', '.fn')) > 0;
+----
+true
+
+# ast_select (source __ast_src)
+query I
+SELECT (SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn:has(.call)'))
+     = (SELECT count(*) FROM ast_select_from_legacy('t', '.fn:has(.call)'));
+----
+true
+
+# ast_replace into ast_patch (source __ast_replace_src)
+query I
+SELECT len(list_filter(parse_ast_list(patched_source, 'python'),
+                       lambda x: x.type = 'integer' AND x.peek != '9'))
+FROM ast_replace('test/data/python/macros/patch_demo.py', 'integer', '9');
+----
+0
+
+statement error
+SELECT count(*) FROM ast_replace('test/data/python/macros/patch_demo.py', 'integer[', '9');
+----
+ast_select: malformed selector
+
+# =============================================================================
+# Checks 15-16 read the source, so they stay in SQL, behind the same function (#89)
+# =============================================================================
+
+statement ok
+CREATE TABLE t_nopeek AS SELECT * REPLACE (NULL::VARCHAR AS peek) FROM t;
+
+statement error
+SELECT count(*) FROM ast_select_from('t_nopeek', '.fn[peek*=x]');
+----
+the selector filters on [peek...] but the source has no peek text
+
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t_nopeek', '.fn[peek*=x]');
+----
+the selector filters on [peek...] but the source has no peek text
+
+# Check 16: calls exist but none carries a callee name
+statement ok
+CREATE TABLE t_unnamed AS SELECT * REPLACE (NULL AS name) FROM t;
+
+statement error
+SELECT count(*) FROM ast_select_from('t_unnamed', '.call#foo');
+----
+no call node in this source carries a callee name
+
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t_unnamed', '.call#foo');
+----
+no call node in this source carries a callee name
+
+# =============================================================================
+# The table function is documented
+# =============================================================================
+
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name = 'ast_select_from' AND function_type = 'table'
+  AND description IS NOT NULL AND description <> '';
+----
+1

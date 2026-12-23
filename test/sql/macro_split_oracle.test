@@ -83,6 +83,10 @@
 # +2 table macros, outside the split: the debug macros ast_selector_model and
 # ast_selector_model_cpp (selector_model.sql, tracker 046 phase 1a).
 # 64 -> 66 table macros, 112 -> 114 rows; the scalar count stays 48.
+#
+# #160 phase 1b: ast_select_from is a table function now (not a macro), and two table
+# macros replace it: ast_select_from_legacy and ast_select_from_unguarded (select_unguarded.sql).
+# 66 -> 67 table macros, 114 -> 115 rows; the scalar count stays 48.
 
 require sitting_duck
 
@@ -93,7 +97,7 @@ SELECT
   count(*)
 FROM duckdb_functions() WHERE database_name = 'memory';
 ----
-48	66	114
+48	67	115
 
 # The three #359 scalar macros, named for the same reason as the ones below.
 query II
