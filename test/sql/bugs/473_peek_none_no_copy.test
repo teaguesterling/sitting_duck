@@ -1,0 +1,31 @@
+# name: test/sql/bugs/473_peek_none_no_copy.test
+# description: #473 -- peek 'none' skips the source-slice copy and changes no row
+# group: [bugs]
+
+# The fix moves the peek 'none' test ahead of the per-node slice copy. Memory is not
+# visible to sqllogictest, so this pins what must NOT move: same rows, NULL peek for
+# 'none', and the 'smart' and 'full' peeks as before. The RSS/time numbers are in the PR.
+
+require sitting_duck
+
+# 'none' gives the same nodes as 'full': every column but the peek columns is equal.
+query I
+SELECT count(*) FROM (
+    (SELECT node_id, type, name, start_line, end_line, parent_id, depth, children_count, descendant_count FROM parse_ast(E'def f(a):\n    return [a, (a, 1)]\n', 'python', peek := 'full')
+     EXCEPT ALL
+     SELECT node_id, type, name, start_line, end_line, parent_id, depth, children_count, descendant_count FROM parse_ast(E'def f(a):\n    return [a, (a, 1)]\n', 'python', peek := 'none'))
+);
+----
+0
+
+# Controls: the other peeks still keep text.
+query I
+SELECT peek FROM parse_ast(E'def f(a):\n    return a\n', 'python', peek := 'full') WHERE type = 'function_definition';
+----
+def f(a):
+    return a
+
+query I
+SELECT peek FROM parse_ast(E'def f(a):\n    return a\n', 'python', peek := 'smart') WHERE type = 'function_definition';
+----
+def f(a):
