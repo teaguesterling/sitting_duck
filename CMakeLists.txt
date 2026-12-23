@@ -325,6 +325,8 @@ set(EXTENSION_SOURCES
     core/ast_sql_macros.cpp
     core/parse_ast_function.cpp
     core/parse_ast_list_function.cpp
+    core/selector_model.cpp
+    core/ast_selector_model_function.cpp
     core/unified_ast_backend.cpp
     core/ast_parsing_task.cpp
     core/ast_type.cpp
