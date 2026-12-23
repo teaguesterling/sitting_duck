@@ -1,8 +1,6 @@
 # 046 — C++ selector engine for `ast_select_from`
 
 **Status:** In progress. This file is the single spec. Issue: #160.
-**Decision record:** `chief-of-staff/docs/divisions/duckdb-extensions/sitting-duck/designs/160-cpp-select-design.md`
-(the reasons each route was chosen or dropped are there, not here).
 **Related:** #89 (silent empties), #117 (attributes from source columns),
 duckdb/duckdb#26036 (planning cost grows super-linearly with statement size),
 043 (diagnosis), bugs/040.
@@ -139,7 +137,7 @@ descendant combinator, attributes and the row-local pseudo-classes come first.
 | Phase | Content | User sees |
 |---|---|---|
 | 0 | Spike. Done. | Nothing. |
-| 1a | The spec, the C++ parser, `SelectorModel`, `ast_selector_model`, `ast_selector_model_cpp`, and the model parity test. | Nothing. |
+| 1a | The spec, the C++ parser, `SelectorModel`, `ast_selector_model`, `ast_selector_model_cpp`, and the model parity test. The model is defined only for selectors that pass validations 1-14: it is undefined for selectors that fail them, and 1b must reject each of these at bind time: `.fn[`, `.a::`, `[a="`, `,,,`, `> > >`, `::::`, and `.fn:nth-child(99999999999999999999)`. | Nothing. |
 | 1b | Validations 1-14 in C++. The generated unguarded macro. `ast_select_from` switched to `bind_replace`. | About 0.4 s less on every selector (I). Bind-time errors. |
 | 2 | Specialisation for the selector shapes duckeye sends: type, `.class`, `#id`, attributes, lists, `:has`, `:not`, descendant and `>` combinators, row-local pseudo-classes. Other selectors fall back to the unguarded macro. | duckeye `-Q` near the floor. |
 | 3 | `~` and `+` combinators, the pseudo-class hit-set group, `:nth-*`. | |
