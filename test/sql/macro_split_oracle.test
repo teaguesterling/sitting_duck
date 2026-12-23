@@ -79,6 +79,10 @@
 #
 # +1 table macro, outside the split: ast_callers_of (scope_resolution.sql).
 # 63 -> 64 table macros, 111 -> 112 rows; the scalar count stays 48.
+#
+# +2 table macros, outside the split: the debug macros ast_selector_model and
+# ast_selector_model_cpp (selector_model.sql, tracker 046 phase 1a).
+# 64 -> 66 table macros, 112 -> 114 rows; the scalar count stays 48.
 
 require sitting_duck
 
@@ -89,7 +93,7 @@ SELECT
   count(*)
 FROM duckdb_functions() WHERE database_name = 'memory';
 ----
-48	64	112
+48	66	114
 
 # The three #359 scalar macros, named for the same reason as the ones below.
 query II

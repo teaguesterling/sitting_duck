@@ -1,0 +1,55 @@
+# name: test/sql/ast_selector_model_parity.test
+# group: [sql]
+
+# Model parity (tracker 046, phase 1a): the C++ selector parser must build the
+# same relations as the css_selectors.sql macro, for every selector literal that
+# the test suite passes to ast_select, ast_select_from, ast_replace or
+# ast_select_lint. test/data/selector_corpus.csv comes from
+# scripts/collect_test_selectors.py. Run that script again to refresh it.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+statement ok
+CREATE TABLE corpus AS
+SELECT selector FROM read_csv('test/data/selector_corpus.csv', header = true, columns = {'selector': 'VARCHAR'});
+
+query I
+SELECT count(*) FROM corpus;
+----
+565
+
+statement ok
+CREATE TABLE model_macro AS
+SELECT c.selector, m.relation, m.row_text
+FROM corpus c, LATERAL ast_selector_model(c.selector) m;
+
+statement ok
+CREATE TABLE model_cpp AS
+SELECT c.selector, m.relation, m.row_text
+FROM corpus c, LATERAL ast_selector_model_cpp(c.selector) m;
+
+# Both sides name the same relations.
+query I
+SELECT count(DISTINCT relation) FROM model_macro;
+----
+65
+
+query I
+SELECT count(DISTINCT relation) FROM model_cpp;
+----
+65
+
+# A difference lists the relation by name. Expected: no rows.
+query III
+SELECT relation, count(DISTINCT selector) AS selectors_differ, count(*) AS rows_differ
+FROM (
+    (SELECT * FROM model_macro EXCEPT ALL SELECT * FROM model_cpp)
+    UNION ALL
+    (SELECT * FROM model_cpp EXCEPT ALL SELECT * FROM model_macro)
+)
+GROUP BY relation
+ORDER BY relation;
+----
