@@ -182,6 +182,12 @@ string DartAdapter::ExtractNodeName(TSNode node, const string &content) const {
 			if (strcmp(callee_type, "identifier") == 0) {
 				return ExtractNodeText(callee, content);
 			}
+			// `super.g()`: the member selector is the call's own sibling, with no
+			// wrapping `selector` (#440).
+			if (strcmp(callee_type, "unconditional_assignable_selector") == 0 ||
+			    strcmp(callee_type, "conditional_assignable_selector") == 0) {
+				return FindChildByType(callee, content, "identifier");
+			}
 			if (strcmp(callee_type, "selector") == 0 && !HasDirectChildOfType(callee, "argument_part")) {
 				for (const char *member : {"unconditional_assignable_selector", "conditional_assignable_selector"}) {
 					TSNode member_node = FindChildByTypeNode(callee, member);
