@@ -13,4 +13,4 @@ SELECT list_transform(parameters, lambda p: p.name || ' : ' || p.type)::VARCHAR
 FROM parse_ast(E'class K {\n  void F(ref readonly int x, ref int y, in int z) {}\n}\n', 'csharp', context := 'native')
 WHERE type = 'method_declaration';
 ----
-[x : ref readonly int, y : ref int, z : in int]
+['x : ref readonly int', 'y : ref int', 'z : in int']
