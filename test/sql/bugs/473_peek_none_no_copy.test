@@ -20,10 +20,9 @@ SELECT count(*) FROM (
 
 # Controls: the other peeks still keep text.
 query I
-SELECT peek FROM parse_ast(E'def f(a):\n    return a\n', 'python', peek := 'full') WHERE type = 'function_definition';
+SELECT replace(peek, chr(10), '|') FROM parse_ast(E'def f(a):\n    return a\n', 'python', peek := 'full') WHERE type = 'function_definition';
 ----
-def f(a):
-    return a
+def f(a):|    return a
 
 query I
 SELECT peek FROM parse_ast(E'def f(a):\n    return a\n', 'python', peek := 'smart') WHERE type = 'function_definition';
