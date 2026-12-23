@@ -1,0 +1,142 @@
+# name: test/sql/ast_selector_model_parity.test
+# group: [sql]
+
+# Model parity (tracker 046, phase 1a): the C++ selector parser must build the
+# same relations as the css_selectors.sql macro, for every selector literal that
+# the test suite passes to ast_select, ast_select_from, ast_replace or
+# ast_select_lint. test/data/selector_corpus.csv comes from
+# scripts/collect_test_selectors.py. Run that script again to refresh it.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+statement ok
+CREATE TABLE corpus AS
+SELECT selector FROM read_csv('test/data/selector_corpus.csv', header = true, columns = {'selector': 'VARCHAR'});
+
+query I
+SELECT count(*) FROM corpus;
+----
+570
+
+statement ok
+CREATE TABLE model_macro AS
+SELECT c.selector, m.relation, m.row_text
+FROM corpus c, LATERAL ast_selector_model(c.selector) m;
+
+statement ok
+CREATE TABLE model_cpp AS
+SELECT c.selector, m.relation, m.row_text
+FROM corpus c, LATERAL ast_selector_model_cpp(c.selector) m;
+
+# Both sides name the same relations.
+query I
+SELECT count(DISTINCT relation) FROM model_macro;
+----
+65
+
+query I
+SELECT count(DISTINCT relation) FROM model_cpp;
+----
+65
+
+# A difference lists the relation by name. Expected: no rows.
+query III
+SELECT relation, count(DISTINCT selector) AS selectors_differ, count(*) AS rows_differ
+FROM (
+    (SELECT * FROM model_macro EXCEPT ALL SELECT * FROM model_cpp)
+    UNION ALL
+    (SELECT * FROM model_cpp EXCEPT ALL SELECT * FROM model_macro)
+)
+GROUP BY relation
+ORDER BY relation;
+----
+
+# Total rows per side, so that a parse that breaks the same way on both sides
+# still fails here.
+query II
+SELECT (SELECT count(*) FROM model_macro), (SELECT count(*) FROM model_cpp);
+----
+27013	27013
+
+# Rows per relation, macro then C++. The two counts must be equal.
+query III
+SELECT relation,
+       (SELECT count(*) FROM model_macro m WHERE m.relation = r.relation),
+       (SELECT count(*) FROM model_cpp c WHERE c.relation = r.relation)
+FROM (SELECT DISTINCT relation FROM model_macro) r
+ORDER BY relation;
+----
+attr_conditions	92	92
+combinator_classes	46	46
+combinator_ids	20	20
+combinator_left	81	81
+combinator_parts	570	570
+combinator_right	81	81
+combinator_steps	162	162
+combinator_tags	123	123
+has_conditions	63	63
+list_filters	39	39
+list_items	39	39
+not_has_conditions	21	21
+not_simple_conditions	10	10
+pseudo_classes	226	226
+pseudo_classes_raw	226	226
+pseudo_element	570	570
+root_type	570	570
+sel	6746	6746
+sel_arg_blocks	286	286
+sel_arg_item_filters	302	302
+sel_attr_first_int	58	58
+sel_attr_first_name	97	97
+sel_attr_first_plain	102	102
+sel_attr_first_str	29	29
+sel_attr_op_caret	19	19
+sel_attr_op_dollar	8	8
+sel_attr_op_starswith	13	13
+sel_attr_outside_args	92	92
+sel_attribute_names	97	97
+sel_attribute_selectors	97	97
+sel_class_names	756	756
+sel_class_selectors	400	400
+sel_has_arg_blocks	79	79
+sel_id_names	144	144
+sel_integer_values	58	58
+sel_nodes_flat	6746	6746
+sel_not_arg_blocks	46	46
+sel_not_to_has	20	20
+sel_pcs_first_class_name	61	61
+sel_pcs_first_id_name	48	48
+sel_pcs_first_plain_value	43	43
+sel_pcs_first_string	10	10
+sel_pcs_first_tag_or_int	163	163
+sel_pcs_outside_any_args	318	318
+sel_pcs_outside_not_args	319	319
+sel_pcs_to_args	286	286
+sel_pe_tag_names_ranked	30	30
+sel_plain_values	102	102
+sel_pseudo_class_unwrap	27	27
+sel_pseudo_classes	352	352
+sel_pseudo_element_unwrap	48	48
+sel_pseudo_elements	28	28
+sel_root	570	570
+sel_root_raw	570	570
+sel_root_resolved	570	570
+sel_step_candidates	1476	1476
+sel_string_values	29	29
+sel_tag_names	386	386
+sel_uncovered	50	50
+simple_class	570	570
+simple_class_candidates	339	339
+simple_id	570	570
+simple_id_candidates	88	88
+simple_type	570	570
+simple_type_candidates	256	256
+
+# A NULL selector is outside the model: the C++ side returns no rows.
+query I
+SELECT count(*) FROM ast_selector_model_cpp(NULL);
+----
+0

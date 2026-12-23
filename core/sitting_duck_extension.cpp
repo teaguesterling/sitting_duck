@@ -12,6 +12,7 @@
 // #include "short_names_function.hpp" // Removed
 #include "parse_ast_function.hpp"
 #include "parse_ast_list_function.hpp"
+#include "ast_selector_model_function.hpp"
 #include "semantic_type_functions.hpp"
 #include "semantic_type_logical_type.hpp"
 
@@ -78,6 +79,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 
 	// Register parse_ast_list scalar function
 	RegisterParseASTListFunction(loader);
+	RegisterASTSelectorModelFunction(loader);
 
 	// Register semantic type utility functions (must be before SQL macros that depend on them)
 	RegisterSemanticTypeFunctions(loader);

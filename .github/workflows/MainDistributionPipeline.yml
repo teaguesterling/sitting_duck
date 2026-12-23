@@ -330,6 +330,19 @@ jobs:
             echo '::error file=core/include/embedded_sql_macros.hpp::embedded_sql_macros.hpp is out of sync with core/sql_macros/*.sql. Run `python3 scripts/embed_sql_macros.py` and commit the regenerated header alongside the .sql change.'
             exit 1
           fi
+      - name: Selector model macro matches css_selectors.sql
+        run: |
+          if ! python3 scripts/gen_selector_model_macro.py --check; then
+            echo '::error file=core/sql_macros/selector_model.sql::selector_model.sql is out of sync with core/sql_macros/css_selectors.sql. Run `python3 scripts/gen_selector_model_macro.py` and `python3 scripts/embed_sql_macros.py`, then commit both.'
+            exit 1
+          fi
+      - name: Selector corpus matches the tests
+        run: |
+          python3 scripts/collect_test_selectors.py
+          if ! git diff --exit-code -- test/data/selector_corpus.csv; then
+            echo '::error file=test/data/selector_corpus.csv::selector_corpus.csv is out of date. Run `python3 scripts/collect_test_selectors.py` and commit the result.'
+            exit 1
+          fi
 
   # CREATE MACRO binds eagerly, so LOAD rejects a macro that calls an unknown
   # function -- except when the body's FROM is query_table(<parameter>), which

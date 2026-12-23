@@ -1,0 +1,571 @@
+selector
+#main
+* > function_definition
+.${alias}
+.COMPUTATION_CALL
+.DEFINITION_FUNCTION
+.FLOW_LOOP
+.FUNC
+.FUNCTION
+.NAME_IDENTIFIER
+.OPERATOR_LOGICAL
+.PARSER_DELIMITER
+.TYPE_REFERENCE
+.annotation
+.arith
+.call
+.call#N
+.call#Test
+.call#add
+.call#at_module_level:called-by
+.call#date
+.call#execute
+".call#execute[file$=""app.py""][line=6]"
+".call#execute[receiver=""self""]"
+.call#fseeko
+.call#get
+.call#helper
+.call#make_unique
+.call#nosuch
+.call#nosuchfunction
+.call#static_cast
+.call#transform
+.call#twice
+.call#zz_absent_callee
+.call#zz_absent_callee_xyz
+.call#zz_absent_ctor
+.call::parent
+".call::parent, .call::zzz, .call::call-sites"
+.call::scope
+.call::zzz
+.call:async
+.call:called-by
+.call:called-by(.fn#main)
+.call:called-by(direct_and_nested)
+.call:called-by(inner)
+.call:called-by(level1)
+.call:called-by(level3)
+.call:called-by(method_lambda)
+.call:called-by(outer)
+.call:called-by(uses_anon_lambda)
+.call:not(#foo)
+.call:not(:async)
+".call[file$=""util.py""]"
+".call[file*=""my_util""]"
+".call[file=""src/app.py""]"
+".call[file^=""lib/""]"
+.call[frobnicate=x]
+.call[line=2]
+.call[line=abc]
+.call[line^=4]
+.call[name^=fse]
+".call[peek$=""close()""]"
+.call[peek*=execute]
+".call[peek^=""db.connect""]"
+.call[receiver=other]
+.catch
+.class
+.class + .class
+.class .fn
+.class .func
+.class .func .call
+.class .func#__init__
+".class .func, .call"
+.class > block
+.class function_definition
+.class#DatabaseConnection .call#execute
+.class#Pair .variable
+.class#UserService .fn#__init__
+.class#UserService .fn#get_user
+.class#UserService .func:has(.call#execute):not(:has(.try))
+.class#Widget .func
+".class, .func"
+".class, .func::callers"
+".class, .func:not(.call)"
+.class:first-child
+.class:first-of-type
+.class:has(.function)
+.class:last-of-type
+.class:nth-of-type(2)
+.cmp
+.except
+.export
+.fn
+.fn .call[line=3]
+.fn >> .call
+.fn#__init__
+.fn#café
+.fn#café > zzz
+".fn#café, zzz"
+.fn#café:not(A + B)
+.fn#fetch_all .call#execute
+.fn#foo
+.fn#main extra junk
+.fn#main extra junk!!
+.fn#main[name=main]
+.fn:calls
+.fn:calls(#execute)
+.fn:calls()
+.fn:calls(.fn#execute)
+.fn:calls(both)
+.fn:calls(deep)
+.fn:calls(execute)
+.fn:calls(no_such_function)
+.fn:calls(shared)
+.fn:exported
+.fn:first-child:zzz:follows
+.fn:has(.fn)
+.fn:has([name=x])
+.fn:has(def)
+.fn:in-scope(.class#User)
+.fn:is-called
+.fn:is-referenced
+.fn:is-scope(function)
+.fn:nonsense(
+.fn:not(:has(.call))
+.fn:not(:has(.fn))
+.fn:not(:is-referenced)
+.fn:not(A + B)
+.fn:not([name=x]):zzz
+.fn:nth-child(n+)
+.fn:scope
+.fn:typed(x)
+.fn:typed(x) extra junk!!
+.fn:typed(x):nth-child(n+)
+.fn:zzz extra junk
+.fn:zzz:typed(x)
+".fn[WHERE name = ""nope""]"
+.fn[line=2] .call
+".fn[name=""main"""
+".fn[name=""日本""]"
+.fn[name=日本]
+.fn[name][zzz][line]
+.frob extra junk
+.frobnicate
+.frobnicate:zzz
+.func
+.func#__init__::call-sites
+.func#__init__::callers
+.func#get_user::callers
+.func#get_user:definition::callees
+.func#main
+.func#main::call-sites
+.func#main::callers
+.func#main::parent-definition
+.func#speak::callers
+.func#twice_target::callers
+".func#validate, .func#no_such_name"
+".func#validate, .func#top_level_function"
+".func, .class"
+".func, .class, .call"
+".func, .func, function_definition"
+".func,.class"
+.func::bogus_pseudo
+.func::not-an-element
+.func::parent
+.func:Nth(-n+2)
+.func:Nth(1)[name^=s]
+.func:Nth(2)
+.func:Nth(2)#second
+.func:Nth(n+)
+".func:contains(""a""):contains(""b"")"
+".func:contains(""db.execute"")"
+".func:contains(""db.execute()"")"
+".func:contains(""print()"")"
+".func:contains(""return x"")"
+.func:decorated
+".func:decorated(by=""property"")"
+.func:first-of-type
+.func:first-of-type(2)
+.func:has(.call#append)
+.func:has(.call#foo)
+.func:has(.call#foo):has(.call#bar)
+".func:has(.call#foo, .call#bar)"
+.func:has(.call#fseeko)
+.func:has(.call#transform)
+".func:has(.call#zz, .call#bar)"
+".func:has(.call#zz, .call#yy)"
+.func:has(.call#zz_absent_callee)
+.func:has(.call#zz_absent_callee_xyz)
+.func:has(.call)
+".func:has(.call), .class"
+".func:has(.call, .class)"
+.func:has(.call:first-child)
+.func:has(.call[name=x])
+.func:has(.frobnicate)
+.func:has([name=fseeko])
+.func:has(call_expression#ftello)
+.func:has(if_statement > call_expression)
+.func:in-scope(.class#Animal)
+.func:is-called
+.func:is-referenced
+.func:is-scope
+.func:is-scope(.fn)
+.func:is-scope(function)
+.func:last-of-type
+.func:last-of-type(2)
+".func:match(""db.execute"")"
+".func:match(""print()"")"
+.func:named:not(:is-called)
+.func:no_such_predicate
+.func:not(#a)
+".func:not(#a, #b)"
+.func:not(.class .func)
+".func:not(.class, .call)"
+.func:not(:alsonotreal)
+.func:not(:first-of-type)
+".func:not(:has(.call#foo, .call#bar))"
+.func:not(:has(.call))
+.func:not(:has(return_statement))
+.func:not(:is-called)
+.func:not(:is-referenced)
+.func:not(:nth-child(odd))
+.func:not(:nth-of-type(2))
+.func:not([name=a])
+.func:not(function_definition#c)
+.func:not(function_definition)
+.func:nth-child( 2n + 1 )
+.func:nth-child(-2n+5)
+.func:nth-child(-n+3)
+.func:nth-child(0n+2)
+.func:nth-child(2n)
+.func:nth-child(2n+1 of .func)
+.func:nth-child(2n+1)
+.func:nth-child(3)
+.func:nth-child(3n)
+.func:nth-child(3n-1)
+.func:nth-child(ODD)
+.func:nth-child(even)
+.func:nth-child(n)
+.func:nth-child(n+)
+.func:nth-child(n+4)
+.func:nth-child(odd)
+.func:nth-in-doc(-n+2)
+.func:nth-of-type(-n+2)
+.func:nth-of-type(3)
+.func:nth-of-type(3n-1)
+.func:nth-of-type(even)
+.func:nth-of-type(n+)
+.func:nth-of-type(odd)
+.func:root(x)
+.func:scope
+.func:scope(.class#Animal)
+.func:scope(function)
+.func:totallynotreal
+.func:typed
+.func:typed(None)
+.func:typed(Zzzznotatype)
+.func:void
+.func[annotation*=pytest]
+.func[annotation^=pytest]
+.func[frobnicate=x]
+.func[language=python]
+.func[language^=py]
+.func[modifier=async]
+.func[modifier^=asy]
+.func[modifier^=sta]
+".func[name=validate], .class"
+.func[params=3]
+.func[qualified*=Account]
+.func[signature$=ool]
+.func[signature*=int]
+.func[signature=int]
+.func[signature^=s]
+.func[zzz=1]
+.function
+".function:contains(""print"")"
+.function:has(.call)
+.function:has(call)
+.function:named
+.function:not(:has(.call))
+.function[params=1]
+.function_definition
+.id + .id
+.if
+.import
+.import ~ .class
+".import[name^=""java""]"
+".import[name^=""java.util.""]"
+.logical
+.loop
+.loop .call
+.loop[type=for]
+.loop[type=for_in_statement]
+.mod
+.module
+.namespace
+.ns
+.str
+.str[peek*=SELECT]
+.try
+.type
+.var:in-scope(.class#customers)
+.var:in-scope(create_table)
+.variable:in-scope(.class#Pair)
+::
+:decorated
+:definition
+:empty
+:exported
+:exported:not(:is-referenced)
+:in-scope
+:in-scope(.fn#top_level_function)
+:in-scope(.func#top_level_function)
+:in-scope(class)
+:in-scope(function#cached_property)
+:in-scope(function#top_level_function)
+:in-scope(function)
+:in-scope(function_definition)
+:in-scope(module)
+:is-scope
+:is-scope(.class)
+:is-scope(.cls)
+:is-scope(.fn#cached_property)
+:is-scope(.fn#top_level_function)
+:is-scope(.fn)
+:is-scope(.func)
+:is-scope(.loop)
+:is-scope(.mod)
+:is-scope(.module)
+:is-scope(class)
+:is-scope(function#)
+:is-scope(function#a#b)
+:is-scope(function#cached_property)
+:is-scope(function#greet)
+:is-scope(function#top_level_function)
+:is-scope(function)
+:is-scope(function_definition#cached_property)
+:is-scope(function_definition#greet)
+:is-scope(function_definition)
+:is-scope(module)
+:named:definition
+:root
+[name*=shallow]
+[name=customers]
+[name=foo
+[name=no_such_table]
+[name^=shallow]
+[params=1]
+[receiver$=le]
+[receiver*=db_conn]
+[receiver*=on]
+"[receiver=""con""]"
+[receiver=con]
+[receiver^=con]
+[semantic$=CALL]
+[semantic=COMPUTATION_CALL]
+[semantic=FLOW_LOOP]
+[semantic=LOGICAL]
+[semantic=NAME_IDENTIFIER]
+[semantic=OPERATOR_LOGICAL]
+[semantic=PARSER_DELIMITER]
+[semantic=TYPE_REFERENCE]
+[type=and]
+[type=call_expression]
+[type=for]
+[type=for][semantic=FLOW_LOOP]
+[type=for_in_statement][semantic=FLOW_LOOP]
+[type=of]
+[type^=call]
+[type^=for]
+[type^=if]
+[type^=return]
+a
+a b c
+"a, b:has(c)"
+binary_operator
+block > function_definition
+block > function_definition:has(return_statement):not(:has(if_statement))
+block_quote pipe_table:Nth(2)
+block_quote pipe_table:nth-in-doc(1)
+block_quote pipe_table:nth-in-doc(2)
+block_quote pipe_table:nth-seen(2)
+block_quote:nth-in-doc(1) pipe_table
+call#execute
+class_body > method_definition
+class_body > method_definition:has(return_statement)
+class_declaration
+class_declaration + class_declaration
+class_declaration > class_body
+class_declaration > method_definition
+class_declaration ~ function_declaration
+class_declaration#Circle
+class_declaration:has(method_definition#constructor)
+class_declaration:not(:has(method_definition#perimeter))
+class_definition
+class_definition + class_definition
+class_definition + class_definition:has(function_definition#__init__)
+class_definition + function_definition
+class_definition .func
+class_definition > block
+class_definition > block > function_definition
+class_definition > function_definition
+class_definition function_definition
+class_definition function_definition#__init__
+class_definition function_definition:has(call)
+class_definition function_definition:has(return_statement)
+class_definition function_definition:has(return_statement):not(:has(if_statement))
+class_definition function_definition:has(return_statement):not(:has(if_statement)):named
+class_definition function_definition:not(:nth-in-doc(2))
+class_definition function_definition:nth-in-doc(2)
+class_definition function_definition:nth-seen(2)
+"class_definition function_definition[name^=""test_""]"
+class_definition ~ class_definition
+class_definition ~ class_definition:has(function_definition#speak)
+class_definition ~ function_definition
+class_definition#Base function_definition
+class_definition#Dog
+class_definition#Dog:has(function_definition#fetch)
+class_definition#Widget function_definition
+class_definition:has(.function)
+class_definition:has(call) function_definition
+class_definition:has(function_definition#speak)
+class_definition:has(function_definition#speak):not(:has(function_definition#fetch))
+"class_definition[name=""Widget""] function_definition"
+comment:precedes(function_definition)
+div
+for
+for_statement call
+function_declaration
+function_declaration + function_declaration
+function_declaration + method_declaration
+function_declaration return_statement
+function_declaration ~ function_declaration
+function_declaration ~ method_declaration
+function_declaration#NewPoint
+function_declaration#add
+function_declaration:has(call_expression)
+function_declaration:has(if_statement)
+function_declaration:has(try_statement)
+function_declaration:has(try_statement):not(:has(if_statement))
+function_declaration:has(while_statement)
+function_declaration:not(:has(if_statement))
+function_definition
+function_definition > identifier
+function_definition call#print
+function_definition ~ function_definition
+function_definition#calls_twice:calls(twice_target)
+function_definition#direct_and_nested:calls(both)
+"function_definition#get_user[file$=""sample_app.py""][line=56]"
+function_definition#inner::scope
+function_definition#level1:calls(deep)
+function_definition#level2:calls(deep)
+function_definition#level3:calls(deep)
+function_definition#main
+function_definition#method:calls(from_method)
+function_definition#method_lambda:calls(from_lambda)
+function_definition#nested:calls(helper3)
+"function_definition#nested_helper, .class"
+function_definition#no_execute
+function_definition#outer::callees
+function_definition#outer:calls(helper)
+function_definition#outer:calls(helper2)
+function_definition#read_block::callers
+function_definition#recurse:calls(recurse)
+function_definition#shallow_return::next-sibling
+function_definition#shallow_return::parent
+function_definition#uses_anon_lambda::callees
+function_definition#with_comprehension:calls(each)
+"function_definition, .class#Foo"
+"function_definition, zzz"
+function_definition.class#main
+function_definition::bogus
+function_definition:definition
+function_definition:first-child
+function_definition:first-child:has(return_statement)
+function_definition:follows(class_definition)
+function_definition:has(.call)
+function_definition:has(call#execute)
+function_definition:has(call#execute):not(:has(return_statement))
+function_definition:has(call)
+function_definition:has(if_statement)
+function_definition:has(return_statement)
+function_definition:has(zzz)
+function_definition:is-scope
+function_definition:is_deep
+function_definition:last-child
+"function_definition:name_starts(""outer"")"
+function_definition:named
+function_definition:named:is_deep
+function_definition:not(:has(call#execute))
+function_definition:not(:has(call))
+function_definition:not(:has(if_statement))
+function_definition:not(:has(return_statement))
+function_definition:not(:is_deep)
+function_definition:not(zzz)
+function_definition:nth-child(2)
+function_definition:nth-of-type(2)
+function_definition:precedes(function_defintion)
+function_definition:zzz
+function_definition[name$=execute]
+function_definition[name*=return]
+function_definition[params=1]
+function_definition[params=1]:has(return_statement)
+function_defintion
+function_item
+function_item#create_point
+function_item:has(match_expression)
+identifier:in-scope(zzz)
+identifier:reference
+identifier[name=greet]
+identifier[name=nonexistent_name]
+if
+if:syntax
+if_statement
+if_statement return_statement
+img#logo
+import_statement ~ class_definition
+integer
+jsx_element
+li:Nth(0)
+li:Nth(2x)
+li:Nth(3n-1)
+li:nth-child(0)
+li:nth-child(2n+1)
+li:nth-child(2x)
+li:nth-child(3n-1)
+li:nth-child(foo)
+li:nth-in-doc(-1)
+li:nth-of-type(2x)
+li:nth-of-type(3n-1)
+li:nth-seen(0)
+li:nth-seen(1)
+main > section#shop
+method_declaration
+method_declaration ~ method_declaration
+method_definition
+method_definition:first-child
+method_definition:nth-child(2)
+module > :has(
+module > zzz
+"module[name=""simple""]"
+"module[name=""test/data/python/simple.py""]"
+pipe_table:Nth(-1)
+pipe_table:Nth(0)
+pipe_table:Nth(1)
+pipe_table:Nth(2)
+pipe_table:Nth(2)::parent
+pipe_table:Nth(3)
+pipe_table:not(:Nth(1))
+pipe_table:nth-in-doc(0)
+pipe_table:nth-in-doc(2)
+pipe_table:nth-in-doc(4)
+pipe_table:nth-of-type(2)
+pipe_table:nth-seen(0)
+pipe_table:nth-seen(2)
+program:has(.call#date)
+program:not(:has(.call#date))
+return
+return_statement::parent-definition
+return_statement:in-scope(function_definition)
+script
+section
+section pipe_table:Nth(2)
+section#w
+section#week
+section:Nth(2) pipe_table
+section:has(h2)
+select_nod
+string[peek*=SELECT]
+string[peek*=zz_no_such_text_zz]
+zz_no_such_type[peek*=x]
