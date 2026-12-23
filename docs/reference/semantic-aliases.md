@@ -108,7 +108,7 @@ These match entire kinds when you want the broadest possible filter:
 
 | Alias | Alternatives | Matches |
 |-------|-------------|---------|
-| `.typedef` | `.type` | All type definitions |
+| `.typedef` | `.type` | Type references (uses of a type name). For type definitions, use `.class` |
 | `.pattern` | `.pat` | Pattern-matching constructs |
 | `.statement` | `.stmt` | Statement-like constructs |
 | `.syntax` | `.syn` | Syntax tokens (keywords, punctuation) |
