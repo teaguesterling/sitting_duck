@@ -67,9 +67,12 @@ static void SelectorModelExecute(DataChunk &args, ExpressionState &state, Vector
 
 	for (idx_t i = 0; i < count; i++) {
 		auto idx = format.sel->get_index(i);
-		// A NULL selector parses to nothing, like the macro: an empty `sel`.
-		string selector = format.validity.RowIsValid(idx) ? selectors[idx].GetString() : string();
-		SelectorModel model = BuildSelectorModel(ParseSelectorNodes(selector));
+		// A NULL selector gives no rows. It is outside the model (see tracker/features/046).
+		if (!format.validity.RowIsValid(idx)) {
+			result.SetValue(i, Value::LIST(ModelRowType(), vector<Value>()));
+			continue;
+		}
+		SelectorModel model = BuildSelectorModel(ParseSelectorNodes(selectors[idx].GetString()));
 
 		vector<Value> rows;
 		for (const auto &relation : model.relations) {
