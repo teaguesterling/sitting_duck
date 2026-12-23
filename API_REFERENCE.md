@@ -682,6 +682,10 @@ whose "not readable as bytes" and "in-memory `parse_ast()` output" messages
 carry instructions that a bare IO error would replace. A path that exists but
 cannot be *read* still throws: that is a real fault, not an absent file.
 
+The one-argument form has **no size limit**: it reads the whole file into
+memory. To bound the memory one row takes, pass `max_bytes`:
+`ast_source_bytes(path, 10 * 1024 * 1024)` raises an error for a larger file.
+
 This exists because DuckDB table functions take only constant-foldable
 arguments, so `read_blob(file_path)` over a node table is not expressible —
 which is why `ast_unparse_exact_from` has to be handed a `files` literal
