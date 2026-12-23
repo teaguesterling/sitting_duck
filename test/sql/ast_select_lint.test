@@ -480,7 +480,8 @@ SELECT count(*) FROM ast_select_lint(
     '.fn:first-child:last-child:nth-child:empty:root:named:syntax:definition:reference'
     ':declaration:async:static:abstract:const:public:private:protected:decorated:typed'
     ':void:variadic:calls:called-by:is-called:is-referenced:exported:match:contains'
-    ':is-scope:in-scope:precedes:follows:nth-of-type:first-of-type:last-of-type:Nth')
+    ':is-scope:in-scope:precedes:follows:nth-of-type:first-of-type:last-of-type:Nth'
+    ':nth-seen:nth-in-doc')
 WHERE code LIKE 'unknown-%';
 ----
 0
@@ -519,3 +520,23 @@ query T
 SELECT text FROM ast_select_lint('.fn[name][zzz][line]') WHERE code LIKE 'unknown-%';
 ----
 zzz
+
+# Why (#444): the three selectors above are the only check that the linter
+# accepts each name in the engine's lists. A name added to both lists (the
+# guard above passes) but not written into a selector is never run through
+# the linter, so a drift in it goes unseen. This reads the selectors from this
+# file and lists each engine name that none of them writes.
+# :nth-seen, :Nth and :nth-in-doc come from ast_selector_doc_order_names().
+query T
+WITH seg AS (
+    SELECT regexp_extract(content, '(?s)The linter uses its copies:.*?# Controls:', 0) AS txt
+    FROM read_text('test/sql/ast_select_lint.test')),
+written AS (
+    SELECT unnest(regexp_extract_all(regexp_replace(txt, '::[a-z-]+', '', 'g'), ':([A-Za-z][A-Za-z0-9-]*)', 1)) AS name FROM seg
+    UNION ALL SELECT unnest(regexp_extract_all(txt, '::([a-z-]+)', 1)) FROM seg
+    UNION ALL SELECT unnest(regexp_extract_all(txt, '\[([a-z]+)\]', 1)) FROM seg),
+known AS (
+    SELECT unnest(engine) AS name FROM mirror_pairs
+    UNION ALL SELECT unnest(ast_selector_doc_order_names()))
+SELECT DISTINCT name FROM known WHERE name NOT IN (SELECT name FROM written) ORDER BY name;
+----
