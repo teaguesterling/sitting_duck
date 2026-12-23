@@ -107,7 +107,7 @@ stay as SQL guards, cross-joined into every generated query that needs them
 
 | Function | What it does |
 |---|---|
-| `ast_selector_model(selector)` | Table macro. Returns the macro's own model relations for one selector, in one long table: `relation VARCHAR`, `row JSON`. The CTE text is copied from `css_selectors.sql` by `scripts/gen_selector_model_macro.py`, not re-written. |
+| `ast_selector_model(selector)` | Table macro. Returns the macro's own model relations for one selector, in one long table: `relation VARCHAR`, `row_text VARCHAR`. `row_text` is the row cast to VARCHAR, because the build has no JSON extension. The CTE text is copied from `css_selectors.sql` by `scripts/gen_selector_model_macro.py`, not re-written. |
 | `ast_selector_model_cpp(selector)` | The same shape, built by the C++ parser. |
 
 Both are undocumented for users. They exist so that a difference names the
