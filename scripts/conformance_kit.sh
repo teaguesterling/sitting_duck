@@ -109,8 +109,9 @@
 #                  FAIL.
 #   RAW-JOIN       the raw self-join for callee A is compared against the
 #                  selector for callee B; the set comparison must disagree.
-#   NO-SILENT-     each must-error probe is re-run against a nonexistent file,
-#   EMPTY          so it still errors but with the WRONG message; a kit that
+#   NO-SILENT-     each must-error probe is re-run expecting a message the
+#   EMPTY          engine never raises, so it still errors but not with the
+#                  EXPECTED message; a kit that
 #                  scores that as a pass cannot tell a guard firing from any
 #                  other error, and the run is void.
 #   DECLARED-VS-   json is forced to declare call naming although its
@@ -1282,9 +1283,12 @@ check_raw_join() {
 # guards. A probe list that drifts out of date is a kit that quietly stops
 # checking, which is why each probe asserts its MESSAGE and not just a failure.
 #
-# bad_path, when set, makes every must-error probe point at a nonexistent file:
-# the probes still error, but with the wrong message. That is this check's
-# negative control.
+# wrong_reason, when set, replaces every must-error probe's expected message
+# with it: the probes still error, but not with the message they are scored on.
+# That is this check's negative control. It used to point the probes at a
+# nonexistent file, and the file error beat the guard. Since #160 phase 1b the
+# selector checks raise at bind time, before any file is opened, so no source
+# can make a probe fail for another reason first.
 readonly -a EMPTY_PROBES=(
     '.func[frobnicate=x]|unknown attribute'
     '.func::bogus_pseudo|pseudo-element'
@@ -1293,13 +1297,12 @@ readonly -a EMPTY_PROBES=(
     '.func:has(.call[name=x])|attribute filters inside :has'
 )
 check_no_empty() {
-    local lang="$1" bad_path="${2-}" f probe sel expect err errs=0 oks=0 msg
+    local lang="$1" wrong_reason="${2-}" f probe sel expect err errs=0 oks=0 msg
     f=$(first_path "${lang}")
     [ -z "${f}" ] && { printf 'void\tno fixture'; return; }
     local target="${f}"
-    [ -n "${bad_path}" ] && target="${bad_path}"
     for probe in "${EMPTY_PROBES[@]}"; do
-        sel="${probe%%|*}"; expect="${probe##*|}"
+        sel="${probe%%|*}"; expect="${wrong_reason:-${probe##*|}}"
         if ! err=$(run_sql_expect_error "
             SELECT count(*) FROM ast_select('$(sql_quote "${target}")', '$(sql_quote "${sel}")',
                                             language := '$(sql_quote "${lang}")');
@@ -1317,9 +1320,9 @@ check_no_empty() {
     # clean-zero / cannot-answer directions. Which one applies is decided by
     # the fixture, not by this script: a source whose calls are named owes a
     # clean 0; a source whose call nodes carry no name owes an error.
-    # (Skipped when the control has redirected the probes to a bogus path.)
+    # (Skipped when the control has planted a wrong expected message.)
     local zero_note="skipped"
-    if [ -z "${bad_path}" ]; then
+    if [ -z "${wrong_reason}" ]; then
         local calls named out p target_f=""
         # Pick the first fixture that HAS call nodes, rather than just the first
         # fixture. Both of these directions are about call nodes, so a
@@ -1833,10 +1836,11 @@ else
 fi
 
 # --- NO-EMPTY: the probes must be scored on their MESSAGE, not just on -------
-# "something failed". Point them at a nonexistent file: they still error, but
-# for the wrong reason, and the check must not call that a pass.
+# "something failed". Expect a message the engine never raises: the probes
+# still error, but not for the expected reason, and the check must not call
+# that a pass.
 if [ -n "${corpus_files[python]+x}" ]; then
-    r=$(check_no_empty python "${workdir}/zz_no_such_fixture.py")
+    r=$(check_no_empty python "zz wrong reason")
     cv="${r%%$'\t'*}"
     if [ "${cv}" = "FAIL" ]; then
         control_note "NO-EMPTY" fired "wrong-reason errors rejected" "${r#*$'\t'}"
