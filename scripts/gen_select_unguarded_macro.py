@@ -25,26 +25,52 @@ GUARD = re.compile(
     re.S | re.M,
 )
 
-DATA_GUARD = """        selector_guard AS (
-            SELECT CASE WHEN m IS NOT NULL THEN error(m) ELSE true END AS ok
-            FROM (SELECT COALESCE(
-                -- Checks 1-14 read only the selector: ast_select_from runs them in C++
-                -- at bind time (core/selector_validation.cpp).
-                -- 15. the source data
-                (SELECT msg FROM peek_filter_validation),
-                -- 16. the source data
-                (SELECT msg FROM call_name_binding_validation)) AS m)
-        ),
-"""
+DATA_MARK = "-- 5. the source data"
+DATA_ITEM = re.compile(r"\(SELECT msg FROM (\w+)\)")
 
 
-def generate():
+def data_checks(text):
+    """Names of the legacy guard's data checks (those after the `-- 5. the source data` line).
+
+    The unguarded guard follows the legacy guard: a data check added there reaches the
+    generated macro, so --check fails until the script is run again (#160 phase 2a, F2).
+    """
+    guard = GUARD.search(text)
+    if guard is None or DATA_MARK not in guard.group(0):
+        raise SystemExit(f"{SRC}: the legacy selector_guard has no '{DATA_MARK}' section")
+    names = DATA_ITEM.findall(guard.group(0).split(DATA_MARK, 1)[1])
+    if not names:
+        raise SystemExit(f"{SRC}: the legacy selector_guard has no data checks")
+    return names
+
+
+def data_guard(names):
+    items = ",\n".join(
+        f"                -- {15 + i}. the source data\n                (SELECT msg FROM {n})" for i, n in enumerate(names)
+    )
+    return (
+        "        selector_guard AS (\n"
+        "            SELECT CASE WHEN m IS NOT NULL THEN error(m) ELSE true END AS ok\n"
+        "            FROM (SELECT COALESCE(\n"
+        "                -- Checks 1-14 read only the selector: ast_select_from runs them in C++\n"
+        "                -- at bind time (core/selector_validation.cpp).\n"
+        f"{items}) AS m)\n"
+        "        ),\n"
+    )
+
+
+def legacy_body():
+    """The text of ast_select_from_legacy, from CREATE to its closing semicolon."""
     lines = SRC.read_text(encoding="utf-8").split("\n")
     begin = next(i for i, l in enumerate(lines) if l.startswith("CREATE OR REPLACE MACRO ast_select_from_legacy("))
     wrapper = next(i for i, l in enumerate(lines) if l.startswith("CREATE OR REPLACE MACRO ast_select("))
     end = max(i for i in range(begin, wrapper) if lines[i].rstrip().endswith(";"))
-    body = "\n".join(lines[begin : end + 1])
-    body, n = GUARD.subn(lambda _: DATA_GUARD, body)
+    return "\n".join(lines[begin : end + 1])
+
+
+def generate():
+    body = legacy_body()
+    body, n = GUARD.subn(lambda _: data_guard(data_checks(body)), body)
     if n != 1:
         raise SystemExit(f"{SRC}: expected one selector_guard CTE, found {n}")
     body = body.replace(
