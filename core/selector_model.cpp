@@ -11,6 +11,8 @@
 #include "selector_model.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <utility>
@@ -170,7 +172,15 @@ NthParts ParseNth(const std::string &raw) {
 	r.valid = true;
 	std::string head = s.substr(0, n); // ^([+-]?[0-9]*)n
 	r.a = (head.empty() || head == "+") ? 1 : (head == "-" ? -1 : std::strtoll(head.c_str(), nullptr, 10));
-	r.b = n + 1 == s.size() ? 0 : std::strtoll(s.c_str() + n + 1, nullptr, 10);
+	// The macro reads the offset with TRY_CAST(... AS INTEGER) and COALESCEs a failure to 0 (#160 2a, F4).
+	r.b = 0;
+	if (n + 1 != s.size()) {
+		errno = 0;
+		long long offset = std::strtoll(s.c_str() + n + 1, nullptr, 10);
+		if (errno != ERANGE && offset >= INT32_MIN && offset <= INT32_MAX) {
+			r.b = offset;
+		}
+	}
 	return r;
 }
 
