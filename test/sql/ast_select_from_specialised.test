@@ -1,0 +1,342 @@
+# name: test/sql/ast_select_from_specialised.test
+# group: [sql]
+
+# #160 phase 2a: for a type, #id or .class selector, or a list of them, ast_select_from runs
+# the macro's own SQL specialised to the selector (core/select_specialise.cpp): the selector
+# relations are constants and the blocks it does not use are stubs or left out. Every other
+# selector runs the unguarded macro, as in phase 1b.
+#
+# Pinned here:
+#   - which selectors specialise and which fall back (ast_select_from_sql);
+#   - rows and columns equal the unguarded macro's, for duckeye shapes 1, 2, 6, 7 and for lists;
+#   - the data check 16 (#89) still runs through the specialised path.
+# The corpus-wide row parity runs in scripts/select_parity.py.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+statement ok
+CREATE TABLE t AS SELECT * FROM read_ast('test/data/python/sample_app.py');
+
+# A second source with several files and languages.
+statement ok
+CREATE TABLE tm AS SELECT * FROM read_ast(['test/data/python/sample_app.py', 'test/data/javascript/*.js', 'test/data/go/*.go']);
+
+# =============================================================================
+# Which selectors specialise
+# =============================================================================
+
+query I
+SELECT ast_select_from_sql('t', s) <> '' FROM (VALUES ('.fn'), ('function_definition'), ('.func#load'),
+    ('function_definition#load'), ('#load'), ('.class#Config'), ('.fn, .class'), ('.call#open, .fn')) v(s);
+----
+true
+true
+true
+true
+true
+true
+true
+true
+
+# Outside 2a: combinators, :has, :not, attributes, pseudo-classes and pseudo-elements fall back.
+query I
+SELECT ast_select_from_sql('t', s) = '' FROM (VALUES ('.class .fn'), ('.class > .fn'), ('.fn:has(.call)'),
+    ('.fn:not(.call)'), ('.fn[name=load]'), ('.fn:async'), ('.fn::parent'), ('.fn:nth-child(1)'),
+    ('.fn[peek*=x]')) v(s);
+----
+true
+true
+true
+true
+true
+true
+true
+true
+true
+
+# The stub rule: a plain selector carries none of the blocks it does not use.
+query I
+SELECT NOT contains(ast_select_from_sql('t', '.fn'), 'call_name_binding_validation')
+   AND NOT contains(ast_select_from_sql('t', '.fn'), 'parse_ast_list')
+   AND NOT contains(ast_select_from_sql('t', '.fn'), 'descendant_selector')
+   AND NOT contains(ast_select_from_sql('t', '.fn'), 'selector_guard')
+   AND contains(ast_select_from_sql('t', '.fn'), 'pseudo_classes AS (SELECT')
+   AND contains(ast_select_from_sql('t', '.fn'), 'WHERE false');
+----
+true
+
+# A call class with a #name keeps check 16 (it reads the source). Nothing else does.
+query I
+SELECT contains(ast_select_from_sql('t', '.call#open'), 'call_name_binding_validation')
+   AND contains(ast_select_from_sql('t', '.call#open'), 'selector_guard')
+   AND contains(ast_select_from_sql('t', '.call#open, .fn'), 'call_name_binding_validation')
+   AND NOT contains(ast_select_from_sql('t', '.call'), 'call_name_binding_validation')
+   AND NOT contains(ast_select_from_sql('t', '.fn#load'), 'call_name_binding_validation');
+----
+true
+
+# The source name is quoted into the SQL, quotes doubled.
+query I
+SELECT contains(ast_select_from_sql('a''b', '.fn'), 'query_table(''a''''b'')');
+----
+true
+
+# A bad selector raises from the SQL function too, as from ast_select_from.
+statement error
+SELECT ast_select_from_sql('t', '.fn[');
+----
+malformed selector
+
+# =============================================================================
+# Rows and columns equal the unguarded macro's: one source table
+# =============================================================================
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.fn')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.fn')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.fn')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.fn')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.class')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.class')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.class')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.class')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', 'function_definition')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', 'function_definition')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', 'function_definition')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', 'function_definition')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', 'class_definition')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', 'class_definition')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', 'class_definition')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', 'class_definition')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.func#load')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.func#load')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.func#load')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.func#load')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', 'function_definition#load')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', 'function_definition#load')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', 'function_definition#load')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', 'function_definition#load')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.class#Config')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.class#Config')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.class#Config')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.class#Config')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.call#open')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.call#open')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.call#open')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.call#open')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.call#nosuch')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.call#nosuch')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.call#nosuch')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.call#nosuch')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.fn#nosuch')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.fn#nosuch')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.fn#nosuch')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.fn#nosuch')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '#load')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '#load')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '#load')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '#load')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.call')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.call')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.call')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.call')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.fn, .class')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.fn, .class')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.fn, .class')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.fn, .class')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', 'function_definition, class_definition')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', 'function_definition, class_definition')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', 'function_definition, class_definition')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', 'function_definition, class_definition')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.class#Config, .fn#load')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.class#Config, .fn#load')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.class#Config, .fn#load')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.class#Config, .fn#load')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('t', '.call#open, .fn')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('t', '.call#open, .fn')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('t', '.call#open, .fn')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('t', '.call#open, .fn')));
+----
+true
+
+# A source with several files and languages
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('tm', '.fn')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('tm', '.fn')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('tm', '.fn')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('tm', '.fn')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('tm', '.class')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('tm', '.class')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('tm', '.class')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('tm', '.class')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('tm', 'function_definition')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('tm', 'function_definition')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('tm', 'function_definition')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('tm', 'function_definition')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('tm', '.fn#load')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('tm', '.fn#load')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('tm', '.fn#load')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('tm', '.fn#load')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('tm', '.fn, .class')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('tm', '.fn, .class')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('tm', '.fn, .class')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('tm', '.fn, .class')));
+----
+true
+
+query I
+SELECT (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from('tm', '#load')) r)
+     IS NOT DISTINCT FROM (SELECT md5(string_agg(CAST(r AS VARCHAR), '|')) FROM (SELECT * FROM ast_select_from_unguarded('tm', '#load')) r)
+   AND (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from('tm', '#load')))
+     = (SELECT md5(string_agg(column_name || column_type, ',')) FROM (DESCRIBE SELECT * FROM ast_select_from_unguarded('tm', '#load')));
+----
+true
+
+# A CTE as the source
+query I
+WITH s AS (SELECT * FROM t)
+SELECT (SELECT count(*) FROM ast_select_from('s', '.fn'))
+     = (SELECT count(*) FROM ast_select_from_unguarded('s', '.fn'))
+   AND (SELECT count(*) FROM ast_select_from('s', '.fn')) = 20;
+----
+true
+
+# Through the ast_select wrapper
+query I
+SELECT (SELECT count(*) FROM ast_select('test/data/python/sample_app.py', '.fn')) = 20;
+----
+true
+
+# =============================================================================
+# Data check 16 (#89) stays in every query that needs it
+# =============================================================================
+
+# Calls exist but none carries a callee name. Specialised path, single selector and list.
+statement ok
+CREATE TABLE t_unnamed AS SELECT * REPLACE (NULL AS name) FROM t;
+
+query I
+SELECT ast_select_from_sql('t_unnamed', '.call#foo') <> '';
+----
+true
+
+statement error
+SELECT count(*) FROM ast_select_from('t_unnamed', '.call#foo');
+----
+no call node in this source carries a callee name
+
+statement error
+SELECT count(*) FROM ast_select_from('t_unnamed', '.call#foo, .class');
+----
+no call node in this source carries a callee name
+
+statement error
+SELECT count(*) FROM ast_select_from_unguarded('t_unnamed', '.call#foo');
+----
+no call node in this source carries a callee name
+
+# Over a source with named calls the same selector does not raise
+query I
+SELECT count(*) FROM ast_select_from('t', '.call#nosuch');
+----
+0
+
+# Without a #name the call class does not need the check
+query I
+SELECT count(*) > 0 FROM ast_select_from('t_unnamed', '.call');
+----
+true
+
+# Check 15 needs a [peek] attribute, which is outside 2a: the selector falls back and the macro raises.
+statement ok
+CREATE TABLE t_nopeek AS SELECT * REPLACE (NULL::VARCHAR AS peek) FROM t;
+
+query I
+SELECT ast_select_from_sql('t_nopeek', '.fn[peek*=x]') = '';
+----
+true
+
+statement error
+SELECT count(*) FROM ast_select_from('t_nopeek', '.fn[peek*=x]');
+----
+the selector filters on [peek...] but the source has no peek text

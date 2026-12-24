@@ -19,7 +19,7 @@ SELECT selector FROM read_csv('test/data/selector_corpus.csv', header = true, co
 query I
 SELECT count(*) FROM corpus;
 ----
-570
+587
 
 statement ok
 CREATE TABLE model_macro AS
@@ -59,7 +59,7 @@ ORDER BY relation;
 query II
 SELECT (SELECT count(*) FROM model_macro), (SELECT count(*) FROM model_cpp);
 ----
-27013	27013
+27710	27710
 
 # Rows per relation, macro then C++. The two counts must be equal.
 query III
@@ -69,71 +69,71 @@ SELECT relation,
 FROM (SELECT DISTINCT relation FROM model_macro) r
 ORDER BY relation;
 ----
-attr_conditions	92	92
-combinator_classes	46	46
+attr_conditions	93	93
+combinator_classes	47	47
 combinator_ids	20	20
-combinator_left	81	81
-combinator_parts	570	570
-combinator_right	81	81
-combinator_steps	162	162
+combinator_left	82	82
+combinator_parts	587	587
+combinator_right	82	82
+combinator_steps	164	164
 combinator_tags	123	123
-has_conditions	63	63
-list_filters	39	39
-list_items	39	39
+has_conditions	64	64
+list_filters	49	49
+list_items	49	49
 not_has_conditions	21	21
 not_simple_conditions	10	10
-pseudo_classes	226	226
-pseudo_classes_raw	226	226
-pseudo_element	570	570
-root_type	570	570
-sel	6746	6746
-sel_arg_blocks	286	286
-sel_arg_item_filters	302	302
+pseudo_classes	227	227
+pseudo_classes_raw	227	227
+pseudo_element	587	587
+root_type	587	587
+sel	6928	6928
+sel_arg_blocks	288	288
+sel_arg_item_filters	304	304
 sel_attr_first_int	58	58
-sel_attr_first_name	97	97
-sel_attr_first_plain	102	102
+sel_attr_first_name	98	98
+sel_attr_first_plain	104	104
 sel_attr_first_str	29	29
 sel_attr_op_caret	19	19
 sel_attr_op_dollar	8	8
-sel_attr_op_starswith	13	13
-sel_attr_outside_args	92	92
-sel_attribute_names	97	97
-sel_attribute_selectors	97	97
-sel_class_names	756	756
-sel_class_selectors	400	400
-sel_has_arg_blocks	79	79
-sel_id_names	144	144
+sel_attr_op_starswith	14	14
+sel_attr_outside_args	93	93
+sel_attribute_names	98	98
+sel_attribute_selectors	98	98
+sel_class_names	777	777
+sel_class_selectors	419	419
+sel_has_arg_blocks	80	80
+sel_id_names	156	156
 sel_integer_values	58	58
-sel_nodes_flat	6746	6746
+sel_nodes_flat	6928	6928
 sel_not_arg_blocks	46	46
 sel_not_to_has	20	20
-sel_pcs_first_class_name	61	61
+sel_pcs_first_class_name	62	62
 sel_pcs_first_id_name	48	48
-sel_pcs_first_plain_value	43	43
+sel_pcs_first_plain_value	44	44
 sel_pcs_first_string	10	10
 sel_pcs_first_tag_or_int	163	163
-sel_pcs_outside_any_args	318	318
-sel_pcs_outside_not_args	319	319
-sel_pcs_to_args	286	286
+sel_pcs_outside_any_args	320	320
+sel_pcs_outside_not_args	321	321
+sel_pcs_to_args	288	288
 sel_pe_tag_names_ranked	30	30
-sel_plain_values	102	102
+sel_plain_values	104	104
 sel_pseudo_class_unwrap	27	27
-sel_pseudo_classes	352	352
+sel_pseudo_classes	354	354
 sel_pseudo_element_unwrap	48	48
 sel_pseudo_elements	28	28
-sel_root	570	570
-sel_root_raw	570	570
-sel_root_resolved	570	570
-sel_step_candidates	1476	1476
+sel_root	587	587
+sel_root_raw	587	587
+sel_root_resolved	587	587
+sel_step_candidates	1515	1515
 sel_string_values	29	29
-sel_tag_names	386	386
+sel_tag_names	389	389
 sel_uncovered	50	50
-simple_class	570	570
-simple_class_candidates	339	339
-simple_id	570	570
-simple_id_candidates	88	88
-simple_type	570	570
-simple_type_candidates	256	256
+simple_class	587	587
+simple_class_candidates	357	357
+simple_id	587	587
+simple_id_candidates	100	100
+simple_type	587	587
+simple_type_candidates	259	259
 
 # A NULL selector is outside the model: the C++ side returns no rows.
 # The selector must reach the C++ function as a column. A literal NULL does not: with the

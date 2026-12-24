@@ -23,6 +23,10 @@ SELECTOR_ARG = {
 # Tests whose selectors are invalid on purpose. The model is defined only for selectors that
 # pass checks 1-14 (tracker/features/046), so the parity test must not read them.
 SKIP_FILES = {"test/sql/ast_select_from_bind.test"}
+# The valid selectors in those files. The test compares them with the legacy macro, so they go
+# under model parity too (#160 phase 2a, F4). A selector that becomes invalid must leave this list:
+# the parity test then fails on it.
+VALID_IN_SKIPPED_FILES = [".fn", ".fn:has(.call)", ".fn:nth-child(2n+99999999999)", "* > .call"]
 CALL = re.compile(r"\b(" + "|".join(SELECTOR_ARG) + r")\s*\(")
 
 
@@ -91,6 +95,7 @@ def main():
                 # A literal is collected only when it is the whole argument.
                 if lit is not None and raw.strip() == "'" + lit.replace("'", "''") + "'":
                     found.add(lit)
+    found.update(VALID_IN_SKIPPED_FILES)
     with open("test/data/selector_corpus.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["selector"])

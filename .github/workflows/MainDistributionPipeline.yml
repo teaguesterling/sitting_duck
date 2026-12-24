@@ -342,6 +342,14 @@ jobs:
             echo '::error file=core/sql_macros/select_unguarded.sql::select_unguarded.sql is out of sync with core/sql_macros/css_selectors.sql. Run `python3 scripts/gen_select_unguarded_macro.py` and `python3 scripts/embed_sql_macros.py`, then commit both.'
             exit 1
           fi
+      - name: Specialiser blocks match css_selectors.sql
+        run: |
+          if ! python3 scripts/gen_select_blocks.py --check; then
+            echo '::error file=core/include/select_blocks_gen.hpp::select_blocks_gen.hpp is out of sync with core/sql_macros/css_selectors.sql. Run `python3 scripts/gen_select_blocks.py` and commit the result.'
+            exit 1
+          fi
+      - name: Selector macro generators follow the legacy guard
+        run: python3 scripts/test_gen_select_macros.py
       - name: Selector corpus matches the tests
         run: |
           python3 scripts/collect_test_selectors.py
