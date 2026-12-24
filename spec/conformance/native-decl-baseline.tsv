@@ -38,7 +38,6 @@
 # satisfy these: the declaration is what is wrong. 042 §"v1.18.0 scope" step 5
 # answers each of these `implement` / `retract` / `retract and reclassify`,
 # per the review rubric's §4, rather than by reflex.
-cpp	argument_list	function_with_params	L5	seen=10 src_params=2 delivered=0	declared ORGANIZATION_LIST at cpp_types.def:779; the argument list of a CALL, with name strategy NONE
 javascript	arguments	function_with_params	L5	seen=20 src_params=14 delivered=0	declared ORGANIZATION_LIST|COLLECTION at javascript_types.def:603; the argument list of a call
 javascript	formal_parameters	function_with_params	L5	seen=16 src_params=10 delivered=0	declared ORGANIZATION_LIST|COLLECTION at javascript_types.def:608; this node IS the parameter list
 python	argument_list	function_with_params	L5	seen=20 src_params=16 delivered=0	declared ORGANIZATION_LIST at python_types.def:392; the argument list of a call
