@@ -456,3 +456,33 @@ a.py	definition	1	<module>	1
 b.py	definition	4	<module>	5
 c.py	call	5	via_import	1
 d.py	call	2	no_import	1
+
+# =============================================================================
+# Section: the same layout in several files (#486)
+# =============================================================================
+# Node ids restart in each file, so a.py, b.py and c.py reuse the same ref_node_id.
+# Each file keeps its own references: 3 definitions and 3 calls, one each per file.
+
+query IIII
+SELECT replace(file_path, 'test/data/find_references/per_file/', ''), ref_kind, start_line, scope_name
+FROM ast_find_references('test/data/find_references/per_file/*.py', 'f')
+ORDER BY file_path, start_line;
+----
+a.py	definition	1	<module>
+a.py	call	6	g
+b.py	definition	1	<module>
+b.py	call	6	g
+c.py	definition	1	<module>
+c.py	call	6	g
+
+# ast_resolve picks the closest definition per file too: the `x` in `return x` resolves
+# in each of the three files.
+query II
+SELECT replace(file_path, 'test/data/find_references/per_file/', ''), ref_line
+FROM ast_resolve('test/data/find_references/per_file/*.py')
+WHERE ref_name = 'x'
+ORDER BY file_path, ref_line;
+----
+a.py	2
+b.py	2
+c.py	2
