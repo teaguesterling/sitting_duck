@@ -539,6 +539,17 @@ SELECT (SELECT count(*) FROM ast_select_from('t', '* > .call'))
 ----
 true
 
+# Check 7's third message (#160 phase 2a, F3): `&` is a combinator step that has no type, .class or #id.
+statement error
+SELECT count(*) FROM ast_select_from('t', '& .call');
+----
+Invalid Input Error: ast_select: could not resolve a type, .class or #id for a combinator step; refusing to match every node (issue #127).
+
+statement error
+SELECT count(*) FROM ast_select_from_legacy('t', '& .call');
+----
+Invalid Input Error: ast_select: could not resolve a type, .class or #id for a combinator step; refusing to match every node (issue #127).
+
 # =============================================================================
 # Bind time: EXPLAIN and PREPARE of a bad selector raise. The macro raised only on execution.
 # =============================================================================

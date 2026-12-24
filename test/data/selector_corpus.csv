@@ -1,5 +1,7 @@
 selector
+#load
 #main
+* > .call
 * > function_definition
 .${alias}
 .COMPUTATION_CALL
@@ -22,12 +24,16 @@ selector
 .call#execute
 ".call#execute[file$=""app.py""][line=6]"
 ".call#execute[receiver=""self""]"
+.call#foo
+".call#foo, .class"
 .call#fseeko
 .call#get
 .call#helper
 .call#make_unique
 .call#nosuch
 .call#nosuchfunction
+.call#open
+".call#open, .fn"
 .call#static_cast
 .call#transform
 .call#twice
@@ -73,6 +79,8 @@ selector
 ".class .func, .call"
 .class > block
 .class function_definition
+.class#Config
+".class#Config, .fn#load"
 .class#DatabaseConnection .call#execute
 .class#Pair .variable
 .class#UserService .fn#__init__
@@ -100,9 +108,12 @@ selector
 .fn#café:not(A + B)
 .fn#fetch_all .call#execute
 .fn#foo
+.fn#load
 .fn#main extra junk
 .fn#main extra junk!!
 .fn#main[name=main]
+.fn#nosuch
+".fn, .class"
 .fn:calls
 .fn:calls(#execute)
 .fn:calls()
@@ -114,6 +125,7 @@ selector
 .fn:calls(shared)
 .fn:exported
 .fn:first-child:zzz:follows
+.fn:has(.call)
 .fn:has(.fn)
 .fn:has([name=x])
 .fn:has(def)
@@ -127,6 +139,7 @@ selector
 .fn:not(:is-referenced)
 .fn:not(A + B)
 .fn:not([name=x]):zzz
+.fn:nth-child(2n+99999999999)
 .fn:nth-child(n+)
 .fn:scope
 .fn:typed(x)
@@ -140,6 +153,7 @@ selector
 ".fn[name=""日本""]"
 .fn[name=日本]
 .fn[name][zzz][line]
+.fn[peek*=x]
 .frob extra junk
 .frobnicate
 .frobnicate:zzz
@@ -148,6 +162,7 @@ selector
 .func#__init__::callers
 .func#get_user::callers
 .func#get_user:definition::callees
+.func#load
 .func#main
 .func#main::call-sites
 .func#main::callers
@@ -451,6 +466,7 @@ function_definition#inner::scope
 function_definition#level1:calls(deep)
 function_definition#level2:calls(deep)
 function_definition#level3:calls(deep)
+function_definition#load
 function_definition#main
 function_definition#method:calls(from_method)
 function_definition#method_lambda:calls(from_lambda)
@@ -467,6 +483,7 @@ function_definition#shallow_return::parent
 function_definition#uses_anon_lambda::callees
 function_definition#with_comprehension:calls(each)
 "function_definition, .class#Foo"
+"function_definition, class_definition"
 "function_definition, zzz"
 function_definition.class#main
 function_definition::bogus
