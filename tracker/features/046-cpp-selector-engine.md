@@ -1,6 +1,6 @@
 # 046 — C++ selector engine for `ast_select_from`
 
-**Status:** In progress. Phase 1 (1a and 1b) is implemented. This file is the single spec. Issue: #160.
+**Status:** In progress. Phase 1 (1a and 1b) and phase 2a are implemented. This file is the single spec. Issue: #160.
 **Related:** #89 (silent empties), #117 (attributes from source columns),
 duckdb/duckdb#26036 (planning cost grows super-linearly with statement size),
 043 (diagnosis), bugs/040.
@@ -139,7 +139,8 @@ descendant combinator, attributes and the row-local pseudo-classes come first.
 | 0 | Spike. Done. | Nothing. |
 | 1a | The spec, the C++ parser, `SelectorModel`, `ast_selector_model`, `ast_selector_model_cpp`, and the model parity test. The model is defined only for selectors that pass validations 1-14: it is undefined for selectors that fail them, and 1b must reject each of these at bind time: `.fn[`, `.a::`, `[a="`, `,,,`, `> > >`, `::::`, and `.fn:nth-child(99999999999999999999)`. | Nothing. |
 | 1b | Done. Validations 1-14 in C++ (`core/selector_validation.cpp`). The generated unguarded macro (`core/sql_macros/select_unguarded.sql`). `ast_select_from` is a `bind_replace` table function. About 0.4 s less on every selector (M, below). Bind-time errors. |
-| 2 | Specialisation for the selector shapes duckeye sends: type, `.class`, `#id`, attributes, lists, `:has`, `:not`, descendant and `>` combinators, row-local pseudo-classes. Other selectors fall back to the unguarded macro. | duckeye `-Q` near the floor. |
+| 2a | Done. The specialising SQL generator (`core/select_specialise.cpp`) for a type, `#id`, `.class` and lists of them: duckeye shapes 1, 2, 6 and 7. The macro blocks it copies and the block map come from `css_selectors.sql` (`scripts/gen_select_blocks.py`). Every other selector runs the unguarded macro. | `.fn` 0.84 s to 0.02 s (M, below). |
+| 2b | Descendant and `>` combinators, `:has`, `:not`, attributes and row-local pseudo-classes: duckeye shapes 3, 4, 5, 8, 9 and 10. | duckeye `-Q` near the floor. |
 | 3 | `~` and `+` combinators, the pseudo-class hit-set group, `:nth-*`. | |
 | 4 | Pseudo-elements, custom predicates. The unguarded macro has no caller. | Everything fast. |
 | 5 | Remove the legacy and unguarded macros one release later. Drop `skip_tests`. | |
@@ -193,6 +194,41 @@ nodes. Rows (md5) and `DESCRIBE` are equal for each selector.
 
 The gain is about 0.4 s per call, as the design expected for phase 1. The phase 2 targets (`.fn` at most 0.05 s) need the
 specialisation. The unguarded macro still holds every block, so DuckDB still plans all of them.
+
+### Phase 2a: what shipped
+
+`ast_select_from` now builds the SQL itself for a type, `#id` or `.class` selector, or a list of them. The query is the
+macro's own text: `ast`, the `matched_base` simple or list arm, `matched_in_doc`, `matched` and the last SELECT are copied; the
+selector relations (`sel_props`, `list_filters`, `simple_class`, `simple_id`) are constants from the `SelectorModel`; `pseudo_classes`,
+`pseudo_element` and the `:has`, `:not` and attribute relations are empty stubs with the block's columns; `matched_raw` is a
+pass-through. Anything else gives `false` from `IsSimpleSelector` and runs `ast_select_from_unguarded`, as in 1b.
+
+- **Block map.** `scripts/gen_select_blocks.py` writes `core/include/select_blocks_gen.hpp`: the copied block text, the stub
+  columns, and one row per macro block (role and trigger). CI runs it with `--check`. The C++ holds no block body.
+- **Data checks.** Check 16 (a call class with a `#name`) is kept in the generated query. Check 15 needs a `[peek]` attribute, which
+  is outside 2a: the selector falls back and the macro raises. A new data check in the legacy guard reaches
+  `select_unguarded.sql` (F2) and fails `gen_select_blocks.py` until the specialiser knows its trigger.
+- **Debug function.** `ast_select_from_sql(source, selector)` returns the specialised SQL, or an empty string for a fallback.
+- **Parity.** `scripts/select_parity.py` compares rows (md5 of the ordered rows) and `DESCRIBE` of `ast_select_from` and
+  `ast_select_from_unguarded` for every corpus selector. 587 selectors, on `sample_app.py` (1,246 nodes) and on a 105,040-node table of
+  7 languages and 75 files: 108 specialised and equal, 375 fall back (equal by construction), 104 raise (checks 1-14, not compared), 0 differ (M).
+- **F4 found a model bug.** Adding the valid selectors of `ast_select_from_bind.test` to the corpus showed that the 1a model saturated the
+  offset of `.fn:nth-child(2n+99999999999)`; the macro gives 0 (TRY_CAST). Fixed in `ParseNth`.
+
+Timing (release build, 8 threads, median of 5 after one warm-up; rows and `DESCRIBE` equal on all 14 pairs) (M):
+
+| Selector | t_1000 main (s) | t_1000 2a (s) | 112,092-node table main (s) | 112,092-node table 2a (s) |
+|---|---|---|---|---|
+| `.fn` | 0.839 | 0.020 | 1.059 | 0.032 |
+| `.class` | 0.859 | 0.017 | 0.978 | 0.028 |
+| `.func#process` | 0.810 | 0.016 | 0.981 | 0.026 |
+| `heading` | 0.855 | 0.019 | 0.944 | 0.022 |
+| `heading#install` | 0.842 | 0.016 | 0.955 | 0.024 |
+| `.fn, .class` | 0.845 | 0.029 | 1.003 | 0.117 |
+| `.class .fn` (fallback) | 0.862 | 0.847 | 1.004 | 0.979 |
+
+The phase 2 target (`.fn` at most 0.05 s) is met on both inputs. A `.call#name` selector costs 0.23 s on a 278,643-node table, against 0.03 s
+for `.call`: check 16 scans the source (M).
 
 ## 6. Risks
 

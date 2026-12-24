@@ -123,7 +123,8 @@ std::string ListFiltersBlock(const SelectorModel &model) {
 	std::string sql = "list_filters AS (SELECT ";
 	const char *types[] = {"BIGINT", "VARCHAR", "VARCHAR", "VARCHAR", "VARCHAR", "BOOLEAN"};
 	for (size_t i = 0; i < rel->columns.size(); i++) {
-		sql += std::string(i ? ", " : "") + "CAST(c" + std::to_string(i) + " AS " + types[i] + ") AS " + rel->columns[i];
+		sql +=
+		    std::string(i ? ", " : "") + "CAST(c" + std::to_string(i) + " AS " + types[i] + ") AS " + rel->columns[i];
 	}
 	sql += " FROM (VALUES ";
 	for (size_t r = 0; r < rel->rows.size(); r++) {
