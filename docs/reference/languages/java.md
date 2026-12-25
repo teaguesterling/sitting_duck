@@ -54,7 +54,7 @@ Java organizes code into packages. The `program` node represents the entire comp
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
 | `program` | DEFINITION_MODULE | NONE | Package declarations and import statements |
-| `package_declaration` | DEFINITION_MODULE | FIND_IDENTIFIER |  |
+| `package_declaration` | DEFINITION_MODULE | CUSTOM |  |
 | `import_declaration` | EXTERNAL_IMPORT \| Import::MODULE | CUSTOM |  |
 
 ## Class and Type Definitions

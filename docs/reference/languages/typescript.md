@@ -183,7 +183,7 @@ Includes enums, namespaces, modules, and ambient declarations.
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
-| `ambient_declaration` | DEFINITION_MODULE | NONE | TypeScript-specific declaration types |
+| `ambient_declaration` | DEFINITION_MODULE | CUSTOM | TypeScript-specific declaration types |
 | `enum_declaration` | DEFINITION_CLASS \| Class::ENUM | FIND_IDENTIFIER |  |
 | `enum_assignment` | DEFINITION_VARIABLE \| Variable::IMMUTABLE | FIND_IDENTIFIER |  |
 | `internal_module` | DEFINITION_MODULE | FIND_IDENTIFIER |  |
