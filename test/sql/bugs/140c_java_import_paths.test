@@ -182,13 +182,13 @@ WHERE type = 'import' GROUP BY name;
 ----
 import	3
 
-# package_declaration was ALREADY unnamed and stays that way. #140c is about
-# imports; naming a package is a separate question nobody has asked.
+# package_declaration was unnamed when #140c landed. #460 names it, by its dotted
+# path, the same way an import is named.
 query TT
 SELECT type, name FROM read_ast('test/data/languages/java/Test.java')
 WHERE type = 'package_declaration';
 ----
-package_declaration	(empty)
+package_declaration	com.example.test
 
 # The scoped_identifier CHILD is unchanged, and for a wildcard import it holds
 # only `java.io` — which is why the parent cannot simply copy it. This asserts

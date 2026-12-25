@@ -309,6 +309,10 @@ true
 # here, and the strategy's row count goes 3 -> 5 although this query counts
 # only distinct languages.
 #
+# `custom` MOVED 21 -> 22 WITH #460: namespace_definition (cpp), package_declaration
+# (java), type_definition (c) and ambient_declaration (typescript) were repointed to
+# CUSTOM, because their name is a field or a declarator walk, not an `identifier`.
+#
 # `find_identifier` does NOT drop from 21, because cpp still declares 20-odd
 # other node types with it -- the two repointed rows are not cpp's only ones.
 # That is the control proving the edit was two entries and not a sweep, and it
@@ -318,7 +322,7 @@ SELECT name_strategy, count(DISTINCT language) FROM ast_type_map()
 WHERE language IN (SELECT language FROM __builtin_expected)
 GROUP BY 1 ORDER BY 1;
 ----
-custom	21
+custom	22
 find_assignment_target	14
 find_call_target	19
 find_identifier	22
