@@ -1,0 +1,46 @@
+# name: test/sql/languages/swift_bang_token.test
+# description: Swift prefix `!` parses to a leaf `bang` on every platform (#401)
+# group: [languages]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# The Swift scanner suppresses its own BANG token only where `try!` could
+# follow. That test is a 64-bit mask check. With an `int` shift (undefined at
+# bit 32) Linux suppressed the token and `bang` got a `!` child, while Windows
+# did not and `bang` stayed a leaf, so read_ast row counts differed (#401).
+# With 64-bit shifts the scanner emits BANG for a prefix `!` everywhere, so
+# `bang` is a leaf.
+
+# Test: `!x` has exactly one `bang` node
+query I
+SELECT count(*) FROM parse_ast('func f(x: Bool) -> Bool { return !x }', 'swift')
+WHERE type = 'bang';
+----
+1
+
+# Test: that `bang` has no children
+query I
+WITH ast AS (
+    SELECT * FROM parse_ast('func f(x: Bool) -> Bool { return !x }', 'swift')
+)
+SELECT count(*)
+FROM ast bang
+JOIN ast child ON child.parent_id = bang.node_id
+WHERE bang.type = 'bang';
+----
+0
+
+# Test: the same holds in a `guard` condition
+query I
+WITH ast AS (
+    SELECT * FROM parse_ast('func g(v: [Int]) { guard !v.isEmpty else { return } }', 'swift')
+)
+SELECT count(*)
+FROM ast bang
+JOIN ast child ON child.parent_id = bang.node_id
+WHERE bang.type = 'bang';
+----
+0
