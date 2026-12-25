@@ -1,0 +1,65 @@
+# name: test/sql/bugs/460_empty_definition_names.test
+# description: #460 -- five definition kinds are named after the grammar's own name child, not left empty
+# group: [bugs]
+
+# Each of these reached read_ast with name = '', so name-keyed consumers dropped
+# them. Every expected name is the text of the grammar's own name child:
+#
+#   C++        namespace_definition   name: namespace_identifier
+#   Java       package_declaration    scoped_identifier | identifier
+#   Rust       union_item             name: type_identifier
+#   C          type_definition        declarator walk -> type_identifier
+#   TypeScript ambient_declaration    module -> string -> string_fragment
+
+require sitting_duck
+
+query I
+SELECT name FROM parse_ast('namespace ns { int f(); }', 'cpp') WHERE type = 'namespace_definition';
+----
+ns
+
+query I
+SELECT name FROM parse_ast('package com.x;', 'java') WHERE type = 'package_declaration';
+----
+com.x
+
+query I
+SELECT name FROM parse_ast('union U { a: u32, b: f32 }', 'rust') WHERE type = 'union_item';
+----
+U
+
+query I
+SELECT name FROM parse_ast('typedef int (*op_t)(int, int);', 'c') WHERE type = 'type_definition';
+----
+op_t
+
+query I
+SELECT name FROM parse_ast('declare module "m" { }', 'typescript') WHERE type = 'ambient_declaration';
+----
+m
+
+# A plain typedef keeps the name it had.
+query I
+SELECT name FROM parse_ast('typedef int myint;', 'c') WHERE type = 'type_definition';
+----
+myint
+
+# An anonymous namespace has no name child, so it stays empty.
+query I
+SELECT name FROM parse_ast('namespace { int g; }', 'cpp') WHERE type = 'namespace_definition';
+----
+(empty)
+
+# The names carry through to qualified_name: a member of a namespace gains the
+# `ns` prefix, and a union field gains the `U` prefix.
+query I
+SELECT list_transform(qualified_name, x -> x.name)
+FROM parse_ast('namespace ns { int f(); }', 'cpp') WHERE type = 'function_declarator';
+----
+[ns, f]
+
+query I
+SELECT list_transform(qualified_name, x -> x.name)
+FROM parse_ast('union U { a: u32, b: f32 }', 'rust') WHERE type = 'field_declaration' AND name = 'a';
+----
+[U, a]
