@@ -84,7 +84,7 @@ Code organization constructs
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
-| `namespace_definition` | DEFINITION_MODULE | FIND_IDENTIFIER | Namespace definition: `namespace Name { ... }` |
+| `namespace_definition` | DEFINITION_MODULE | CUSTOM | Namespace definition: `namespace Name { ... }` |
 | `translation_unit` | DEFINITION_MODULE | NONE | Translation unit: root of compilation unit |
 
 ## Function Calls and Expressions

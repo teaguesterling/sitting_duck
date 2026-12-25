@@ -357,7 +357,7 @@ DEF_TYPE("global", METADATA_ANNOTATION, NONE, NONE, ASTNodeFlags::IS_KEYWORD)
  */
 
 /** @brief Ambient declaration: `declare ...` */
-DEF_TYPE("ambient_declaration", DEFINITION_MODULE, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("ambient_declaration", DEFINITION_MODULE, CUSTOM, NONE, ASTNodeFlags::IS_SCOPE)
 
 /** @brief Enum declaration: `enum Name { ... }` */
 DEF_TYPE("enum_declaration", DEFINITION_CLASS | SemanticRefinements::Class::ENUM, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)

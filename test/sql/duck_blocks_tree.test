@@ -748,6 +748,11 @@ SELECT count(*) FROM (
 # Re-pinned when Python parameters named defaults and *args correctly: headings such as
 # `retry(func, max_retries)` replaced `retry(func, MAX_RETRIES)`.
 # inlines defaults to 'none'.
+# Re-pinned for #460: a C++ namespace now has a name, so cpp/simple.cpp gains the
+# heading `utils` and the blocks under it move one level down. Diffed per block
+# against a main build, in both styles: only cpp/simple.cpp changes. In 'source' style
+# the namespace is a definition too: the metadata reads 18 definitions and its lines
+# are split around the new heading.
 query II
 SELECT
     (SELECT md5(string_agg(file_path || '|' || element_order::VARCHAR || '|' || block::VARCHAR,
@@ -760,7 +765,7 @@ SELECT
                          'test/data/go/simple.go', 'test/data/python/macros/blocks_demo.py'],
                         style := 'source'));
 ----
-d41924f5d249bbfbf46e72995dcb39bd	555fe1e1dd71cdabc9c7a9626b1d6316
+072d19b32fb871f6d5241a3f37819a5c	cff71640b07fa2a4118cfeb3cfa89087
 
 # =============================================================================
 # Honest failure (issue #89)

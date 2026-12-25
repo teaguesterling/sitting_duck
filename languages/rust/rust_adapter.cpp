@@ -124,6 +124,11 @@ string RustAdapter::ExtractNodeName(TSNode node, const string &content) const {
 	if (node_type.find("struct") != string::npos || node_type == "struct_item") {
 		return FindChildByType(node, content, "type_identifier");
 	}
+	if (node_type == "union_item") {
+		// #460. `union U { .. }` names its type like a struct does. "union" is not
+		// matched by the substring tests above, so it had no name.
+		return FindChildByType(node, content, "type_identifier");
+	}
 	if (node_type.find("enum") != string::npos || node_type == "enum_item") {
 		return FindChildByType(node, content, "type_identifier");
 	}

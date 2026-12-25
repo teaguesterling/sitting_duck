@@ -32,7 +32,12 @@ namespace duckdb {
 //
 // Returns a null node for an abstract declarator, such as the `int*` in
 // `void f(int*)`, which has no name to find.
-inline TSNode FindDeclaratorIdNode(TSNode declarator) {
+//
+// #460. A typedef is the one declarator whose id is a `type_identifier`:
+// `typedef int (*op_t)(int, int);` binds `op_t`. A caller that walks a
+// type_definition passes accept_type_identifier; every other caller keeps the
+// old answer, which is null there.
+inline TSNode FindDeclaratorIdNode(TSNode declarator, bool accept_type_identifier = false) {
 	TSNode current = declarator;
 	// The chain is a few links long in real code. The guard is only here so
 	// that a malformed tree cannot spin.
@@ -45,6 +50,9 @@ inline TSNode FindDeclaratorIdNode(TSNode declarator) {
 			break;
 		}
 		if (std::strcmp(node_type, "identifier") == 0 || std::strcmp(node_type, "field_identifier") == 0) {
+			return current;
+		}
+		if (accept_type_identifier && std::strcmp(node_type, "type_identifier") == 0) {
 			return current;
 		}
 		if (std::strcmp(node_type, "pointer_declarator") == 0 || std::strcmp(node_type, "array_declarator") == 0 ||

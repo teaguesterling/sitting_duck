@@ -104,7 +104,7 @@
  * @{
  */
 DEF_TYPE("program", DEFINITION_MODULE, NONE, NONE, ASTNodeFlags::IS_SCOPE)
-DEF_TYPE("package_declaration", DEFINITION_MODULE, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("package_declaration", DEFINITION_MODULE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 DEF_TYPE("import_declaration", EXTERNAL_IMPORT | SemanticRefinements::Import::MODULE, CUSTOM, NONE, 0)
 /** @} */
 
