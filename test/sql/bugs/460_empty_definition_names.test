@@ -53,13 +53,13 @@ SELECT name FROM parse_ast('namespace { int g; }', 'cpp') WHERE type = 'namespac
 # The names carry through to qualified_name: a member of a namespace gains the
 # `ns` prefix, and a union field gains the `U` prefix.
 query I
-SELECT list_transform(qualified_name, x -> x.name)
+SELECT [x.name for x in qualified_name]
 FROM parse_ast('namespace ns { int f(); }', 'cpp') WHERE type = 'function_declarator';
 ----
 [ns, f]
 
 query I
-SELECT list_transform(qualified_name, x -> x.name)
+SELECT [x.name for x in qualified_name]
 FROM parse_ast('union U { a: u32, b: f32 }', 'rust') WHERE type = 'field_declaration' AND name = 'a';
 ----
 [U, a]

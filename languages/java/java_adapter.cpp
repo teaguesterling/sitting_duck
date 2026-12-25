@@ -61,6 +61,22 @@ string JavaAdapter::ExtractNodeName(TSNode node, const string &content) const {
 	if (config) {
 		if (config->name_strategy == ExtractionStrategy::CUSTOM) {
 			string node_type = string(node_type_str);
+			if (node_type == "package_declaration") {
+				// #460. The name of a package is its dotted path. The grammar gives
+				// the node no named fields; its one named child that is not an
+				// annotation or comment is the _name: a `scoped_identifier`
+				// (`com.x`) or a bare `identifier` (`com`). FIND_IDENTIFIER took
+				// only the bare form.
+				uint32_t named_count = ts_node_named_child_count(node);
+				for (uint32_t i = 0; i < named_count; i++) {
+					TSNode child = ts_node_named_child(node, i);
+					const char *child_type = ts_node_type(child);
+					if (strcmp(child_type, "scoped_identifier") == 0 || strcmp(child_type, "identifier") == 0) {
+						return ExtractNodeText(child, content);
+					}
+				}
+				return "";
+			}
 			if (node_type == "import_declaration") {
 				// #140c. The name of an import is its PATH, not the statement. NODE_TEXT
 				// returned `import java.util.List;`, keyword and semicolon included, so a

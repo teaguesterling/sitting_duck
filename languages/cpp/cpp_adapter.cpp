@@ -128,6 +128,15 @@ string CPPAdapter::ExtractCppCustomName(TSNode node, const string &content, cons
 		return ExtractByStrategy(node, content, ExtractionStrategy::FIND_IDENTIFIER);
 	}
 
+	// #460. A namespace is named by its `name` field: a namespace_identifier,
+	// or a nested_namespace_specifier for `namespace a::b`. FIND_IDENTIFIER
+	// looks for an `identifier` child and found neither. An anonymous
+	// namespace has no name field and stays empty.
+	if (node_type == "namespace_definition") {
+		TSNode name_node = ts_node_child_by_field_name(node, "name", 4);
+		return ts_node_is_null(name_node) ? "" : ExtractNodeText(name_node, content);
+	}
+
 	if (node_type == "function_definition") {
 		// For function_definition: Look for function_declarator, possibly inside
 		// reference_declarator or pointer_declarator wrappers (for return-type decorators)

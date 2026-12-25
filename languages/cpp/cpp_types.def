@@ -245,7 +245,7 @@ DEF_TYPE("alias_declaration", DEFINITION_VARIABLE, FIND_IDENTIFIER, NONE, ASTNod
 /**
  * @brief Namespace definition: `namespace Name { ... }`
  */
-DEF_TYPE("namespace_definition", DEFINITION_MODULE, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("namespace_definition", DEFINITION_MODULE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 
 /**
  * @brief Translation unit: root of compilation unit

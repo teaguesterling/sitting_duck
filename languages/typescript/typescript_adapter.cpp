@@ -100,6 +100,29 @@ string TypeScriptAdapter::ExtractNodeName(TSNode node, const string &content) co
 		if (config->name_strategy == ExtractionStrategy::CUSTOM && strncmp(node_type_str, "jsx_", 4) == 0) {
 			return ExtractJSXName(node, content);
 		}
+		// #460. `declare module "m" { }` is named by the module's string, without
+		// its quotes; `declare namespace N { }` by its identifier. The `name`
+		// field sits on the wrapped module / internal_module child.
+		if (config->name_strategy == ExtractionStrategy::CUSTOM && strcmp(node_type_str, "ambient_declaration") == 0) {
+			uint32_t named_count = ts_node_named_child_count(node);
+			for (uint32_t i = 0; i < named_count; i++) {
+				TSNode child = ts_node_named_child(node, i);
+				const char *child_type = ts_node_type(child);
+				if (strcmp(child_type, "module") != 0 && strcmp(child_type, "internal_module") != 0) {
+					continue;
+				}
+				TSNode name_node = ts_node_child_by_field_name(child, "name", 4);
+				if (ts_node_is_null(name_node)) {
+					return "";
+				}
+				if (strcmp(ts_node_type(name_node), "string") == 0) {
+					string fragment = FindChildByType(name_node, content, "string_fragment");
+					return fragment.empty() ? ExtractNodeText(name_node, content) : fragment;
+				}
+				return ExtractNodeText(name_node, content);
+			}
+			return "";
+		}
 		return ExtractByStrategy(node, content, config->name_strategy);
 	}
 

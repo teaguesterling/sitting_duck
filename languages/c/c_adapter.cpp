@@ -1,6 +1,7 @@
 #include "language_adapter.hpp"
 #include "unified_ast_backend_impl.hpp"
 #include "semantic_types.hpp"
+#include "declarator_walk.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/helper.hpp"
@@ -70,6 +71,16 @@ string CAdapter::ExtractNodeName(TSNode node, const string &content) const {
 		if (config->name_strategy == ExtractionStrategy::CUSTOM) {
 			// C-specific custom extraction
 			string node_type = string(node_type_str);
+			if (node_type == "type_definition") {
+				// #460. A typedef is named by its declarator-id, however deep:
+				// `typedef int (*op_t)(int, int);` is a function_declarator around a
+				// parenthesized pointer_declarator around the type_identifier `op_t`.
+				// FIND_IDENTIFIER only saw a direct child, which `typedef int myint;`
+				// has and a function-pointer typedef does not.
+				TSNode declarator = ts_node_child_by_field_name(node, "declarator", 10);
+				TSNode id = FindDeclaratorIdNode(declarator, true);
+				return ts_node_is_null(id) ? "" : ExtractNodeText(id, content);
+			}
 			if (node_type == "function_definition") {
 				// Function name is in: function_definition -> function_declarator -> identifier
 				uint32_t child_count = ts_node_child_count(node);
