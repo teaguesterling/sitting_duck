@@ -1,0 +1,141 @@
+# name: test/sql/definition_alias_refinement.test
+# description: #467 - type aliases are DEFINITION_CLASS refined to Class::ALIAS (0xFA)
+# group: [sql]
+#
+# WHY: a typedef or type alias used to be indistinguishable from a class, and
+# is_type_definition() tested a name ('DEFINITION_TYPE') that is not in the
+# taxonomy, so it was false for all 256 values and ast_source_of(kind := 'type')
+# found nothing. The refinement bits of DEFINITION_CLASS now mark an alias:
+# 0xF8 | Class::ALIAS = 0xFA. An alias is still a class (is_class_definition).
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# -----------------------------------------------------------------------------
+# The predicate, swept over the whole 256-value domain (as tracker bug 060 did)
+# -----------------------------------------------------------------------------
+
+query I
+SELECT list(v ORDER BY v) FROM range(256) t(v) WHERE is_type_definition(v::UTINYINT);
+----
+[250]
+
+# An alias is still a class and still a definition: the refinement only narrows.
+query I
+SELECT list(v ORDER BY v) FROM range(256) t(v) WHERE is_class_definition(v::UTINYINT);
+----
+[248, 249, 250, 251]
+
+query I
+SELECT is_definition(250::UTINYINT) AND is_class_definition(250::UTINYINT);
+----
+true
+
+# 0xFA still prints as its base name, as 0xF9 and 0xFB do.
+query I
+SELECT semantic_type_to_string(250::UTINYINT);
+----
+DEFINITION_CLASS
+
+# -----------------------------------------------------------------------------
+# One row per moved node type. 248 (0xF8) is a nominal class beside an alias.
+# -----------------------------------------------------------------------------
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('typedef struct Pt { int x; } Point;', 'c')
+WHERE type IN ('type_definition','struct_specifier') ORDER BY type;
+----
+struct_specifier	Pt	248
+type_definition	Point	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('typedef int myint; using A = int;', 'cpp')
+WHERE type IN ('type_definition','alias_declaration','typedef') ORDER BY type;
+----
+alias_declaration	A	250
+type_definition	myint	250
+typedef	(empty)	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('type A = number;', 'typescript')
+WHERE type IN ('type_alias_declaration') ORDER BY type;
+----
+type_alias_declaration	A	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('type A = number;', 'tsx')
+WHERE type IN ('type_alias_declaration') ORDER BY type;
+----
+type_alias_declaration	A	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('type A = i32;', 'rust')
+WHERE type IN ('type_item','type') ORDER BY type;
+----
+type	type	250
+type_item	A	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('package p' || chr(10) || 'type A = int' || chr(10) || '', 'go')
+WHERE type IN ('type_alias') ORDER BY type;
+----
+type_alias	A	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('typealias A = Int', 'swift')
+WHERE type IN ('typealias_declaration','typealias') ORDER BY type;
+----
+typealias	typealias	250
+typealias_declaration	A	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('typealias A = Int', 'kotlin')
+WHERE type IN ('type_alias','typealias') ORDER BY type;
+----
+type_alias	A	250
+typealias	typealias	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('typedef A = int;', 'dart')
+WHERE type IN ('type_alias') ORDER BY type;
+----
+type_alias	A	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE mood AS ENUM (''a'',''b'');', 'sql')
+WHERE type IN ('create_type') ORDER BY type;
+----
+create_type	mood	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE mood AS ENUM (''a'',''b'');', 'duckdb')
+WHERE type IN ('create_type') ORDER BY type;
+----
+create_type	mood	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('type Vector = list[float]', 'python')
+WHERE type IN ('type_alias_statement') ORDER BY type;
+----
+type_alias_statement	Vector	250
+
+# -----------------------------------------------------------------------------
+# ast_source_of(kind := 'type') finds an alias, and only an alias
+# -----------------------------------------------------------------------------
+
+query II
+SELECT name, definition_kind FROM ast_source_of('test/data/c/alias_refinement.c', 'Point', kind := 'type');
+----
+Point	type
+
+query I
+SELECT count(*) FROM ast_source_of('test/data/c/alias_refinement.c', 'Pt', kind := 'type');
+----
+0
+
+# kind := 'class' still matches the alias: it is a class with a refinement.
+query I
+SELECT count(*) FROM ast_source_of('test/data/c/alias_refinement.c', 'Point', kind := 'class');
+----
+1
