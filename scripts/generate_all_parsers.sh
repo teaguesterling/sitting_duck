@@ -254,6 +254,7 @@ PATCHES=(
     "typescript:fix-typescript-using-conflict"
     "rust:fix-rust-grammar-regex"
     "php:fix-php-scanner-assert"
+    "swift:fix-swift-scanner-shift"
 )
 
 main() {

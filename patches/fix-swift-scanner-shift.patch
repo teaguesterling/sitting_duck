@@ -1,0 +1,20 @@
+--- a/grammars/tree-sitter-swift/src/scanner.c
++++ b/grammars/tree-sitter-swift/src/scanner.c
+@@ -128,7 +128,7 @@
+     0, // EQ_EQ,
+     0, // PLUS_THEN_WS,
+     0, // MINUS_THEN_WS,
+-    1UL << FAKE_TRY_BANG, // BANG,
++    UINT64_C(1) << FAKE_TRY_BANG, // BANG,
+         0, // THROWS_KEYWORD,
+         0, // RETHROWS_KEYWORD,
+         0, // DEFAULT_KEYWORD,
+@@ -511,7 +511,7 @@
+         uint64_t suppressing_symbols = OP_SYMBOL_SUPPRESSOR[full_match];
+         if (suppressing_symbols) {
+             for (uint64_t suppressor = 0; suppressor < TOKEN_COUNT; suppressor++) {
+-                if (!(suppressing_symbols & 1 << suppressor)) {
++                if (!(suppressing_symbols & (UINT64_C(1) << suppressor))) {
+                     continue;
+                 }
+ 

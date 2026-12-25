@@ -69,6 +69,9 @@ case "$GRAMMAR_NAME" in
     "php")
         apply_patch "fix-php-scanner-assert"
         ;;
+    "tree-sitter-swift")
+        apply_patch "fix-swift-scanner-shift"
+        ;;
     *)
         # No output for grammars without patches - just skip silently
         ;;
