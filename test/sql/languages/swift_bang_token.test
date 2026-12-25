@@ -1,0 +1,37 @@
+# name: test/sql/languages/swift_bang_token.test
+# description: Swift prefix `!` keeps its anonymous `!` child under `bang` on every platform (#401)
+# group: [languages]
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# The Swift scanner suppresses its own BANG token where `try!` could follow.
+# That suppression is a 64-bit mask test; if the mask is truncated (32-bit
+# `unsigned long` on Windows) the scanner emits an external `_bang_custom`
+# token instead, and `bang` loses its `!` child.
+
+# Test: `!x` gives `bang` exactly one `!` child
+query I
+WITH ast AS (
+    SELECT * FROM parse_ast('func f(x: Bool) -> Bool { return !x }', 'swift')
+)
+SELECT count(*)
+FROM ast bang
+JOIN ast tok ON tok.parent_id = bang.node_id
+WHERE bang.type = 'bang' AND tok.type = '!';
+----
+1
+
+# Test: the same holds in a `guard` condition
+query I
+WITH ast AS (
+    SELECT * FROM parse_ast('func g(v: [Int]) { guard !v.isEmpty else { return } }', 'swift')
+)
+SELECT count(*)
+FROM ast bang
+JOIN ast tok ON tok.parent_id = bang.node_id
+WHERE bang.type = 'bang' AND tok.type = '!';
+----
+1
