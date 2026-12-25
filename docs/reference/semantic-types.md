@@ -216,10 +216,10 @@ SELECT * FROM read_ast('file.py') WHERE is_variable_definition(semantic_type);
 -- Check for module definitions
 SELECT * FROM read_ast('file.py') WHERE is_module_definition(semantic_type);
 
--- Type definitions (typedef, type alias): NOT is_type_definition(), which is a
--- reserved stub that always returns false today (no DEFINITION_TYPE type exists yet,
--- see issue #136). Type aliases/typedefs currently classify as DEFINITION_CLASS:
-SELECT * FROM read_ast('file.cpp') WHERE is_class_definition(semantic_type);
+-- Type definitions (typedef, type alias): DEFINITION_CLASS refined by Class::ALIAS
+-- (code 0xFA). is_type_definition() is true for that one code only. An alias is
+-- still a class, so is_class_definition() matches it too.
+SELECT * FROM read_ast('file.cpp') WHERE is_type_definition(semantic_type);
 ```
 
 ### Computation Predicates
@@ -397,7 +397,7 @@ Some types include refinements for more specific categorization.
 | `REGULAR` | Standard class |
 | `ABSTRACT` | Abstract class/interface |
 | `ENUM` | Enumeration |
-| `STRUCT` | Struct type |
+| `ALIAS` | Typedef or type alias (code `0xFA`). Still a class: `is_class_definition()` matches it; `is_type_definition()` matches only it |
 
 ### Loop Refinements
 

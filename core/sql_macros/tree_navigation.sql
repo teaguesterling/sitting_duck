@@ -101,10 +101,11 @@ CREATE OR REPLACE MACRO ast_definitions_from(ast_table) AS TABLE
                 a.*,
                 CASE
                     WHEN is_function_definition(a.semantic_type) THEN 'function'
+                    -- alias before class: an alias is also a class (#467)
+                    WHEN is_type_definition(a.semantic_type) THEN 'type'
                     WHEN is_class_definition(a.semantic_type) THEN 'class'
                     WHEN is_variable_definition(a.semantic_type) THEN 'variable'
                     WHEN is_module_definition(a.semantic_type) THEN 'module'
-                    WHEN is_type_definition(a.semantic_type) THEN 'type'
                     WHEN is_definition(a.semantic_type) THEN 'other'
                     ELSE 'variable'
                 END AS own_kind
@@ -142,8 +143,8 @@ CREATE OR REPLACE MACRO ast_definitions_from(ast_table) AS TABLE
         ),
         strongest AS (
             SELECT file_path, survivor_id,
-                   arg_max(own_kind, CASE own_kind WHEN 'function' THEN 5 WHEN 'class' THEN 4
-                                     WHEN 'type' THEN 3 WHEN 'module' THEN 2 WHEN 'variable' THEN 1 ELSE 0 END) AS kind
+                   arg_max(own_kind, CASE own_kind WHEN 'function' THEN 6 WHEN 'type' THEN 5 WHEN 'class' THEN 4
+                                     WHEN 'module' THEN 2 WHEN 'variable' THEN 1 ELSE 0 END) AS kind
             FROM chain GROUP BY file_path, survivor_id
         )
     SELECT

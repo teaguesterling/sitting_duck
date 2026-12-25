@@ -492,7 +492,7 @@ vector<ASTNode> DuckDBAdapter::ConvertCreateStatement(const CreateStatement &stm
 		const auto &type_info = info.Cast<CreateTypeInfo>();
 		name = CreateTypeEntryName(type_info, QualifiedNameTag());
 		node_type = "create_type";
-		semantic_type = SemanticTypes::DEFINITION_CLASS;
+		semantic_type = SemanticTypes::DEFINITION_CLASS | SemanticRefinements::Class::ALIAS;
 		break;
 	}
 	case CatalogType::INDEX_ENTRY: {

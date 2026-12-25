@@ -92,7 +92,7 @@ Dart class system: - `class Name { }` - regular class - `abstract class Name { }
 | `extension_declaration` | DEFINITION_CLASS \| Class::REGULAR | FIND_IDENTIFIER | Extension declaration - `extension Name on Type { }` |
 | `extension_type_declaration` | DEFINITION_CLASS \| Class::REGULAR | FIND_IDENTIFIER | Extension type declaration - Dart 3.0+ |
 | `extension_body` | ORGANIZATION_BLOCK \| Organization::SEQUENTIAL | NONE | Extension body - extension methods |
-| `type_alias` | DEFINITION_CLASS \| Class::REGULAR | FIND_IDENTIFIER | Type alias - `typedef Name = Type` |
+| `type_alias` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER | Type alias - `typedef Name = Type` |
 
 ## Function and Method Definitions
 

@@ -289,6 +289,10 @@ ad0644f76feee9ad14c5de4d74cc0cac
 # ast_source_of(..., kind := 'type') is a documented argument value that
 # silently matches nothing.
 #
+# #467 FIXED is_type_definition: it tests the byte 0xFA (DEFINITION_CLASS refined
+# by Class::ALIAS), so dom_hits is now 1. fix_hits stays 0: the fixture holds no
+# alias. The paragraph below describes the state before the fix.
+#
 # THESE TWO ROWS ARE MEANT TO MOVE, and they are in the header's exception list.
 # POST-FIX EXPECTATION: the dom_hits column goes from 0 to 4 for each predicate
 # whose name is corrected, and the row disappears entirely if 060 is resolved by
@@ -373,7 +377,7 @@ is_module_definition	4	1
 is_number_literal	4	9
 is_string_literal	4	72
 is_type_composite	4	0
-is_type_definition	0	0
+is_type_definition	1	0
 is_type_generic	4	0
 is_type_primitive	4	0
 is_type_reference	4	0

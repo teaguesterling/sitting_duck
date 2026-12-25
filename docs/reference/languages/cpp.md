@@ -61,7 +61,7 @@ C++ classes support inheritance, access control, and polymorphism. All class-lik
 | `struct_specifier` | DEFINITION_CLASS | FIND_IDENTIFIER | Struct definition: `struct Name { members };` |
 | `union_specifier` | DEFINITION_CLASS | FIND_IDENTIFIER | Union definition: `union Name { members };` |
 | `enum_specifier` | DEFINITION_CLASS | FIND_IDENTIFIER | Enum definition: `enum Name { values };` or `enum class Name { values };` |
-| `type_definition` | DEFINITION_CLASS | FIND_IDENTIFIER | Type definition (typedef or using) |
+| `type_definition` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER | Type definition (typedef or using) |
 | `base_class_clause` | TYPE_REFERENCE | NONE | Base class clause: `: public Base, private Other` |
 
 ## Variable Declarations
@@ -76,7 +76,7 @@ Variable, parameter, and field declarations
 | `field_declaration` | DEFINITION_VARIABLE \| Variable::FIELD | CUSTOM | Field declaration in class: `Type name;` |
 | `init_declarator` | DEFINITION_VARIABLE | FIND_IDENTIFIER | Initializing declarator: `name = value` in declaration |
 | `enumerator` | DEFINITION_VARIABLE | FIND_IDENTIFIER | Enumerator: `NAME` or `NAME = value` in enum |
-| `alias_declaration` | DEFINITION_VARIABLE | FIND_IDENTIFIER | Type alias: `using Name = Type;` |
+| `alias_declaration` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER | Type alias: `using Name = Type;` |
 
 ## Namespaces and Modules
 
@@ -403,7 +403,7 @@ C++ reserved words
 | `enum` | DEFINITION_CLASS | NONE |  |
 | `namespace` | DEFINITION_MODULE | NONE |  |
 | `using` | EXTERNAL_IMPORT | NONE |  |
-| `typedef` | DEFINITION_CLASS | NONE |  |
+| `typedef` | DEFINITION_CLASS \| Class::ALIAS | NONE |  |
 | `typename` | TYPE_GENERIC | NONE |  |
 | `template` | PATTERN_TEMPLATE | NONE |  |
 | `sizeof` | OPERATOR_ARITHMETIC | NONE |  |

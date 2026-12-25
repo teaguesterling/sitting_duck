@@ -196,7 +196,7 @@ DEF_TYPE("enum_specifier", DEFINITION_CLASS | SemanticRefinements::Class::ENUM, 
 /**
  * @brief Type definition (alternate form)
  */
-DEF_TYPE("type_definition", DEFINITION_CLASS, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("type_definition", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 
 /**
  * @brief Field in struct/union: `type name;`

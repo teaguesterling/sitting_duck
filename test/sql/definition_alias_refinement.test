@@ -120,6 +120,13 @@ WHERE type IN ('type_alias_statement') ORDER BY type;
 ----
 type_alias_statement	Vector	250
 
+# a generic alias is named by its identifier, not by its type parameter
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('type Stack[T] = list[T]', 'python')
+WHERE type IN ('type_alias_statement') ORDER BY type;
+----
+type_alias_statement	Stack	250
+
 # -----------------------------------------------------------------------------
 # ast_source_of(kind := 'type') finds an alias, and only an alias
 # -----------------------------------------------------------------------------

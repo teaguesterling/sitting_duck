@@ -62,7 +62,7 @@ TypeScript adds a rich type system on top of JavaScript. These nodes represent t
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
-| `type_alias_declaration` | DEFINITION_CLASS | FIND_IDENTIFIER | Type alias declaration: `type Name = SomeType` |
+| `type_alias_declaration` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER | Type alias declaration: `type Name = SomeType` |
 | `interface_declaration` | DEFINITION_CLASS \| Class::ABSTRACT | FIND_IDENTIFIER | Interface declaration: `interface Name { ... }` |
 | `property_signature` | DEFINITION_VARIABLE \| Variable::FIELD | FIND_IDENTIFIER | Property signature in interface: `name: Type;` |
 | `method_signature` | DEFINITION_FUNCTION \| Function::REGULAR | FIND_IDENTIFIER | Method signature in interface: `methodName(params): ReturnType;` |

@@ -77,6 +77,23 @@ string PythonAdapter::ExtractNodeName(TSNode node, const string &content) const 
 			// Non-relative: first dotted_name child is the source module
 			return FindChildByType(node, content, "dotted_name");
 		}
+		if (strcmp(node_type_str, "type_alias_statement") == 0) {
+			// PEP 695 `type Vector = list[float]`: the name sits inside the `left`
+			// type node (a `type` wrapper holding an identifier, or a generic_type
+			// for `type Stack[T] = ...`), after the `type` keyword token, so
+			// FIND_IDENTIFIER does not reach it.
+			TSNode left = ts_node_child_by_field_name(node, "left", 4);
+			if (!ts_node_is_null(left)) {
+				string name = FindChildByType(left, content, "identifier");
+				if (name.empty()) {
+					TSNode generic = FindChildByTypeNode(left, "generic_type");
+					if (!ts_node_is_null(generic)) {
+						name = FindChildByType(generic, content, "identifier");
+					}
+				}
+				return name;
+			}
+		}
 		if (strcmp(node_type_str, "import_statement") == 0) {
 			// Check for aliased_import (import os as alias) — extract original module name
 			TSNode aliased = FindChildByTypeNode(node, "aliased_import");

@@ -82,7 +82,7 @@ Rust has several type definition constructs: - `struct`: Product types with name
 | `enum_item` | DEFINITION_CLASS \| Class::ENUM | CUSTOM |  |
 | `union_item` | DEFINITION_CLASS \| Class::REGULAR | CUSTOM |  |
 | `trait_item` | DEFINITION_CLASS \| Class::ABSTRACT | CUSTOM |  |
-| `type_item` | DEFINITION_CLASS \| Class::REGULAR | FIND_IDENTIFIER |  |
+| `type_item` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER |  |
 
 ## Implementation Blocks
 
@@ -299,7 +299,7 @@ Keywords are marked with IS_KEYWORD flag and get the same semantic type as the c
 | `enum` | DEFINITION_CLASS | NODE_TEXT |  |
 | `trait` | DEFINITION_CLASS | NODE_TEXT |  |
 | `impl` | DEFINITION_CLASS | NODE_TEXT |  |
-| `type` | DEFINITION_CLASS | NODE_TEXT |  |
+| `type` | DEFINITION_CLASS \| Class::ALIAS | NODE_TEXT |  |
 | `union` | DEFINITION_CLASS | NODE_TEXT |  |
 | `mod` | DEFINITION_MODULE | NODE_TEXT |  |
 | `use` | EXTERNAL_IMPORT | NODE_TEXT |  |

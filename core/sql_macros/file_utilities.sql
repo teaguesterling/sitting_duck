@@ -134,10 +134,11 @@ CREATE OR REPLACE MACRO ast_source_of_from(
                 name,
                 CASE
                     WHEN is_function_definition(semantic_type) THEN 'function'
+                    -- alias before class: an alias is also a class (#467)
+                    WHEN is_type_definition(semantic_type) THEN 'type'
                     WHEN is_class_definition(semantic_type) THEN 'class'
                     WHEN is_variable_definition(semantic_type) THEN 'variable'
                     WHEN is_module_definition(semantic_type) THEN 'module'
-                    WHEN is_type_definition(semantic_type) THEN 'type'
                     ELSE 'other'
                 END AS definition_kind,
                 type,

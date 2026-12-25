@@ -202,7 +202,7 @@ Kotlin type system: - Nullable types: `String?` - Platform types: `String!` (fro
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
-| `type_alias` | DEFINITION_CLASS | FIND_IDENTIFIER | Type alias - `typealias Name = Type` |
+| `type_alias` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER | Type alias - `typealias Name = Type` |
 | `user_type` | TYPE_REFERENCE | NONE | User type - class or interface type |
 | `nullable_type` | TYPE_REFERENCE | NONE | Nullable type - `Type?` |
 | `function_type` | TYPE_COMPOSITE | NONE | Function type - `(Params) -> Return` |
@@ -362,7 +362,7 @@ Parser error nodes
 | `object` | DEFINITION_CLASS | NODE_TEXT |  |
 | `package` | DEFINITION_MODULE | NODE_TEXT |  |
 | `set` | DEFINITION_FUNCTION | NODE_TEXT |  |
-| `typealias` | DEFINITION_CLASS | NODE_TEXT |  |
+| `typealias` | DEFINITION_CLASS \| Class::ALIAS | NODE_TEXT |  |
 | `val` | DEFINITION_VARIABLE | NODE_TEXT |  |
 | `var` | DEFINITION_VARIABLE | NODE_TEXT |  |
 | `break` | FLOW_JUMP | NODE_TEXT |  |

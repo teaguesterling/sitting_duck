@@ -103,7 +103,7 @@
  * @brief Type alias declaration: `type Name = SomeType`
  * Creates a named alias for a type expression
  */
-DEF_TYPE("type_alias_declaration", DEFINITION_CLASS, FIND_IDENTIFIER, VARIABLE_WITH_TYPE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("type_alias_declaration", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, FIND_IDENTIFIER, VARIABLE_WITH_TYPE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 
 /**
  * @brief Interface declaration: `interface Name { ... }`

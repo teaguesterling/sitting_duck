@@ -123,7 +123,7 @@ Type aliases and associated types
 
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
-| `typealias_declaration` | DEFINITION_CLASS \| Class::REGULAR | FIND_IDENTIFIER | Type alias - `typealias Name = ExistingType` |
+| `typealias_declaration` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER | Type alias - `typealias Name = ExistingType` |
 | `associatedtype_declaration` | DEFINITION_CLASS \| Class::ABSTRACT | FIND_IDENTIFIER | Associated type - protocol type placeholder |
 
 ## Control Flow
@@ -336,7 +336,7 @@ Swift has declaration keywords, statement keywords, expression keywords, and con
 | `static` | METADATA_ANNOTATION | NODE_TEXT |  |
 | `struct` | DEFINITION_CLASS | NODE_TEXT |  |
 | `subscript` | DEFINITION_FUNCTION | NODE_TEXT |  |
-| `typealias` | DEFINITION_CLASS | NODE_TEXT |  |
+| `typealias` | DEFINITION_CLASS \| Class::ALIAS | NODE_TEXT |  |
 | `var` | DEFINITION_VARIABLE | NODE_TEXT |  |
 
 ## Generics and Protocols
