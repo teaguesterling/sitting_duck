@@ -158,7 +158,7 @@ Fine-grained predicates for filtering by specific semantic types.
 | `is_class_definition(st)` | `DEFINITION_CLASS` | Class/struct/interface definitions |
 | `is_variable_definition(st)` | `DEFINITION_VARIABLE` | Variable declarations |
 | `is_module_definition(st)` | `DEFINITION_MODULE` | Module/namespace definitions |
-| `is_type_definition(st)` | `DEFINITION_TYPE` | ⚠️ Reserved — always `false` today. `DEFINITION_TYPE` does not exist yet; type aliases/typedefs currently classify as `DEFINITION_CLASS`, so use `is_class_definition(st)`. See issue #136. |
+| `is_type_definition(st)` | `DEFINITION_TYPE` | Typedefs and type aliases: `DEFINITION_CLASS` refined by `Class::ALIAS` (code `0xFA`). Tests the whole byte, so it is true for that code only. `is_class_definition(st)` is also true for it. |
 
 ```sql
 -- Find all function definitions

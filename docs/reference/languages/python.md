@@ -59,6 +59,7 @@ Classes use CLASS_WITH_METHODS native extraction to capture the class name, base
 | Node Type | Semantic Type | Name Extraction | Description |
 |-----------|---------------|-----------------|-------------|
 | `class_definition` | DEFINITION_CLASS | FIND_IDENTIFIER | Python class definitions including inheritance |
+| `type_alias_statement` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER |  |
 
 ## Variable Definitions
 

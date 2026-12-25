@@ -242,7 +242,7 @@ constexpr uint8_t AUGMENTED = 0x03;   // 11 - ||=, &&=, ??=
 namespace Class {
 constexpr uint8_t REGULAR = 0x00;  // 00 - Basic classes
 constexpr uint8_t ABSTRACT = 0x01; // 01 - Abstract classes, interfaces
-constexpr uint8_t GENERIC = 0x02;  // 10 - Template/generic classes
+constexpr uint8_t ALIAS = 0x02;    // 10 - typedef, type alias (still a class; 0xF8 | ALIAS = 0xFA)
 constexpr uint8_t ENUM = 0x03;     // 11 - Enums, union types
 } // namespace Class
 

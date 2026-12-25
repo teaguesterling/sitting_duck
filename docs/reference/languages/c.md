@@ -93,7 +93,7 @@ C distinguishes between declarations (prototypes) and definitions (implementatio
 | `struct_specifier` | DEFINITION_CLASS \| Class::REGULAR | FIND_IDENTIFIER | Struct definition: `struct name { fields };` |
 | `union_specifier` | DEFINITION_CLASS \| Class::REGULAR | FIND_IDENTIFIER | Union definition: `union name { fields };` |
 | `enum_specifier` | DEFINITION_CLASS \| Class::ENUM | FIND_IDENTIFIER | Enum definition: `enum name { values };` |
-| `type_definition` | DEFINITION_CLASS | CUSTOM | Type definition (alternate form) |
+| `type_definition` | DEFINITION_CLASS \| Class::ALIAS | CUSTOM | Type definition (alternate form) |
 | `field_declaration` | DEFINITION_VARIABLE \| Variable::FIELD | FIND_IN_DECLARATOR | Field in struct/union: `type name;` |
 | `enumerator` | DEFINITION_VARIABLE \| Variable::FIELD | FIND_IDENTIFIER | Enumerator: `NAME` or `NAME = value` in enum |
 | `parameter_declaration` | DEFINITION_VARIABLE \| Variable::PARAMETER | FIND_IN_DECLARATOR | Function parameter: `type name` in parameter list |

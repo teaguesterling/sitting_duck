@@ -38,9 +38,13 @@ CREATE OR REPLACE MACRO is_variable_definition(st) AS
 CREATE OR REPLACE MACRO is_module_definition(st) AS
     is_semantic_type(st, 'DEFINITION_MODULE');
 
--- Check if semantic_type is a type definition (typedef, type alias)
+-- Check if semantic_type is a type definition (typedef, type alias): 0xFA, which
+-- is DEFINITION_CLASS (0xF8) refined by Class::ALIAS. It tests the whole byte
+-- because is_semantic_type() masks the refinement bits, and there is no
+-- 'DEFINITION_TYPE' name. An alias is also a class: is_class_definition(st)
+-- stays true for it, so test this predicate before the class one.
 CREATE OR REPLACE MACRO is_type_definition(st) AS
-    is_semantic_type(st, 'DEFINITION_TYPE');
+    st = 250;
 
 -- =============================================================================
 -- Computation Predicates
@@ -352,10 +356,11 @@ CREATE OR REPLACE MACRO ast_source_of_from(
                 name,
                 CASE
                     WHEN is_function_definition(semantic_type) THEN 'function'
+                    -- alias before class: an alias is also a class (#467)
+                    WHEN is_type_definition(semantic_type) THEN 'type'
                     WHEN is_class_definition(semantic_type) THEN 'class'
                     WHEN is_variable_definition(semantic_type) THEN 'variable'
                     WHEN is_module_definition(semantic_type) THEN 'module'
-                    WHEN is_type_definition(semantic_type) THEN 'type'
                     ELSE 'other'
                 END AS definition_kind,
                 type,
@@ -456,10 +461,10 @@ CREATE OR REPLACE MACRO ast_source_of_from(
                                    (count(*) FILTER (WHERE m.language = 'duckdb'))::VARCHAR ||
                                    ' matched row(s) were parsed by the duckdb adapter, ' ||
                                    'which reports start_line = end_line = 1 for every ' ||
-                                   'node (tracker/bugs/043). The file can be read, but ' ||
 
 )SQLMACRO"
         R"SQLMACRO(
+                                   'node (tracker/bugs/043). The file can be read, but ' ||
                                    'the definition cannot be located inside it, so any ' ||
                                    'source returned would be the wrong lines. Parse with ' ||
                                    'a tree-sitter language.')
@@ -644,10 +649,11 @@ CREATE OR REPLACE MACRO ast_definitions_from(ast_table) AS TABLE
                 a.*,
                 CASE
                     WHEN is_function_definition(a.semantic_type) THEN 'function'
+                    -- alias before class: an alias is also a class (#467)
+                    WHEN is_type_definition(a.semantic_type) THEN 'type'
                     WHEN is_class_definition(a.semantic_type) THEN 'class'
                     WHEN is_variable_definition(a.semantic_type) THEN 'variable'
                     WHEN is_module_definition(a.semantic_type) THEN 'module'
-                    WHEN is_type_definition(a.semantic_type) THEN 'type'
                     WHEN is_definition(a.semantic_type) THEN 'other'
                     ELSE 'variable'
                 END AS own_kind
@@ -685,8 +691,8 @@ CREATE OR REPLACE MACRO ast_definitions_from(ast_table) AS TABLE
         ),
         strongest AS (
             SELECT file_path, survivor_id,
-                   arg_max(own_kind, CASE own_kind WHEN 'function' THEN 5 WHEN 'class' THEN 4
-                                     WHEN 'type' THEN 3 WHEN 'module' THEN 2 WHEN 'variable' THEN 1 ELSE 0 END) AS kind
+                   arg_max(own_kind, CASE own_kind WHEN 'function' THEN 6 WHEN 'type' THEN 5 WHEN 'class' THEN 4
+                                     WHEN 'module' THEN 2 WHEN 'variable' THEN 1 ELSE 0 END) AS kind
             FROM chain GROUP BY file_path, survivor_id
         )
     SELECT
@@ -810,10 +816,10 @@ CREATE OR REPLACE MACRO ast_containing_line(source, line_num, language := NULL) 
     )
     SELECT * FROM ast_containing_line_from('__ast_containing_line_src', line_num);
 
--- For an AST table you already parsed. `ast_table` is a table NAME (a string),
 
 )SQLMACRO"
         R"SQLMACRO(
+-- For an AST table you already parsed. `ast_table` is a table NAME (a string),
 -- resolved with query_table(): parse once with read_ast, query many times.
 -- There is no `language` parameter, because a parsed table carries its own.
 -- Usage:
@@ -11403,10 +11409,11 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 a.parameters,
                 CASE
                     WHEN is_function_definition(a.semantic_type) THEN 'function'
+                    -- alias before class: an alias is also a class (#467)
+                    WHEN is_type_definition(a.semantic_type) THEN 'type'
                     WHEN is_class_definition(a.semantic_type) THEN 'class'
                     WHEN is_variable_definition(a.semantic_type) THEN 'variable'
                     WHEN is_module_definition(a.semantic_type) THEN 'module'
-                    WHEN is_type_definition(a.semantic_type) THEN 'type'
                     ELSE 'other'
                 END AS definition_kind
             FROM ast a
@@ -11629,11 +11636,11 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                      ELSE '' END AS signature,
                 -- Whole source lines (see the header); a trailing empty line, from
                 -- a node that ends at column 0 of the next line, is not body.
-                CASE WHEN r.root_text IS NOT NULL AND d.start_line IS NOT NULL AND d.end_line IS NOT NULL
-                     THEN rtrim(array_to_string(
 
 )SQLMACRO"
         R"SQLMACRO(
+                CASE WHEN r.root_text IS NOT NULL AND d.start_line IS NOT NULL AND d.end_line IS NOT NULL
+                     THEN rtrim(array_to_string(
                               string_split(r.root_text, chr(10))[coalesce(ld.lead_line, d.start_line) - r.root_start + 1
                                                                 : d.end_line - r.root_start + 1],
                               chr(10)), chr(10))
@@ -11856,10 +11863,10 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                 WHEN EXISTS (SELECT 1 FROM tree_nodes WHERE start_byte IS NULL OR end_byte IS NULL) THEN error(
                     'ast_to_blocks: inlines := ''tree'' needs byte offsets, and ''' ||
                     (SELECT min(file_path) FROM tree_nodes WHERE start_byte IS NULL OR end_byte IS NULL) ||
-                    ''' was parsed without them. Parse with read_ast(..., source := ''full''), '
 
 )SQLMACRO"
         R"SQLMACRO(
+                    ''' was parsed without them. Parse with read_ast(..., source := ''full''), '
                     'or call ast_to_blocks(path, style := ''source'', inlines := ''tree'').')
                 WHEN EXISTS (SELECT 1 FROM tree_nodes r WHERE r.depth = 0
                              AND r.descendant_count + 1 <> (SELECT count(*) FROM tree_nodes n
@@ -12068,15 +12075,15 @@ CREATE OR REPLACE MACRO ast_to_blocks_from(
                               ELSE LEAST(base_heading_level + d.nest_depth,
                                          max_heading_level)
                          END::VARCHAR},
+
+)SQLMACRO"
+        R"SQLMACRO(
                     d.extent_attrs)
             FROM def_info d
             WHERE inlines = 'none'
 
             UNION ALL
 
-
-)SQLMACRO"
-        R"SQLMACRO(
             -- Summary style: one-line signature paragraph instead of a body.
             SELECT
                 d.file_path,

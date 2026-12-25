@@ -80,7 +80,7 @@ Go uses composition over inheritance: - `struct_type`: Product types with fields
 |-----------|---------------|-----------------|-------------|
 | `type_declaration` | EXECUTION_DECLARATION | FIND_IDENTIFIER | Struct and interface definitions |
 | `type_spec` | DEFINITION_CLASS | FIND_IDENTIFIER |  |
-| `type_alias` | DEFINITION_CLASS | FIND_IDENTIFIER |  |
+| `type_alias` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER |  |
 | `struct_type` | DEFINITION_CLASS \| Class::REGULAR | NONE |  |
 | `interface_type` | DEFINITION_CLASS \| Class::ABSTRACT | NONE |  |
 

@@ -172,7 +172,7 @@ DEF_TYPE("enum_specifier", DEFINITION_CLASS, FIND_IDENTIFIER, CLASS_WITH_METHODS
 /**
  * @brief Type definition (typedef or using)
  */
-DEF_TYPE("type_definition", DEFINITION_CLASS, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("type_definition", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 
 /**
  * @brief Base class clause: `: public Base, private Other`
@@ -228,7 +228,7 @@ DEF_TYPE("enumerator", DEFINITION_VARIABLE, FIND_IDENTIFIER, NONE, ASTNodeFlags:
 /**
  * @brief Type alias: `using Name = Type;`
  */
-DEF_TYPE("alias_declaration", DEFINITION_VARIABLE, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("alias_declaration", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION)
 
 /** @} */ // end cpp_variables
 
@@ -1253,7 +1253,7 @@ DEF_TYPE("namespace", DEFINITION_MODULE, NONE, NONE, ASTNodeFlags::IS_KEYWORD)
 DEF_TYPE("using", EXTERNAL_IMPORT, NONE, NONE, ASTNodeFlags::IS_KEYWORD)
 
 /** @brief typedef keyword */
-DEF_TYPE("typedef", DEFINITION_CLASS, NONE, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("typedef", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, NONE, NONE, ASTNodeFlags::IS_KEYWORD)
 
 /** @brief typename keyword */
 DEF_TYPE("typename", TYPE_GENERIC, NONE, NONE, ASTNodeFlags::IS_KEYWORD)

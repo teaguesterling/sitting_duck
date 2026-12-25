@@ -413,7 +413,7 @@ DEF_TYPE("import_list", EXTERNAL_IMPORT | SemanticRefinements::Import::MODULE, N
  */
 
 /// @brief Type alias - `typealias Name = Type`
-DEF_TYPE("type_alias", DEFINITION_CLASS, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("type_alias", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, FIND_IDENTIFIER, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
 
 /// @brief User type - class or interface type
 DEF_TYPE("user_type", TYPE_REFERENCE, NONE, NONE, 0)
@@ -593,7 +593,7 @@ DEF_TYPE("interface", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWOR
 DEF_TYPE("object", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
 DEF_TYPE("package", DEFINITION_MODULE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
 DEF_TYPE("set", DEFINITION_FUNCTION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
-DEF_TYPE("typealias", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("typealias", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
 DEF_TYPE("val", DEFINITION_VARIABLE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
 DEF_TYPE("var", DEFINITION_VARIABLE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
 /** @} */

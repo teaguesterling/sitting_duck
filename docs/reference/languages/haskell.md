@@ -91,7 +91,7 @@ Haskell type system: - `data Name = ...` - algebraic data type - `newtype Name =
 |-----------|---------------|-----------------|-------------|
 | `data_type` | DEFINITION_CLASS | FIND_IDENTIFIER | Data type declaration - `data List a = Nil \| Cons a (List a)` |
 | `newtype` | DEFINITION_CLASS | FIND_IDENTIFIER | Newtype declaration - `newtype Age = Age Int` |
-| `type_alias` | DEFINITION_CLASS | FIND_IDENTIFIER | Type alias - `type String = [Char]` |
+| `type_alias` | DEFINITION_CLASS \| Class::ALIAS | FIND_IDENTIFIER | Type alias - `type String = [Char]` |
 | `class_declaration` | DEFINITION_CLASS | FIND_IDENTIFIER | Class declaration - `class Eq a where (==) :: a -> a -> Bool` |
 | `instance_declaration` | DEFINITION_CLASS | FIND_IDENTIFIER | Instance declaration - `instance Eq Int where ...` |
 

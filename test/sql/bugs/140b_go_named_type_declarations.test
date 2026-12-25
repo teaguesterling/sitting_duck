@@ -52,13 +52,20 @@ query TT
 SELECT name, definition_type FROM ast_definitions('test/data/go/types/type_declarations.go')
 WHERE definition_type = 'class' ORDER BY start_line;
 ----
-Celsius	class
 Counter	class
 Pair	class
 Reader	class
 Meters	class
 Grams	class
 unexported	class
+
+# `type Celsius = float64` is an alias, so since #467 it reads 'type', not
+# 'class' (DEFINITION_CLASS refined by Class::ALIAS).
+query TT
+SELECT name, definition_type FROM ast_definitions('test/data/go/types/type_declarations.go')
+WHERE definition_type = 'type' ORDER BY start_line;
+----
+Celsius	type
 
 # =============================================================================
 # 2. `.class` NAMES THE TYPE, NOT ITS UNNAMED BODY

@@ -22,9 +22,13 @@ CREATE OR REPLACE MACRO is_variable_definition(st) AS
 CREATE OR REPLACE MACRO is_module_definition(st) AS
     is_semantic_type(st, 'DEFINITION_MODULE');
 
--- Check if semantic_type is a type definition (typedef, type alias)
+-- Check if semantic_type is a type definition (typedef, type alias): 0xFA, which
+-- is DEFINITION_CLASS (0xF8) refined by Class::ALIAS. It tests the whole byte
+-- because is_semantic_type() masks the refinement bits, and there is no
+-- 'DEFINITION_TYPE' name. An alias is also a class: is_class_definition(st)
+-- stays true for it, so test this predicate before the class one.
 CREATE OR REPLACE MACRO is_type_definition(st) AS
-    is_semantic_type(st, 'DEFINITION_TYPE');
+    st = 250;
 
 -- =============================================================================
 -- Computation Predicates
