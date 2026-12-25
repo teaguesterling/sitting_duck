@@ -523,12 +523,12 @@ CREATE OR REPLACE MACRO ast_resolve(
         ),
         -- Pick the closest definition (highest scope_distance = innermost scope)
         resolved AS (
-            SELECT DISTINCT ON (ref_node_id)
+            SELECT DISTINCT ON (file_path, ref_node_id)
                 ref_node_id, ref_name, ref_type, ref_line, file_path,
                 def_node_id, def_type, def_line, def_qualified_name,
                 scope_distance as scope_hops
             FROM candidates
-            ORDER BY ref_node_id, scope_distance DESC
+            ORDER BY file_path, ref_node_id, scope_distance DESC
         )
     SELECT * FROM resolved
     ORDER BY file_path, ref_line;
@@ -972,11 +972,11 @@ CREATE OR REPLACE MACRO ast_find_references(
         ),
         -- Pick closest definition per reference (innermost scope)
         in_file_refs AS (
-            SELECT DISTINCT ON (ref_node_id)
+            SELECT DISTINCT ON (file_path, ref_node_id)
                 ref_node_id, ref_line, ref_type, file_path, parent_id,
                 def_node_id, def_line
             FROM candidates
-            ORDER BY ref_node_id, scope_distance DESC
+            ORDER BY file_path, ref_node_id, scope_distance DESC
         ),
         -- Calls through an import (`from a import f`, `a.f()`, `a::f()`, an alias) are
         -- matched by ast_callers_of itself, once per module that defines the target:
