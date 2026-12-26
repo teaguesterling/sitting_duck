@@ -45,8 +45,8 @@ SELECT is_module_definition(semantic_type_code('DEFINITION_MODULE'));
 ----
 true
 
-# Test is_type_definition - note: DEFINITION_TYPE doesn't exist yet
-# This predicate exists but returns false for all current types
+# Test is_type_definition: true only for the alias refinement (0xFA, #467).
+# A plain DEFINITION_CLASS (0xF8) is not an alias, so it is false.
 query I
 SELECT is_type_definition(semantic_type_code('DEFINITION_CLASS'));
 ----

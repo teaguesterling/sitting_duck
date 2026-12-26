@@ -262,6 +262,21 @@ inline bool RefineSemanticTypeByContext<PythonAdapter>(TSNode node, bool is_name
 	return false;
 }
 
+// SQL `create_type` is declared an alias (Class::ALIAS). Only the ENUM form,
+// `CREATE TYPE x AS ENUM (...)`, is an enum (Class::ENUM, as in the other
+// languages); the grammar shows it as a direct `keyword_enum` child. The struct
+// and settings forms have no such child and stay aliases.
+template <>
+inline bool RefineSemanticTypeByContext<SQLAdapter>(TSNode node, bool is_named, uint8_t &semantic_type,
+                                                    uint8_t & /*flags*/) {
+	if (!is_named || std::strcmp(ts_node_type(node), "create_type") != 0 ||
+	    !HasDirectChildOfType(node, "keyword_enum")) {
+		return false;
+	}
+	semantic_type = SemanticTypes::DEFINITION_CLASS | SemanticRefinements::Class::ENUM;
+	return true;
+}
+
 // Dart has no node spanning a call: `f(x)` is `identifier f` then a sibling
 // `selector > argument_part`. A selector that holds an argument_part is the call.
 template <>

@@ -17,7 +17,7 @@ LOAD sitting_duck;
 #   COLLAPSE  a binding whose DIRECT parent is a binding with the same name is
 #             dropped; the outermost row survives, with its own lines.
 #   KIND      the strongest kind in the collapsed chain:
-#             function > class > type > module > variable.
+#             function > type > class > module > variable.
 #
 # #288 is the first half: the macro filtered on semantic type only, so a name
 # the bare-name hook binds (role DEFINITION, semantic type NAME_IDENTIFIER)

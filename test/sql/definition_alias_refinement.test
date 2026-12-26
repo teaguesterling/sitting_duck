@@ -106,13 +106,13 @@ query III
 SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE mood AS ENUM (''a'',''b'');', 'sql')
 WHERE type IN ('create_type') ORDER BY type;
 ----
-create_type	mood	250
+create_type	mood	251
 
 query III
 SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE mood AS ENUM (''a'',''b'');', 'duckdb')
 WHERE type IN ('create_type') ORDER BY type;
 ----
-create_type	mood	250
+create_type	mood	251
 
 query III
 SELECT type, name, semantic_type::UTINYINT FROM parse_ast('type Vector = list[float]', 'python')

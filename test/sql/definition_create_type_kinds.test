@@ -1,0 +1,50 @@
+# name: test/sql/definition_create_type_kinds.test
+# description: #467 follow-up - non-ENUM CREATE TYPE stays an alias (0xFA); same-name typedef kind
+# group: [sql]
+#
+# WHY: only CREATE TYPE ... AS ENUM is Class::ENUM (definition_enum_refinement.test).
+# Every other form is still Class::ALIAS (0xFA).
+#
+# Also pins the collapsed-chain kind of a same-name C typedef-of-struct: the
+# typedef (an alias, kind 'type') outranks the struct inside it (kind 'class').
+# That ranking changed in #505 (function > type > class) and had no test.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# -----------------------------------------------------------------------------
+# Every other CREATE TYPE form stays an alias: 250
+# -----------------------------------------------------------------------------
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE pt AS (x INT, y INT);', 'sql')
+WHERE type = 'create_type';
+----
+create_type	pt	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE pt AS STRUCT(x INT, y INT);', 'duckdb')
+WHERE type = 'create_type';
+----
+create_type	pt	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE myint AS INTEGER;', 'duckdb')
+WHERE type = 'create_type';
+----
+create_type	myint	250
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE u AS UNION(a INT, b VARCHAR);', 'duckdb')
+WHERE type = 'create_type';
+----
+create_type	u	250
+
+# -----------------------------------------------------------------------------
+# F1: kind of a same-name typedef-of-struct in the collapsed chain
+# -----------------------------------------------------------------------------
+query II
+SELECT name, definition_type FROM ast_definitions('test/data/c/typedef_same_name.c') WHERE name = 'P';
+----
+P	type
