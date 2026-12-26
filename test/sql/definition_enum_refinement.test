@@ -1,0 +1,42 @@
+# name: test/sql/definition_enum_refinement.test
+# description: #467 follow-up - SQL/DuckDB CREATE TYPE ... AS ENUM is Class::ENUM (0xFB)
+# group: [sql]
+#
+# WHY: #505 gave every SQL and DuckDB create_type Class::ALIAS (0xFA). Other
+# languages mark an enum with Class::ENUM (0xFB), so a SQL enum should too. Only
+# the ENUM form moves; every other CREATE TYPE form is still an alias (0xFA).
+#
+# The other CREATE TYPE forms and the kind ranking are in definition_create_type_kinds.test.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# -----------------------------------------------------------------------------
+# ENUM form: 251
+# -----------------------------------------------------------------------------
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE mood AS ENUM (''a'',''b'');', 'sql')
+WHERE type = 'create_type';
+----
+create_type	mood	251
+
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE mood AS ENUM (''a'',''b'');', 'duckdb')
+WHERE type = 'create_type';
+----
+create_type	mood	251
+
+# DuckDB: the enum built from a query has no literal list, and is still an enum.
+query III
+SELECT type, name, semantic_type::UTINYINT FROM parse_ast('CREATE TYPE mood AS ENUM (SELECT ''a'');', 'duckdb')
+WHERE type = 'create_type';
+----
+create_type	mood	251
+
+# An enum is still a class definition.
+query I
+SELECT is_class_definition(251::UTINYINT) AND is_definition(251::UTINYINT) AND NOT is_type_definition(251::UTINYINT);
+----
+true

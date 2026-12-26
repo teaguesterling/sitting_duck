@@ -492,7 +492,11 @@ vector<ASTNode> DuckDBAdapter::ConvertCreateStatement(const CreateStatement &stm
 		const auto &type_info = info.Cast<CreateTypeInfo>();
 		name = CreateTypeEntryName(type_info, QualifiedNameTag());
 		node_type = "create_type";
-		semantic_type = SemanticTypes::DEFINITION_CLASS | SemanticRefinements::Class::ALIAS;
+		// An enum is Class::ENUM, as in the other languages; every other form is an alias.
+		// ENUM(SELECT ...) has no literal list: the parser leaves the type INVALID and sets the query.
+		const bool is_enum = type_info.type.id() == LogicalTypeId::ENUM || type_info.query != nullptr;
+		semantic_type = SemanticTypes::DEFINITION_CLASS |
+		                (is_enum ? SemanticRefinements::Class::ENUM : SemanticRefinements::Class::ALIAS);
 		break;
 	}
 	case CatalogType::INDEX_ENTRY: {
