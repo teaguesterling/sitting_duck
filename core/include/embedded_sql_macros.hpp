@@ -5105,6 +5105,21 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                    -- a function's declarator): the enclosing construct is matched
                    -- instead, so a class selects each construct once (#139).
                    AND NOT is_constituent(a.flags)))
+          -- Parent dedup (#131): an operator token (`+`, `<`, `.`) whose parent
+          -- already matched the same selector is the same operation, so it is
+          -- dropped and the enclosing expression stands for it. A token is a
+          -- leaf whose type is its own text; a named leaf (`identifier`) is not.
+          AND NOT (sp.class_filter IS NOT NULL
+                   AND a.descendant_count = 0 AND a.type = a.peek
+                   AND EXISTS (
+                       SELECT 1 FROM ast par
+                       WHERE par.file_path = a.file_path
+                         AND par.node_id = a.parent_id
+                         AND (sp.type_filter IS NULL OR par.type = sp.type_filter)
+                         AND (sp.name_filter IS NULL OR par.name = sp.name_filter)
+                         AND is_semantic_type(par.semantic_type, UPPER(sp.class_filter))
+                         AND NOT is_syntax_only(par.flags)
+                         AND NOT is_constituent(par.flags)))
 
         UNION ALL
 
@@ -5124,6 +5139,24 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                      OR (is_semantic_type(a2.semantic_type, UPPER(f.class_filter))
                          AND NOT is_syntax_only(a2.flags)
                          AND NOT is_constituent(a2.flags))))
+          -- Parent dedup (#131), per item: a token is dropped only when its
+          -- parent matches the same item that the token matched.
+          AND NOT (a.descendant_count = 0 AND a.type = a.peek
+                   AND EXISTS (
+                       SELECT 1 FROM ast par, list_filters f
+                       WHERE par.file_path = a.file_path
+                         AND par.node_id = a.parent_id
+                         AND f.class_filter IS NOT NULL
+                         AND (f.type_filter IS NULL OR par.type = f.type_filter)
+                         AND (f.name_filter IS NULL OR par.name = f.name_filter)
+                         AND is_semantic_type(par.semantic_type, UPPER(f.class_filter))
+                         AND NOT is_syntax_only(par.flags)
+                         AND NOT is_constituent(par.flags)
+                         AND (f.type_filter IS NULL OR a.type = f.type_filter)
+                         AND (f.name_filter IS NULL OR a.name = f.name_filter)
+                         AND is_semantic_type(a.semantic_type, UPPER(f.class_filter))
+                         AND NOT is_syntax_only(a.flags)
+                         AND NOT is_constituent(a.flags)))
 
         UNION ALL
 
@@ -5217,6 +5250,9 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                   AND adj.sibling_index < a.sibling_index
                   AND NOT is_syntax_only(adj.flags)
                   AND NOT is_constituent(adj.flags)
+
+)SQLMACRO"
+        R"SQLMACRO(
                   -- the nearest meaningful sibling before `a`
                   AND adj.sibling_index = (
                       SELECT max(s2.sibling_index) FROM ast s2
@@ -5259,9 +5295,6 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
               AND (h.has_type IS NULL OR d.type = h.has_type)
               AND (h.has_name IS NULL OR d.name = h.has_name)
               -- A .class has-target means a CONSTRUCT, so skip syntax-only tokens
-
-)SQLMACRO"
-        R"SQLMACRO(
               -- (the `def` keyword shares DEFINITION_FUNCTION) and constituents
               -- (string content, import specifiers) — same as the standalone
               -- .class arm. Explicit :has(type)/:has(#name) are NOT filtered, so
@@ -5450,6 +5483,9 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
             WHEN 'empty' THEN a.children_count = 0
             WHEN 'root' THEN a.depth = 0
 
+
+)SQLMACRO"
+        R"SQLMACRO(
             -- :named — has a non-empty name
             WHEN 'named' THEN a.name IS NOT NULL AND a.name != ''
 
@@ -5482,9 +5518,6 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
             --
             -- SEMANTICS: **direct, name-matched (NOT resolved)** — see 043.
             -- The containment edge (which function a call sits in) IS precise: it is
-
-)SQLMACRO"
-        R"SQLMACRO(
             -- scope.function, computed at parse time. What is NOT precise is `name`.
             -- `:calls(foo)` means "directly contains a call expression whose callee
             -- text is literally 'foo'" — it does NOT mean "calls the definition foo".
@@ -5681,6 +5714,9 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
     -- scope.function) — the imprecision is semantic, not a scaling problem.
     -- Precise attribution needs the resolver (043 Part C).
     --
+
+)SQLMACRO"
+        R"SQLMACRO(
     -- Also note this is an INNER join to the calling function, so module-level call
     -- sites (no enclosing function) are DROPPED — use ::call-sites for those.
     pe_callers AS (
@@ -5716,9 +5752,6 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
     -- inconsistent with :calls. Equi-join on the callee's precomputed
     -- scope.function — also bounded, no per-node subtree scan.
     --
-
-)SQLMACRO"
-        R"SQLMACRO(
     -- SEMANTICS: **direct, name-matched (NOT resolved)** — see 043.
     -- Unlike ::callers, the EDGE here involves no name at all: it is a pure
     -- equi-join `callee.scope.function = m.node_id`, so "which calls sit directly
@@ -8588,6 +8621,24 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                    -- a function's declarator): the enclosing construct is matched
                    -- instead, so a class selects each construct once (#139).
                    AND NOT is_constituent(a.flags)))
+          -- Parent dedup (#131): an operator token (`+`, `<`, `.`) whose parent
+          -- already matched the same selector is the same operation, so it is
+          -- dropped and the enclosing expression stands for it. A token is a
+          -- leaf whose type is its own text; a named leaf (`identifier`) is not.
+          AND NOT (sp.class_filter IS NOT NULL
+                   AND a.descendant_count = 0 AND a.type = a.peek
+                   AND EXISTS (
+                       SELECT 1 FROM ast par
+                       WHERE par.file_path = a.file_path
+                         AND par.node_id = a.parent_id
+                         AND (sp.type_filter IS NULL OR par.type = sp.type_filter)
+                         AND (sp.name_filter IS NULL OR par.name = sp.name_filter)
+                         AND is_semantic_type(par.semantic_type, UPPER(sp.class_filter))
+                         AND NOT is_syntax_only(par.flags)
+
+)SQLMACRO"
+        R"SQLMACRO(
+                         AND NOT is_constituent(par.flags)))
 
         UNION ALL
 
@@ -8606,10 +8657,25 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                 AND (f.class_filter IS NULL
                      OR (is_semantic_type(a2.semantic_type, UPPER(f.class_filter))
                          AND NOT is_syntax_only(a2.flags)
-
-)SQLMACRO"
-        R"SQLMACRO(
                          AND NOT is_constituent(a2.flags))))
+          -- Parent dedup (#131), per item: a token is dropped only when its
+          -- parent matches the same item that the token matched.
+          AND NOT (a.descendant_count = 0 AND a.type = a.peek
+                   AND EXISTS (
+                       SELECT 1 FROM ast par, list_filters f
+                       WHERE par.file_path = a.file_path
+                         AND par.node_id = a.parent_id
+                         AND f.class_filter IS NOT NULL
+                         AND (f.type_filter IS NULL OR par.type = f.type_filter)
+                         AND (f.name_filter IS NULL OR par.name = f.name_filter)
+                         AND is_semantic_type(par.semantic_type, UPPER(f.class_filter))
+                         AND NOT is_syntax_only(par.flags)
+                         AND NOT is_constituent(par.flags)
+                         AND (f.type_filter IS NULL OR a.type = f.type_filter)
+                         AND (f.name_filter IS NULL OR a.name = f.name_filter)
+                         AND is_semantic_type(a.semantic_type, UPPER(f.class_filter))
+                         AND NOT is_syntax_only(a.flags)
+                         AND NOT is_constituent(a.flags)))
 
         UNION ALL
 
@@ -8829,6 +8895,9 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
             -- Native extraction: annotations string
             WHEN ac.attr_name = 'annotation' THEN
                 CASE ac.attr_op WHEN '*=' THEN a.annotations LIKE '%' || ac.attr_value_esc || '%' ESCAPE '\'
+
+)SQLMACRO"
+        R"SQLMACRO(
                                 WHEN '^=' THEN a.annotations LIKE ac.attr_value_esc || '%' ESCAPE '\'
                                 WHEN '$=' THEN a.annotations LIKE '%' || ac.attr_value_esc ESCAPE '\'
                                 ELSE a.annotations = ac.attr_value END
@@ -8859,9 +8928,6 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
             -- NULL-definite via the enclosing COALESCE) those never match.
             WHEN ac.attr_name = 'receiver' THEN
                 CASE ac.attr_op WHEN '*=' THEN a.receiver LIKE '%' || ac.attr_value_esc || '%' ESCAPE '\'
-
-)SQLMACRO"
-        R"SQLMACRO(
                                 WHEN '^=' THEN a.receiver LIKE ac.attr_value_esc || '%' ESCAPE '\'
                                 WHEN '$=' THEN a.receiver LIKE '%' || ac.attr_value_esc ESCAPE '\'
                                 ELSE a.receiver = ac.attr_value END
@@ -9039,6 +9105,9 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
             -- Alias -> kind resolution reuses is_semantic_type (so .func/.method,
             -- .struct/.trait, .namespace/.package all resolve). A .class that isn't
             -- function/class/module, and #name on the keyword form, are rejected in
+
+)SQLMACRO"
+        R"SQLMACRO(
             -- scope_arg_validation (Tier 2 / #145).
             WHEN 'is-scope' THEN
                 is_scope(a.flags)
@@ -9073,9 +9142,6 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
             WHEN 'in-scope' THEN h.pc_id IS NOT NULL  -- pc_hits
 
             -- :precedes(type) — this node comes before a sibling of the given type
-
-)SQLMACRO"
-        R"SQLMACRO(
             WHEN 'precedes' THEN h.pc_id IS NOT NULL  -- pc_hits
 
             -- :follows(type) — this node comes after a sibling of the given type

@@ -2047,6 +2047,21 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                    -- a function's declarator): the enclosing construct is matched
                    -- instead, so a class selects each construct once (#139).
                    AND NOT is_constituent(a.flags)))
+          -- Parent dedup (#131): an operator token (`+`, `<`, `.`) whose parent
+          -- already matched the same selector is the same operation, so it is
+          -- dropped and the enclosing expression stands for it. A token is a
+          -- leaf whose type is its own text; a named leaf (`identifier`) is not.
+          AND NOT (sp.class_filter IS NOT NULL
+                   AND a.descendant_count = 0 AND a.type = a.peek
+                   AND EXISTS (
+                       SELECT 1 FROM ast par
+                       WHERE par.file_path = a.file_path
+                         AND par.node_id = a.parent_id
+                         AND (sp.type_filter IS NULL OR par.type = sp.type_filter)
+                         AND (sp.name_filter IS NULL OR par.name = sp.name_filter)
+                         AND is_semantic_type(par.semantic_type, UPPER(sp.class_filter))
+                         AND NOT is_syntax_only(par.flags)
+                         AND NOT is_constituent(par.flags)))
 
         UNION ALL
 
@@ -2066,6 +2081,24 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
                      OR (is_semantic_type(a2.semantic_type, UPPER(f.class_filter))
                          AND NOT is_syntax_only(a2.flags)
                          AND NOT is_constituent(a2.flags))))
+          -- Parent dedup (#131), per item: a token is dropped only when its
+          -- parent matches the same item that the token matched.
+          AND NOT (a.descendant_count = 0 AND a.type = a.peek
+                   AND EXISTS (
+                       SELECT 1 FROM ast par, list_filters f
+                       WHERE par.file_path = a.file_path
+                         AND par.node_id = a.parent_id
+                         AND f.class_filter IS NOT NULL
+                         AND (f.type_filter IS NULL OR par.type = f.type_filter)
+                         AND (f.name_filter IS NULL OR par.name = f.name_filter)
+                         AND is_semantic_type(par.semantic_type, UPPER(f.class_filter))
+                         AND NOT is_syntax_only(par.flags)
+                         AND NOT is_constituent(par.flags)
+                         AND (f.type_filter IS NULL OR a.type = f.type_filter)
+                         AND (f.name_filter IS NULL OR a.name = f.name_filter)
+                         AND is_semantic_type(a.semantic_type, UPPER(f.class_filter))
+                         AND NOT is_syntax_only(a.flags)
+                         AND NOT is_constituent(a.flags)))
 
         UNION ALL
 
