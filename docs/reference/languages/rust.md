@@ -369,6 +369,7 @@ Individual operator symbols
 | `..` | OPERATOR_ARITHMETIC | NODE_TEXT |  |
 | `..=` | OPERATOR_ARITHMETIC | NODE_TEXT |  |
 | `?` | FLOW_CONDITIONAL | NODE_TEXT |  |
+| `try_expression` | FLOW_CONDITIONAL | NONE |  |
 
 ## Punctuation
 
