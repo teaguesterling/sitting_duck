@@ -472,6 +472,48 @@ def instantiated_tags():
 
 # --------------------------------------------------------------------------
 
+def skip_findings(no_grammar, skipped_ok):
+    """Languages whose grammar could not be read, and are not listed in the
+    spec's `skipped_ok`, plus listed ones that are no longer skipped.
+
+    A silent skip is how a deleted grammar directory used to pass: the language
+    dropped out of the input set and the gate still printed OK."""
+    out = []
+    for language in sorted(set(no_grammar) - set(skipped_ok)):
+        out.append(f"{language}: no grammar found, so none of its literals were judged, "
+                   f"and it is not listed under native_extraction.skipped_ok")
+    for language in sorted(set(skipped_ok) - set(no_grammar)):
+        out.append(f"{language} is listed under native_extraction.skipped_ok, but its "
+                   f"grammar is now readable. Remove the entry")
+    return out
+
+
+def floor_findings(judged, floor):
+    """Languages whose judged-literal count fell below the spec's floor.
+
+    A dropped header or table lowers the count and nothing else; a count above
+    the floor passes, so adding dispatch never needs a spec edit. A language
+    with literals and no floor entry fails, and so does a floor entry for a
+    language with no literals: both would let a language leave the gate."""
+    out = []
+    for language, got in sorted(judged.items()):
+        if got > 0 and language not in floor:
+            out.append(f"{language}: {got} dispatch literals judged, but no entry in "
+                       f"native_extraction.dispatch_literal_floor. Add `{language}: {got}`")
+    for language, minimum in sorted(floor.items()):
+        if judged.get(language, 0) == 0 and minimum == 0:
+            out.append(f"{language}: floor entry of 0 for a language with no dispatch "
+                       f"literals. Remove the entry")
+    for language, minimum in sorted(floor.items()):
+        got = judged.get(language, 0)
+        if got < minimum:
+            out.append(f"{language}: {got} dispatch literals judged, below the floor of "
+                       f"{minimum} in native_extraction.dispatch_literal_floor. A header or "
+                       f"table was dropped or stopped matching; if the removal is intended, "
+                       f"lower the floor")
+    return out
+
+
 def self_test() -> int:
     """Planted-fault control: prove each check can fail, not just pass.
 
@@ -600,8 +642,26 @@ def self_test() -> int:
                   f"{decode_c_string(raw)!r}, want {want!r}")
             return 1
 
+    # Skip gate: an unlisted skip fails, a listed one passes, a stale listing fails.
+    if len(skip_findings(["alpha", "omega"], ["alpha"])) != 1 \
+            or skip_findings(["alpha"], ["alpha"]) \
+            or len(skip_findings([], ["alpha"])) != 1:
+        print("::error::self-test FAILED: the skip gate did not fail exactly on an "
+              "unlisted skip and a stale skipped_ok entry")
+        return 1
+    # Floor gate: below fails, equal and above pass, a language with no count fails.
+    if len(floor_findings({"alpha": 9, "omega": 10, "gone": 11}, {"alpha": 10, "omega": 10, "gone": 11})) != 1 \
+            or floor_findings({"alpha": 12}, {"alpha": 10}) \
+            or len(floor_findings({}, {"alpha": 10})) != 1 \
+            or len(floor_findings({"alpha": 10, "beta": 3}, {"alpha": 10})) != 1 \
+            or len(floor_findings({"alpha": 10, "beta": 0}, {"alpha": 10, "beta": 0})) != 1:
+        print("::error::self-test FAILED: the floor gate did not fail exactly on a "
+              "count below its floor")
+        return 1
+
     print("self-test OK: all three checks fail on a planted fault — a dead == "
           "dispatch, a map that ends where it ends, a tag that misses its key — "
+          "plus an unlisted skip and a count below its floor — "
           "and text- and parameter-bound sites stay unjudged")
     return 0
 
@@ -614,6 +674,9 @@ def main() -> int:
     baseline = {}
     for entry in (spec.get("native_extraction") or {}).get("dead_dispatch") or []:
         baseline[(entry["check"], entry["language"], entry["literal"])] = entry
+
+    skipped_ok = (spec.get("native_extraction") or {}).get("skipped_ok") or []
+    floor = (spec.get("native_extraction") or {}).get("dispatch_literal_floor") or {}
 
     headers = {p.name.replace("_native_extractors.hpp", ""): p
                for p in (ROOT / "core" / "include").glob("*_native_extractors.hpp")}
@@ -731,6 +794,15 @@ def main() -> int:
               "the table moved or its shape changed")
         return 1
 
+    # ---- skips and floors: a language that dropped out is not a pass ----
+    gaps = skip_findings(no_grammar, skipped_ok) + floor_findings(judged, floor)
+    if "--emit-floor" in sys.argv:
+        for language, count in sorted(judged.items()):
+            print(f"    {language}: {count}")
+        return 0
+    if not floor:
+        gaps.append("native_extraction.dispatch_literal_floor is missing or empty")
+
     # ---- baseline, both directions ----
     found_keys = {(check, lang, lit) for check, lang, lit, _, _ in findings}
     new = [f for f in findings if (f[0], f[1], f[2]) not in baseline]
@@ -771,7 +843,13 @@ def main() -> int:
                   f"it. Remove the baseline entry.")
         print(f"\n{len(stale)} stale baseline entr(ies)")
 
-    if new or stale:
+    if gaps:
+        print()
+        for gap in gaps:
+            print(f"::error file=spec/abi/module-abi.yaml::{gap}")
+        print(f"\n{len(gaps)} skipped or shrunken language(s)")
+
+    if new or stale or gaps:
         return 1
 
     if baseline:
