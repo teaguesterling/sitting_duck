@@ -728,6 +728,17 @@ struct NativeExtractionTraits<CSharpAdapter> {
 // Main Template Dispatch Function (Zero Virtual Calls)
 //==============================================================================
 
+// An enumerator this switch does not name is a build error (#259), not a silent empty context. GCC, clang and
+// emscripten take -Wswitch; MSVC reports the same omission as C4062, which is off by default and so is raised
+// here. The switch has no `default:` because a default would hide the omission from the compiler.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(error : 4062)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wswitch"
+#endif
+
 // Dynamic strategy dispatch function - called from hot loop
 template <typename AdapterType>
 NativeContext ExtractNativeContextTemplated(TSNode node, const string &content, NativeExtractionStrategy strategy) {
@@ -764,11 +775,26 @@ NativeContext ExtractNativeContextTemplated(TSNode node, const string &content, 
 	case NativeExtractionStrategy::CUSTOM:
 		return NativeExtractionTraits<AdapterType>::template ExtractorType<NativeExtractionStrategy::CUSTOM>::Extract(
 		    node, content);
+	// NONE, and the enumerators the spec lists as `reserved` (spec/abi/module-abi.yaml): no extractor exists
+	// for them, so they return the empty context. Naming each one keeps the switch exhaustive.
 	case NativeExtractionStrategy::NONE:
-	default:
-		return NativeContext(); // Return empty context for NONE or unknown strategies
+	case NativeExtractionStrategy::GENERIC_FUNCTION:
+	case NativeExtractionStrategy::METHOD_DEFINITION:
+	case NativeExtractionStrategy::INTERFACE_DEFINITION:
+	case NativeExtractionStrategy::ENUM_DEFINITION:
+	case NativeExtractionStrategy::IMPORT_STATEMENT:
+	case NativeExtractionStrategy::EXPORT_STATEMENT:
+		return NativeContext();
 	}
+	// Not reached for a valid enumerator; an out-of-range value from a corrupt table still gets the empty context.
+	return NativeContext();
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 //==============================================================================
 // Helper Functions for Common Extraction Patterns

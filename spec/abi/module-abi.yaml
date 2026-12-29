@@ -418,6 +418,46 @@ native_extraction:
     - {check: dispatch, language: typescript, literal: "string_literal"}   # typescript_native_extractors.hpp:1066
     - {check: table, language: swift, literal: "init_expression"}   # function_call_extractor.hpp:202
 
+  # Languages whose grammar scan is allowed to be skipped. A language not
+  # listed here whose grammar cannot be read fails verify_native_dispatch.py;
+  # a listed one that becomes readable fails too, so the list only shrinks.
+  # tsx reads typescript's table and has no grammar directory of its own.
+  skipped_ok:
+    - tsx
+
+  # Minimum ts_node_type-bound dispatch literals the gate must judge per
+  # language, set to the count measured on 2026-12-29 (1380 in total). A
+  # dropped header or table lowers a count and fails; a count above the floor
+  # passes. Lower an entry only when dispatch is removed on purpose.
+  dispatch_literal_floor:
+    bash: 17
+    c: 38
+    cpp: 119
+    csharp: 48
+    css: 39
+    dart: 119
+    go: 45
+    graphql: 4
+    hcl: 17
+    html: 23
+    java: 116
+    javascript: 34
+    json: 1
+    kotlin: 66
+    lua: 15
+    markdown: 7
+    php: 51
+    python: 135
+    r: 19
+    ruby: 24
+    rust: 59
+    sql: 103
+    swift: 93
+    toml: 21
+    typescript: 147
+    yaml: 2
+    zig: 18
+
 # Bare name-binding hooks (#64). A plain identifier is generically a
 # NAME_REFERENCE; in some parent contexts it introduces a name instead. Those
 # positions have no distinct wrapper node, so the rule cannot come from the .def
@@ -426,6 +466,8 @@ native_extraction:
 # Both default to false, so a module that specializes neither is correct -- it
 # declares that the language has no bare binding context. Listing the
 # specializations here makes adding one a deliberate spec edit.
+
+
 hooks:
 
   IsBareNameDefinitionParent:

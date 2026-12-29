@@ -23,11 +23,13 @@ Neither existing gate can see that shape:
 This gate reads spec/abi/module-abi.yaml as the authority and reports the
 sources that disagree with it. Five checks:
 
-  1. the dispatcher's switch handles exactly the `dispatched` strategies
+  1. the dispatcher's switch dispatches exactly the `dispatched` strategies (a
+     case that returns the empty context is not dispatch; it is how the
+     `reserved` enumerators and NONE are named, so the compiler sees them)
   2. `dispatched` + `reserved` equal the NativeExtractionStrategy enum, BOTH
      ways, so a stale spec entry cannot make its own bucket pass
-  3. no declaration table names a `reserved` strategy (it would reach
-     `default:` and return an empty context)
+  3. no declaration table names a `reserved` strategy (it would return
+     the empty context)
   4. every language declaring a non-NONE strategy has a traits mapping, or is
      named in `unmapped` with a matching count
   5. DENOMINATOR: every per-language adapter resolves to a declaration table,
@@ -44,9 +46,9 @@ SCOPE, stated because a gate's blind spots matter more than its checks:
   * Static. It reads headers and declaration tables, never a built binary, so it
     runs on a bare checkout. It says nothing about whether an extractor that
     EXISTS returns the right answer -- that is the conformance kit's job.
-  * `DEF_TYPE` only. `DEF_TYPE_ANON` (#215) carries its own strategies and is
-    outside this gate, as it is outside the kit's `.def` scan. Making both
-    namedness-aware is one follow-up, not two.
+  * `DEF_TYPE` and `DEF_TYPE_ANON` (#215) rows are both read for declared
+    strategies (#259). The conformance kit's `.def` scan still reads `DEF_TYPE`
+    only.
   * Declaration tables are parsed with audit_leaf_text_gaps' helpers, which
     follow `.def` #includes and tolerate several calls per line and C-concatenated
     literals -- the two things clang-format does to sql_adapter.cpp.
@@ -60,6 +62,7 @@ import yaml
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from audit_leaf_text_gaps import (  # noqa: E402
+    DEF_TYPE_TOKEN,
     iter_macro_arglists,
     preprocess_def,
     raw_type_from_arg,
@@ -91,7 +94,29 @@ TRAITS_TO_EXTRACTOR = re.compile(
 # a per-language extractor's specialization for one strategy
 EXTRACTOR_SPEC = re.compile(r"struct\s+([A-Za-z_]\w*NativeExtractor)<\s*NativeExtractionStrategy::([A-Z_]+)\s*>")
 HOOK = re.compile(r"\b(IsBareNameDefinition[A-Za-z]*)<\s*([A-Za-z_][A-Za-z0-9_]*)\s*>")
-CASE = re.compile(r"case\s+NativeExtractionStrategy::([A-Z_]+)\s*:")
+DEF_TYPE_ANON_TOKEN = "DEF_TYPE_ANON("
+# A run of case labels and the statement they share. Only a run that returns
+# through NativeExtractionTraits dispatches; the rest return the empty context.
+CASE_RUN = re.compile(r"((?:case\s+NativeExtractionStrategy::[A-Z_]+\s*:\s*)+)return\s+([^;]*);")
+CASE_LABEL = re.compile(r"case\s+NativeExtractionStrategy::([A-Z_]+)\s*:")
+
+
+def dispatched_cases(header_text):
+    """Strategies whose case reaches a NativeExtractionTraits extractor."""
+    out = set()
+    for labels, returned in CASE_RUN.findall(header_text):
+        if "NativeExtractionTraits" in returned:
+            out |= set(CASE_LABEL.findall(labels))
+    return out
+
+
+def empty_cases(header_text):
+    """Strategies whose case returns the empty context by name."""
+    out = set()
+    for labels, returned in CASE_RUN.findall(header_text):
+        if "NativeExtractionTraits" not in returned:
+            out |= set(CASE_LABEL.findall(labels))
+    return out
 ADAPTER_CLASS = re.compile(r"class\s+([A-Za-z0-9_]+Adapter)\s*:\s*public\s+LanguageAdapter")
 
 
@@ -168,14 +193,15 @@ def entry_count(language):
     return sum(1 for _ in iter_macro_arglists(preprocess_def(source)))
 
 
-def declarations(languages):
-    """{language: {strategy: [(node_type, site)]}} for non-NONE strategies."""
-    out = {}
-    for language in sorted(languages):
-        source = resolve_config_source(language)
-        if source is None:
-            continue
-        for arglist in iter_macro_arglists(preprocess_def(source)):
+def declarations_in_text(text):
+    """[(node_type, native strategy)] for every non-NONE row of a preprocessed table.
+
+    Reads DEF_TYPE and DEF_TYPE_ANON rows: both carry a native strategy as
+    their fourth argument, and an ANON row naming a reserved or unmapped
+    strategy fails in the same way a named one does."""
+    rows = []
+    for token in (DEF_TYPE_TOKEN, DEF_TYPE_ANON_TOKEN):
+        for arglist in iter_macro_arglists(text, token):
             args = split_top_level_commas(arglist)
             if len(args) < 5:
                 continue
@@ -185,6 +211,18 @@ def declarations(languages):
             native = args[-2].strip()
             if native in ("NONE", "native_strat", "native_extraction"):
                 continue
+            rows.append((node_type, native))
+    return rows
+
+
+def declarations(languages):
+    """{language: {strategy: [(node_type, site)]}} for non-NONE strategies."""
+    out = {}
+    for language in sorted(languages):
+        source = resolve_config_source(language)
+        if source is None:
+            continue
+        for node_type, native in declarations_in_text(preprocess_def(source)):
             out.setdefault(language, {}).setdefault(native, []).append((node_type, locate(source, node_type)))
     return out
 
@@ -245,8 +283,30 @@ def self_test() -> int:
         print("::error::self-test FAILED: a language with no table resolved to one")
         return 1
 
+    # 3. DEF_TYPE_ANON rows are read. Before #259 they were outside the scan.
+    planted_table = ('DEF_TYPE("call", COMPUTATION_CALL, NONE, FUNCTION_CALL, 0)\n'
+                     'DEF_TYPE_ANON("zyzzyva_tok", COMPUTATION_CALL, NONE, FUNCTION_CALL, 0)\n'
+                     'DEF_TYPE_ANON("plain", LITERAL_ATOMIC, NONE, NONE, 0)\n')
+    if declarations_in_text(planted_table) != [("call", "FUNCTION_CALL"), ("zyzzyva_tok", "FUNCTION_CALL")]:
+        print(f"::error::self-test FAILED: DEF_TYPE_ANON rows are not read, got "
+              f"{declarations_in_text(planted_table)}")
+        return 1
+
+    # 4. the dispatcher switch: only a case that reaches the traits dispatches.
+    planted_switch = ("case NativeExtractionStrategy::FUNCTION_CALL:\n"
+                      "    return NativeExtractionTraits<A>::template ExtractorType<X>::Extract(node, c);\n"
+                      "case NativeExtractionStrategy::NONE:\n"
+                      "case NativeExtractionStrategy::ENUM_DEFINITION:\n"
+                      "    return NativeContext();\n")
+    if dispatched_cases(planted_switch) != {"FUNCTION_CALL"} \
+            or empty_cases(planted_switch) != {"NONE", "ENUM_DEFINITION"}:
+        print("::error::self-test FAILED: the switch reader did not separate a "
+              "dispatching case from an empty-context case")
+        return 1
+
     print(f"self-test OK: plants an unmapped declaring language and detects exactly it; "
           f"an `unmapped` entry silences one language and no more; "
+          f"a DEF_TYPE_ANON row is read; the switch reader tells dispatch from empty; "
           f"sql's inline table resolves and yields "
           f"{sum(len(v) for v in sql_declared.values())} non-NONE declarations")
     return 0
@@ -283,12 +343,21 @@ def main() -> int:
             print(f"::error::matched 0 {what}; the pattern is wrong, not the code")
             return 1
 
-    # --- 1. the dispatcher handles exactly the `dispatched` set ---
-    switch = set(CASE.findall(header))
+    # --- 1. the dispatcher dispatches exactly the `dispatched` set ---
+    # The spec counts NONE as dispatched: it has its own case, and "no native
+    # context" is a decision, not a gap.
+    switch = dispatched_cases(header) | (empty_cases(header) & {"NONE"})
     for extra in sorted(switch - spec_dispatched):
         findings.append(f"{HEADER.name} dispatches {extra}, which the spec does not list under `dispatched`")
     for missing in sorted(spec_dispatched - switch):
         findings.append(f"spec lists {missing} under `dispatched`, but the dispatcher has no case for it")
+    # The switch has no `default:` (#259), so the compiler rejects an enumerator
+    # with no case. The empty cases must be exactly the reserved ones plus NONE.
+    for stray in sorted(empty_cases(header) - spec_reserved - {"NONE"}):
+        findings.append(f"{HEADER.name} returns the empty context for {stray}, which the spec does not "
+                        f"list under `reserved`")
+    for missing in sorted(spec_reserved - empty_cases(header)):
+        findings.append(f"spec lists {missing} under `reserved`, but the dispatcher has no empty case for it")
 
     # --- 2. the enum and the spec's two buckets are the same set, both ways ---
     for member in enum:
@@ -311,7 +380,7 @@ def main() -> int:
                 node_type, site = sites[0]
                 findings.append(
                     f"{site} declares {strategy} for {node_type}, which the dispatcher does not "
-                    f"handle -- it reaches `default:` and returns an empty NativeContext")
+                    f"handle -- its case returns an empty NativeContext")
 
     # --- 4. the traits mapping matches, and every declaring language is covered ---
     for extra in sorted(traits - spec_modules):
