@@ -2567,7 +2567,15 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
         SELECT * EXCLUDE (__nth_pos)
         FROM (SELECT * EXCLUDE (__comb_ok),
                      dense_rank() OVER (PARTITION BY file_path ORDER BY node_id) AS __nth_pos
-              FROM matched_in_doc WHERE __comb_ok) r
+              FROM matched_in_doc
+              -- #131: syntax-only tokens (keywords, punctuation) are not matches by
+              -- default, whatever filter selected them (a bare type such as `+` or `if`
+              -- included). The `:syntax` pseudo-class opts back in. Filtered before the
+              -- rank so :nth-seen / :Nth count only the nodes that are returned.
+              WHERE __comb_ok
+                AND (NOT is_syntax_only(flags)
+                     OR EXISTS (SELECT 1 FROM pseudo_classes pc
+                                WHERE pc.pseudo_name = 'syntax' AND NOT pc.negated))) r
         WHERE NOT EXISTS (
             SELECT 1 FROM pseudo_classes pc
             WHERE list_contains(ast_selector_nth_seen_names(), pc.pseudo_name)

@@ -5631,7 +5631,15 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
         SELECT * EXCLUDE (__nth_pos)
         FROM (SELECT * EXCLUDE (__comb_ok),
                      dense_rank() OVER (PARTITION BY file_path ORDER BY node_id) AS __nth_pos
-              FROM matched_in_doc WHERE __comb_ok) r
+              FROM matched_in_doc
+              -- #131: syntax-only tokens (keywords, punctuation) are not matches by
+              -- default, whatever filter selected them (a bare type such as `+` or `if`
+              -- included). The `:syntax` pseudo-class opts back in. Filtered before the
+              -- rank so :nth-seen / :Nth count only the nodes that are returned.
+              WHERE __comb_ok
+                AND (NOT is_syntax_only(flags)
+                     OR EXISTS (SELECT 1 FROM pseudo_classes pc
+                                WHERE pc.pseudo_name = 'syntax' AND NOT pc.negated))) r
         WHERE NOT EXISTS (
             SELECT 1 FROM pseudo_classes pc
             WHERE list_contains(ast_selector_nth_seen_names(), pc.pseudo_name)
@@ -5708,6 +5716,9 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
           AND call_node.node_id != m.node_id
     ),
     -- ::callees — calls DIRECTLY inside this function (immediate scope). Made
+
+)SQLMACRO"
+        R"SQLMACRO(
     -- direct to match :calls and ::callers, which all resolve through
     -- scope.function now (Teague's 2026-09-16 ruling, #152/#164): a call inside a
     -- nested lambda or function belongs to THAT inner scope, not to m — its
@@ -5716,9 +5727,6 @@ CREATE OR REPLACE MACRO ast_select_from_legacy(
     -- inconsistent with :calls. Equi-join on the callee's precomputed
     -- scope.function — also bounded, no per-node subtree scan.
     --
-
-)SQLMACRO"
-        R"SQLMACRO(
     -- SEMANTICS: **direct, name-matched (NOT resolved)** — see 043.
     -- Unlike ::callers, the EDGE here involves no name at all: it is a pure
     -- equi-join `callee.scope.function = m.node_id`, so "which calls sit directly
@@ -9117,7 +9125,15 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
         SELECT * EXCLUDE (__nth_pos)
         FROM (SELECT * EXCLUDE (__comb_ok),
                      dense_rank() OVER (PARTITION BY file_path ORDER BY node_id) AS __nth_pos
-              FROM matched_in_doc WHERE __comb_ok) r
+              FROM matched_in_doc
+              -- #131: syntax-only tokens (keywords, punctuation) are not matches by
+              -- default, whatever filter selected them (a bare type such as `+` or `if`
+              -- included). The `:syntax` pseudo-class opts back in. Filtered before the
+              -- rank so :nth-seen / :Nth count only the nodes that are returned.
+              WHERE __comb_ok
+                AND (NOT is_syntax_only(flags)
+                     OR EXISTS (SELECT 1 FROM pseudo_classes pc
+                                WHERE pc.pseudo_name = 'syntax' AND NOT pc.negated))) r
         WHERE NOT EXISTS (
             SELECT 1 FROM pseudo_classes pc
             WHERE list_contains(ast_selector_nth_seen_names(), pc.pseudo_name)
