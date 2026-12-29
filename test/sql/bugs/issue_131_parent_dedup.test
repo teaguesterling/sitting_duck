@@ -1,0 +1,84 @@
+# name: test/sql/bugs/issue_131_parent_dedup.test
+# description: A class selector counts one operation once: operator token and enclosing expression are not both returned
+# group: [bugs]
+
+# Issue #131: `.arith` returned `a + b` twice, once as the binary_operator and once
+# as its `+` token, because both carry OPERATOR_ARITHMETIC. A class selector now
+# drops an operator token when its parent already matches the same selector.
+#
+# Two shapes need more than that, and each has a case below:
+#   - Python `a < b < c` is ONE comparison_operator with two `<` tokens. It holds
+#     two comparisons, so the tokens stay and the enclosing node is dropped
+#     (2 rows; main returns 3, the first-cut rule returned 1).
+#   - JavaScript `a?.b` has an `optional_chain` leaf that is a named node, not an
+#     anonymous token, so the token test missed it. It is dropped like a token.
+#
+# Each query below fails on main (the doubled count in the comment) and passes here.
+
+require sitting_duck
+
+statement ok
+CREATE TABLE dedup_py AS SELECT * FROM parse_ast(E'a = x + y\nb = x < y < z\nc = x + y + z\ndef f(p, q):\n    return p + q\n', 'python');
+
+statement ok
+CREATE TABLE dedup_js AS SELECT * FROM parse_ast(E'y = a?.b;\n', 'javascript');
+
+statement ok
+CREATE TABLE dedup_js_idx AS SELECT * FROM parse_ast(E'y = a?.[0];\n', 'javascript');
+
+# ---------------------------------------------------------------------------
+# 1. A binary operator is counted once (main: 2 per operator, `+` and its parent).
+#    `x + y`, `x + y + z` (two nested operators) and `p + q` = 4 operations.
+# ---------------------------------------------------------------------------
+
+query I
+SELECT count(*) FROM ast_select_from('dedup_py', '.arith');
+----
+4
+
+# The row that stands for the operation is the expression, not the token.
+query I
+SELECT count(*) FROM ast_select_from('dedup_py', '.arith') WHERE type = '+';
+----
+0
+
+# ---------------------------------------------------------------------------
+# 2. A chained comparison is counted twice (main: 3, first-cut rule: 1).
+# ---------------------------------------------------------------------------
+
+query I
+SELECT count(*) FROM ast_select_from('dedup_py', '.cmp');
+----
+2
+
+# ---------------------------------------------------------------------------
+# 3. `?.` is counted once (main: 2, the member/subscript expression and optional_chain).
+# ---------------------------------------------------------------------------
+
+query I
+SELECT count(*) FROM ast_select_from('dedup_js', '.member');
+----
+1
+
+query I
+SELECT count(*) FROM ast_select_from('dedup_js_idx', '.member');
+----
+1
+
+# ---------------------------------------------------------------------------
+# 4. A combinator selector gets the same dedup. `p + q` is inside `f`.
+#    Descendant: main returns the binary_operator and its `+` (2).
+# ---------------------------------------------------------------------------
+
+query I
+SELECT count(*) FROM ast_select_from('dedup_py', '.fn .arith');
+----
+1
+
+# Child: `x + y + z` nests one binary_operator in another, so one operation sits
+# directly under a binary_operator. Main returns 5: that operation, and the `+`
+# token of each of the four operations (a token is a child of its own parent).
+query I
+SELECT count(*) FROM ast_select_from('dedup_py', 'binary_operator > .arith');
+----
+1
