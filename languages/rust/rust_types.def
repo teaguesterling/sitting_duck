@@ -597,9 +597,6 @@ DEF_TYPE("..=", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
 
 // Error propagation operator
 DEF_TYPE("?", FLOW_CONDITIONAL, NODE_TEXT, NONE, 0)
-// The expression carrying `?`: typed like its token so a `.if` selector counts one
-// propagation, not two (#131 parent dedup).
-DEF_TYPE("try_expression", FLOW_CONDITIONAL, NONE, NONE, 0)
 /** @} */
 
 // =============================================================================
