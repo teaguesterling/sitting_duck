@@ -36,6 +36,8 @@ python3 scripts/check_def_type_tables.py --self-test  # proves the gate can fail
 python3 scripts/generate_taxonomy.py --check          # taxonomy tables in sync
 python3 scripts/verify_native_dispatch.py             # dead dispatch literals
 python3 scripts/verify_native_dispatch.py --self-test # proves that gate can fail
+# A new language with dispatch literals needs a `dispatch_literal_floor` entry in
+# spec/abi/module-abi.yaml, or the dispatch gate fails.
 
 # a checker exists, nothing runs it. If you skip these, say so.
 python3 scripts/audit_unreachable_declarations.py --binary build/release/duckdb

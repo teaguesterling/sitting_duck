@@ -466,8 +466,6 @@ native_extraction:
 # Both default to false, so a module that specializes neither is correct -- it
 # declares that the language has no bare binding context. Listing the
 # specializations here makes adding one a deliberate spec edit.
-
-
 hooks:
 
   IsBareNameDefinitionParent:

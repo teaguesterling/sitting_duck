@@ -581,6 +581,8 @@ static const std::unordered_map<string, vector<string>> LANGUAGE_TO_EXTENSIONS =
 
 ## Phase 4: Testing
 
+**Dispatch floor:** a new language needs a `dispatch_literal_floor` entry in `spec/abi/module-abi.yaml`. Run `python3 scripts/verify_native_dispatch.py --emit-floor` for the count; without the entry the dispatch gate fails.
+
 ### 4.1 Create Test Data
 
 Create test files in `test/data/<language>/`:

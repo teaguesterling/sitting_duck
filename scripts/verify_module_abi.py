@@ -97,7 +97,8 @@ HOOK = re.compile(r"\b(IsBareNameDefinition[A-Za-z]*)<\s*([A-Za-z_][A-Za-z0-9_]*
 DEF_TYPE_ANON_TOKEN = "DEF_TYPE_ANON("
 # A run of case labels and the statement they share. Only a run that returns
 # through NativeExtractionTraits dispatches; the rest return the empty context.
-CASE_RUN = re.compile(r"((?:case\s+NativeExtractionStrategy::[A-Z_]+\s*:\s*)+)return\s+([^;]*);")
+# Both `case X: return ...;` and `case X: { return ...; }` are read.
+CASE_RUN = re.compile(r"((?:case\s+NativeExtractionStrategy::[A-Z_]+\s*:\s*)+)\{?\s*return\s+([^;]*);")
 CASE_LABEL = re.compile(r"case\s+NativeExtractionStrategy::([A-Z_]+)\s*:")
 
 
@@ -117,6 +118,14 @@ def empty_cases(header_text):
         if "NativeExtractionTraits" not in returned:
             out |= set(CASE_LABEL.findall(labels))
     return out
+
+
+def unread_cases(header_text):
+    """Case labels no CASE_RUN read: a form the reader cannot parse, which must
+    not be reported as a missing case."""
+    return set(CASE_LABEL.findall(header_text)) - dispatched_cases(header_text) - empty_cases(header_text)
+
+
 ADAPTER_CLASS = re.compile(r"class\s+([A-Za-z0-9_]+Adapter)\s*:\s*public\s+LanguageAdapter")
 
 
@@ -304,6 +313,18 @@ def self_test() -> int:
               "dispatching case from an empty-context case")
         return 1
 
+    braced = planted_switch.replace(
+        "    return NativeExtractionTraits<A>::template ExtractorType<X>::Extract(node, c);",
+        "    { return NativeExtractionTraits<A>::template ExtractorType<X>::Extract(node, c); }")
+    if braced == planted_switch or dispatched_cases(braced) != {"FUNCTION_CALL"} \
+            or empty_cases(braced) != {"NONE", "ENUM_DEFINITION"}:
+        print("::error::self-test FAILED: the switch reader did not read a braced case")
+        return 1
+    odd = "case NativeExtractionStrategy::CUSTOM:\n    do_something();\n"
+    if unread_cases(odd) != {"CUSTOM"} or unread_cases(planted_switch) or unread_cases(braced):
+        print("::error::self-test FAILED: the switch reader did not flag an unreadable case")
+        return 1
+
     print(f"self-test OK: plants an unmapped declaring language and detects exactly it; "
           f"an `unmapped` entry silences one language and no more; "
           f"a DEF_TYPE_ANON row is read; the switch reader tells dispatch from empty; "
@@ -346,6 +367,10 @@ def main() -> int:
     # --- 1. the dispatcher dispatches exactly the `dispatched` set ---
     # The spec counts NONE as dispatched: it has its own case, and "no native
     # context" is a decision, not a gap.
+    for odd in sorted(unread_cases(header)):
+        findings.append(f"{HEADER.name} has a case for {odd} that this script cannot read "
+                        f"(expected `case X: return ...;` or `case X: {{ return ...; }}`); "
+                        f"fix the reader, not the switch")
     switch = dispatched_cases(header) | (empty_cases(header) & {"NONE"})
     for extra in sorted(switch - spec_dispatched):
         findings.append(f"{HEADER.name} dispatches {extra}, which the spec does not list under `dispatched`")

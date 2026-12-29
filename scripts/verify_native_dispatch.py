@@ -492,8 +492,18 @@ def floor_findings(judged, floor):
     """Languages whose judged-literal count fell below the spec's floor.
 
     A dropped header or table lowers the count and nothing else; a count above
-    the floor passes, so adding dispatch never needs a spec edit."""
+    the floor passes, so adding dispatch never needs a spec edit. A language
+    with literals and no floor entry fails, and so does a floor entry for a
+    language with no literals: both would let a language leave the gate."""
     out = []
+    for language, got in sorted(judged.items()):
+        if got > 0 and language not in floor:
+            out.append(f"{language}: {got} dispatch literals judged, but no entry in "
+                       f"native_extraction.dispatch_literal_floor. Add `{language}: {got}`")
+    for language, minimum in sorted(floor.items()):
+        if judged.get(language, 0) == 0 and minimum == 0:
+            out.append(f"{language}: floor entry of 0 for a language with no dispatch "
+                       f"literals. Remove the entry")
     for language, minimum in sorted(floor.items()):
         got = judged.get(language, 0)
         if got < minimum:
@@ -642,7 +652,9 @@ def self_test() -> int:
     # Floor gate: below fails, equal and above pass, a language with no count fails.
     if len(floor_findings({"alpha": 9, "omega": 10, "gone": 11}, {"alpha": 10, "omega": 10, "gone": 11})) != 1 \
             or floor_findings({"alpha": 12}, {"alpha": 10}) \
-            or len(floor_findings({}, {"alpha": 10})) != 1:
+            or len(floor_findings({}, {"alpha": 10})) != 1 \
+            or len(floor_findings({"alpha": 10, "beta": 3}, {"alpha": 10})) != 1 \
+            or len(floor_findings({"alpha": 10, "beta": 0}, {"alpha": 10, "beta": 0})) != 1:
         print("::error::self-test FAILED: the floor gate did not fail exactly on a "
               "count below its floor")
         return 1
