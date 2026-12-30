@@ -320,6 +320,15 @@ static std::unordered_map<std::string, std::vector<UnparseRule>> InitLanguageRul
 		map["zig"] = std::move(rules);
 	}
 
+	// Blood
+	{
+		std::vector<UnparseRule> rules;
+#define DEF_UNPARSE_RULE(kind, target, int_arg, str_arg) rules.emplace_back(kind, target, int_arg, str_arg);
+#include "../languages/blood/blood_unparse.def"
+#undef DEF_UNPARSE_RULE
+		map["blood"] = std::move(rules);
+	}
+
 	return map;
 }
 
@@ -334,10 +343,10 @@ std::vector<UnparseRule> GetLanguageUnparseRules(const std::string &language) {
 
 static const std::vector<std::string> &GetCanonicalLanguages() {
 	static const std::vector<std::string> canonical_langs = {
-	    "bash",    "c",       "cpp",      "csharp", "css",        "dart",       "fsharp", "go",
-	    "graphql", "haskell", "hcl",      "html",   "java",       "javascript", "json",   "julia",
-	    "kotlin",  "lua",     "markdown", "php",    "python",     "r",          "ruby",   "rust",
-	    "scala",   "swift",   "toml",     "tsx",    "typescript", "yaml",       "zig"};
+	    "bash",  "blood",   "c",       "cpp",      "csharp", "css",        "dart",       "fsharp",
+	    "go",    "graphql", "haskell", "hcl",      "html",   "java",       "javascript", "json",
+	    "julia", "kotlin",  "lua",     "markdown", "php",    "python",     "r",          "ruby",
+	    "rust",  "scala",   "swift",   "toml",     "tsx",    "typescript", "yaml",       "zig"};
 	return canonical_langs;
 }
 

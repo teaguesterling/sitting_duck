@@ -421,6 +421,7 @@ def generate_index(languages: list) -> str:
         'go': ('Go', 'Systems'),
         'rust': ('Rust', 'Systems'),
         'zig': ('Zig', 'Systems'),
+        'blood': ('Blood', 'Systems'),
         'python': ('Python', 'Scripting'),
         'ruby': ('Ruby', 'Scripting'),
         'php': ('PHP', 'Scripting'),

@@ -40,4 +40,5 @@ sitting_duck's Apache-2.0 license.
 | tree-sitter-toml | MIT | Copyright (c) Ika <ikatyang@gmail.com> (https://github.com/ikatyang) |
 | tree-sitter-typescript | MIT | Copyright (c) 2017 Max Brunsfeld |
 | tree-sitter-yaml | MIT | Copyright (c) Ika <ikatyang@gmail.com> (https://github.com/ikatyang) |
+| tree-sitter-blood | MIT | Copyright (c) 2026 Anomaly |
 | tree-sitter-zig | MIT | Copyright (c) 2024 Amaan Qureshi <amaanq12@gmail.com> |

@@ -201,6 +201,7 @@ if(NOT USING_PREGENERATED_PARSERS AND CARGO_EXECUTABLE)
     generate_parser("tree-sitter-toml" "tree-sitter-toml/src/parser.c" "tree-sitter-toml/src/scanner.c")
     generate_parser("tree-sitter-zig" "tree-sitter-zig/src/parser.c" "")
     generate_parser("tree-sitter-dart" "tree-sitter-dart/src/parser.c" "tree-sitter-dart/src/scanner.c")
+    generate_parser("tree-sitter-blood" "tree-sitter-blood/src/parser.c" "tree-sitter-blood/src/scanner.c")
 
     # Create a target for all generated parsers
     if(ALL_GENERATED_PARSERS)

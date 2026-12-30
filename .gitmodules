@@ -97,3 +97,6 @@
 	path = third_party/rosettacode-acmeism
 	url = https://github.com/acmeism/RosettaCodeData
 	update = none
+[submodule "grammars/tree-sitter-blood"]
+	path = grammars/tree-sitter-blood
+	url = https://github.com/anomalyco/tree-sitter-blood.git

@@ -1,6 +1,6 @@
 # Systems Languages
 
-C, C++, Go, Rust, and Zig support in Sitting Duck.
+C, C++, Go, Rust, Zig, and Blood support in Sitting Duck.
 
 ## Language Nuances
 
@@ -13,6 +13,7 @@ C, C++, Go, Rust, and Zig support in Sitting Duck.
 | **Go** | ⭐⭐⭐ | ⭐⭐ | ⭐⭐ | ⭐⭐⭐ | ⭐⭐⭐ | Very Good |
 | **Rust** | ⭐⭐⭐ | ⭐⭐ | ⭐⭐ | ⭐⭐ | ⭐⭐⭐ | Very Good |
 | **Zig** | ⭐⭐ | ⭐⭐ | ⭐⭐ | ⭐⭐ | ⭐⭐⭐ | Good |
+| **Blood** | ⭐⭐ | ⭐⭐ | ⭐⭐ | ⭐⭐ | ⭐⭐ | Basic |
 
 ### Implementation Notes
 
@@ -219,6 +220,45 @@ FROM read_ast('**/*.zig')
 WHERE peek LIKE '%comptime%';
 ```
 
+## Blood
+
+**Extensions:** `.blood`
+**Identifier:** `'blood'`
+
+Blood is an effect-typed systems language: a function lists the services it
+`needs` and the errors it `fails` with, and carries `requires` and `ensures`
+contracts. The grammar is a pinned commit of `anomalyco/tree-sitter-blood`.
+Native extraction is not declared yet: `parameters` and call arguments are
+empty, and a method is a `fn_item` whose parent is an `impl_item` or
+`trait_item`.
+
+### Common Node Types
+
+| Type | Semantic Type | Description |
+|------|---------------|-------------|
+| `fn_item` | DEFINITION_FUNCTION | Functions and methods |
+| `struct_item` | DEFINITION_CLASS | Structs |
+| `enum_item` | DEFINITION_CLASS | Enums |
+| `trait_item`, `impl_item` | DEFINITION_CLASS | Traits and impls |
+| `namespace_item` | DEFINITION_MODULE | The module a file declares |
+| `needs_clause`, `fails_clause` | METADATA_ANNOTATION | Effect and failure lists |
+| `requires_clause`, `ensures_clause` | METADATA_ANNOTATION | Contracts |
+
+### Examples
+
+```sql
+-- Find public functions
+SELECT name, start_line
+FROM read_ast('**/*.blood')
+WHERE type = 'fn_item' AND is_exported(flags);
+
+-- Find methods: a fn_item under an impl or a trait
+SELECT c.name
+FROM read_ast('**/*.blood') c
+JOIN read_ast('**/*.blood') p ON c.parent_id = p.node_id AND c.file_path = p.file_path
+WHERE c.type = 'fn_item' AND p.type IN ('impl_item', 'trait_item');
+```
+
 ## Cross-Systems Analysis
 
 ```sql
@@ -228,7 +268,7 @@ SELECT
     COUNT(CASE WHEN semantic_type = 'DEFINITION_FUNCTION' THEN 1 END) as functions,
     COUNT(CASE WHEN semantic_type = 'DEFINITION_CLASS' THEN 1 END) as types,
     COUNT(*) as total_nodes
-FROM read_ast(['**/*.c', '**/*.cpp', '**/*.go', '**/*.rs', '**/*.zig'], ignore_errors := true)
+FROM read_ast(['**/*.c', '**/*.cpp', '**/*.go', '**/*.rs', '**/*.zig', '**/*.blood'], ignore_errors := true)
 GROUP BY language
 ORDER BY total_nodes DESC;
 ```

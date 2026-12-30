@@ -243,6 +243,7 @@ GRAMMARS=(
     "toml:tree-sitter-toml:true"
     "zig:tree-sitter-zig:false"
     "dart:tree-sitter-dart:true"
+    "blood:tree-sitter-blood:true"
 )
 
 # Patches to apply (grammar_name:patch_name)
