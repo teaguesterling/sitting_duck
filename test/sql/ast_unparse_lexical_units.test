@@ -397,3 +397,26 @@ SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y"\nb = "${x}  ${
 ----
 true
 
+
+# Format specs: the parser gives no leaf for the spec text (`.2f`, `>10`, `yyyy`). The unparser must
+# not fill those bytes with spaces. The source literals below have no whitespace, so the unparsed
+# literal must have none either (whether or not the spec text itself comes back).
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_code('y = f"{x:.2f}"', 'python')), 'f"[^"]*"'), '\s');
+----
+false
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_code('y = f"{n:>10}"', 'python')), 'f"[^"]*"'), '\s');
+----
+false
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_code('string s = $"{c:yyyy}";', 'csharp')), '\$"[^"]*"'), '\s');
+----
+false
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_code('y = f"{x:{w}.{p}f}"', 'python')), 'f"[^"]*"'), '\s');
+----
+false
