@@ -431,6 +431,7 @@ native_extraction:
   # passes. Lower an entry only when dispatch is removed on purpose.
   dispatch_literal_floor:
     bash: 17
+    blood: 35
     c: 38
     cpp: 119
     csharp: 48

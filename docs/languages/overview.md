@@ -1,13 +1,13 @@
 # Languages Overview
 
-Sitting Duck supports **28 programming languages** with full semantic analysis.
+Sitting Duck supports **29 programming languages** with full semantic analysis.
 
 ## Supported Languages
 
 | Category | Languages |
 |----------|-----------|
 | **Web** | JavaScript, TypeScript, HTML, CSS |
-| **Systems** | C, C++, Go, Rust, Zig |
+| **Systems** | C, C++, Go, Rust, Zig, Blood |
 | **Scripting** | Python, Ruby, PHP, Lua, R, Bash |
 | **Enterprise** | Java, C#, Kotlin, Swift |
 | **Mobile** | Dart |
@@ -38,6 +38,7 @@ Languages are automatically detected from file extensions:
 | `.r`, `.R` | R |
 | `.dart` | Dart |
 | `.zig` | Zig |
+| `.blood` | Blood |
 | `.sql` | SQL |
 | `.md`, `.markdown` | Markdown |
 | `.html`, `.htm` | HTML |
@@ -102,7 +103,7 @@ Each category doc includes:
 | Category | Doc | Languages |
 |----------|-----|-----------|
 | Web | [web.md](web.md) | JavaScript, TypeScript, HTML, CSS |
-| Systems | [systems.md](systems.md) | C, C++, Go, Rust, Zig |
+| Systems | [systems.md](systems.md) | C, C++, Go, Rust, Zig, Blood |
 | Scripting | [scripting.md](scripting.md) | Python, Ruby, PHP, Lua, R, Bash |
 | Enterprise & Mobile | [enterprise.md](enterprise.md) | Java, C#, Kotlin, Swift, Dart |
 | Infrastructure | [infrastructure.md](infrastructure.md) | HCL, JSON, TOML, GraphQL |

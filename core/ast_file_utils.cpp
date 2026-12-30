@@ -73,7 +73,8 @@ static const std::unordered_map<string, string> EXTENSION_TO_LANGUAGE = {
     {"gql", "graphql"},
     {"toml", "toml"},
     {"zig", "zig"},
-    {"dart", "dart"}};
+    {"dart", "dart"},
+    {"blood", "blood"}};
 
 // Static mapping of languages to their supported extensions
 static const std::unordered_map<string, vector<string>> LANGUAGE_TO_EXTENSIONS = {
@@ -105,7 +106,8 @@ static const std::unordered_map<string, vector<string>> LANGUAGE_TO_EXTENSIONS =
     {"graphql", {"graphql", "gql"}},
     {"toml", {"toml"}},
     {"zig", {"zig"}},
-    {"dart", {"dart"}}};
+    {"dart", {"dart"}},
+    {"blood", {"blood"}}};
 
 // Built-in languages actually compiled into this build. The built-in set is
 // fixed once LanguageAdapterRegistry is constructed, so caching it here is safe.

@@ -98,6 +98,7 @@ registration_order:
   - dart
   - yaml
   - tsx
+  - blood
 
 # THE SQL MACRO MANIFEST.
 #

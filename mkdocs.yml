@@ -144,6 +144,7 @@ nav:
       - HTML: reference/languages/html.md
       - CSS: reference/languages/css.md
       - Zig: reference/languages/zig.md
+      - Blood: reference/languages/blood.md
       - PHP: reference/languages/php.md
       - Lua: reference/languages/lua.md
       - R: reference/languages/r.md

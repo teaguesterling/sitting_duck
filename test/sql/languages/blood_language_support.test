@@ -1,0 +1,117 @@
+# name: test/sql/languages/blood_language_support.test
+# description: Test Blood language support functionality
+# group: [languages]
+
+require sitting_duck
+
+# Test 1: Language is supported
+query I
+SELECT language FROM ast_supported_languages() WHERE language = 'blood';
+----
+blood
+
+# Test 2: File extension auto-detection (.blood)
+query I
+SELECT COUNT(*) > 0 FROM read_ast('test/data/blood/sample.blood');
+----
+true
+
+# Test 3: The sample parses without error nodes
+query I
+SELECT COUNT(*) FROM read_ast('test/data/blood/sample.blood')
+WHERE type = 'ERROR';
+----
+0
+
+# Test 4: Definitions with names (functions, one test, one method under an impl)
+query I
+SELECT name FROM read_ast('test/data/blood/sample.blood')
+WHERE type = 'fn_item' ORDER BY start_line;
+----
+price
+price
+secret
+total
+run_all
+
+# Test 5: Type definitions with names
+query II
+SELECT type, name FROM read_ast('test/data/blood/sample.blood')
+WHERE type IN ('struct_item', 'enum_item', 'trait_item', 'impl_item') ORDER BY start_line;
+----
+struct_item	Line
+enum_item	Status
+trait_item	Priced
+impl_item	Line
+
+# Test 6: The namespace names the module
+query I
+SELECT name FROM read_ast('test/data/blood/sample.blood')
+WHERE type = 'namespace_item';
+----
+shop.cart
+
+# Test 7: A method is a fn_item whose parent is an impl or a trait
+query II
+SELECT p.type, c.name
+FROM read_ast('test/data/blood/sample.blood') c
+JOIN read_ast('test/data/blood/sample.blood') p ON c.parent_id = p.node_id
+WHERE c.type = 'fn_item' AND p.type IN ('impl_item', 'trait_item') ORDER BY c.start_line;
+----
+trait_item	price
+impl_item	price
+
+# Test 8: Calls are named for what they reach
+query I
+SELECT name FROM read_ast('test/data/blood/sample.blood')
+WHERE type = 'call_expr' ORDER BY start_line;
+----
+len
+price
+log
+total
+new
+total
+new
+
+# Test 9: Test items are named by their string
+query I
+SELECT name FROM read_ast('test/data/blood/sample.blood')
+WHERE type = 'test_item';
+----
+total is zero for no lines
+
+# Test 10: Comments
+query II
+SELECT type, COUNT(*) FROM read_ast('test/data/blood/sample.blood')
+WHERE type IN ('line_comment', 'doc_comment') GROUP BY type ORDER BY type;
+----
+doc_comment	2
+line_comment	1
+
+# Test 11: Visibility follows the pub keyword
+query II
+SELECT name, is_exported(flags) FROM read_ast('test/data/blood/sample.blood')
+WHERE type = 'fn_item' AND name IN ('secret', 'total') ORDER BY name;
+----
+secret	false
+total	true
+
+# Test 12: Blood-only clauses are annotations
+query II
+SELECT type, semantic_type::VARCHAR FROM read_ast('test/data/blood/sample.blood')
+WHERE type IN ('needs_clause', 'fails_clause', 'requires_clause', 'ensures_clause') ORDER BY type;
+----
+ensures_clause	METADATA_ANNOTATION
+fails_clause	METADATA_ANNOTATION
+needs_clause	METADATA_ANNOTATION
+requires_clause	METADATA_ANNOTATION
+
+# Test 13: Class selector reaches the type definitions
+query I
+SELECT name FROM ast_select('test/data/blood/sample.blood', '.class') ORDER BY name;
+----
+Line
+Line
+Priced
+Status

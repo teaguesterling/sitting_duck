@@ -135,6 +135,7 @@ WHERE node_type = 'in'
 ORDER BY language;
 ----
 bash	in	FLOW_LOOP
+blood	in	FLOW_LOOP
 hcl	in	FLOW_LOOP
 javascript	in	OPERATOR_COMPARISON
 kotlin	in	OPERATOR_COMPARISON
@@ -155,6 +156,7 @@ FROM ast_type_map()
 WHERE node_type IN ('is','instanceof','is_not','not_in')
 ORDER BY language, node_type;
 ----
+blood	is	OPERATOR_COMPARISON
 java	instanceof	OPERATOR_COMPARISON
 javascript	instanceof	OPERATOR_COMPARISON
 kotlin	is	OPERATOR_COMPARISON

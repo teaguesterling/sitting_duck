@@ -1,0 +1,346 @@
+/**
+ * @file blood_types.def
+ * @brief Blood language node type mappings for AST semantic extraction
+ *
+ * Grammar: anomalyco/tree-sitter-blood (MIT), pinned at 53868306130c. All 127
+ * named node types and the anonymous keywords, operators and delimiters are
+ * classified here. Native context extraction is NONE throughout: this first
+ * version declares no function parameters or argument lists.
+ *
+ * ## Blood in short
+ *
+ * - Items: `namespace`, `fn`, `struct`, `enum`, `const`, `type`, `test`,
+ *   `service`, `layer`, `bundle`, `trait`, `impl`.
+ * - Effects: a function lists the services it `needs` and the errors it
+ *   `fails` with; `provide { ... } { ... }` supplies services to a block.
+ * - Contracts: `requires` and `ensures` clauses follow the signature.
+ * - Structured concurrency: `scope`, `fork`, `race`, `all`, `with_timeout`.
+ * - Visibility: an item is public when its `visibility` child reads `pub`.
+ *
+ * ## Decisions for nodes with no counterpart in the other languages
+ *
+ * - Module: `namespace_item` (`namespace easyracer`) names the file's module,
+ *   so it is DEFINITION_MODULE. Blood has no `import` or `use` statement
+ *   (checked: none of the 57 `.blood` files in anomalyco/blood examples and
+ *   docs holds one; names are used by qualified path), so nothing is
+ *   EXTERNAL_IMPORT. `bundle_item` (`bundle B = { A, C }`) names a set of
+ *   services; it defines a name and is a TYPE alias, DEFINITION_CLASS ALIAS.
+ * - Method or function: `fn_item` is one node type for both. It stays
+ *   DEFINITION_FUNCTION REGULAR, as rust `function_item` does; a method is a
+ *   `fn_item` whose parent is an `impl_item` or `trait_item`, and a query
+ *   tells it by that parent.
+ * - Effect and contract clauses: `requires_clause`, `ensures_clause`,
+ *   `needs_clause`, `fails_clause` and `where_clause` annotate a signature
+ *   without defining a name, so they are METADATA_ANNOTATION.
+ *   `provide_expr` hands services to a block: ORGANIZATION_BLOCK and a scope.
+ *   `scope_expr`, `fork_expr`, `race_expr`, `all_expr` and `with_timeout_expr`
+ *   are concurrency control: FLOW_SYNC; `scope_expr` is also IS_SCOPE.
+ */
+
+// ============================================================================
+// PROGRAM STRUCTURE AND ITEMS
+// ============================================================================
+
+DEF_TYPE("source_file", DEFINITION_MODULE, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("manifest_item", ORGANIZATION_CONTAINER, NONE, NONE, 0)
+DEF_TYPE("shebang", METADATA_DIRECTIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("namespace_item", DEFINITION_MODULE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("fn_item", DEFINITION_FUNCTION | SemanticRefinements::Function::REGULAR, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("struct_item", DEFINITION_CLASS | SemanticRefinements::Class::REGULAR, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("enum_item", DEFINITION_CLASS | SemanticRefinements::Class::ENUM, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("trait_item", DEFINITION_CLASS | SemanticRefinements::Class::ABSTRACT, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("impl_item", DEFINITION_CLASS | SemanticRefinements::Class::REGULAR, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("type_item", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("const_item", DEFINITION_VARIABLE | SemanticRefinements::Variable::IMMUTABLE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("service_item", DEFINITION_CLASS | SemanticRefinements::Class::ABSTRACT, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("layer_item", DEFINITION_CLASS | SemanticRefinements::Class::REGULAR, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("bundle_item", DEFINITION_CLASS | SemanticRefinements::Class::ALIAS, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("test_item", DEFINITION_FUNCTION | SemanticRefinements::Function::REGULAR, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION | ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("visibility", METADATA_ANNOTATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("attribute", METADATA_ANNOTATION, CUSTOM, NONE, 0)
+DEF_TYPE("attribute_argument", METADATA_ANNOTATION, NONE, NONE, 0)
+DEF_TYPE("pin", METADATA_ANNOTATION, NODE_TEXT, NONE, 0)
+
+// ============================================================================
+// MEMBERS, PARAMETERS AND BINDINGS
+// ============================================================================
+
+DEF_TYPE("variant", DEFINITION_VARIABLE | SemanticRefinements::Variable::IMMUTABLE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("field", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("let_member", DEFINITION_VARIABLE | SemanticRefinements::Variable::FIELD, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("parameters", ORGANIZATION_LIST | SemanticRefinements::Organization::COLLECTION, NONE, NONE, 0)
+DEF_TYPE("parameter", DEFINITION_VARIABLE | SemanticRefinements::Variable::PARAMETER, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("closure_parameter", DEFINITION_VARIABLE | SemanticRefinements::Variable::PARAMETER, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("block_params", ORGANIZATION_LIST | SemanticRefinements::Organization::COLLECTION, NONE, NONE, 0)
+DEF_TYPE("let_statement", DEFINITION_VARIABLE | SemanticRefinements::Variable::MUTABLE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("loop_state", DEFINITION_VARIABLE | SemanticRefinements::Variable::MUTABLE, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("dollar_hole", PATTERN_TEMPLATE, CUSTOM, NONE, 0)
+
+// ============================================================================
+// EFFECT, CONTRACT AND GENERIC CLAUSES
+// ============================================================================
+
+DEF_TYPE("requires_clause", METADATA_ANNOTATION, NONE, NONE, 0)
+DEF_TYPE("ensures_clause", METADATA_ANNOTATION, NONE, NONE, 0)
+DEF_TYPE("needs_clause", METADATA_ANNOTATION, NONE, NONE, 0)
+DEF_TYPE("fails_clause", METADATA_ANNOTATION, NONE, NONE, 0)
+DEF_TYPE("where_clause", METADATA_ANNOTATION, NONE, NONE, 0)
+DEF_TYPE("from_clause", METADATA_ANNOTATION, NONE, NONE, 0)
+DEF_TYPE("brace_list", ORGANIZATION_LIST | SemanticRefinements::Organization::COLLECTION, NONE, NONE, 0)
+DEF_TYPE("type_parameters", ORGANIZATION_LIST | SemanticRefinements::Organization::COLLECTION, NONE, NONE, 0)
+DEF_TYPE("type_parameter", TYPE_GENERIC, CUSTOM, NONE, ASTNodeFlags::NAME_DEFINITION)
+DEF_TYPE("type_arguments", TYPE_GENERIC, NONE, NONE, 0)
+DEF_TYPE("provide_expr", ORGANIZATION_BLOCK | SemanticRefinements::Organization::SEQUENTIAL, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+DEF_TYPE("scalar_type", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("type_path", TYPE_REFERENCE, NODE_TEXT, NONE, 0)
+DEF_TYPE("type_segment", TYPE_REFERENCE, NODE_TEXT, NONE, 0)
+DEF_TYPE("self_type", TYPE_REFERENCE, NODE_TEXT, NONE, 0)
+DEF_TYPE("array_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("slice_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("tuple_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("dyn_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("view_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("fn_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("closure_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("pipe_closure_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("single_closure_type", TYPE_COMPOSITE, NONE, NONE, 0)
+DEF_TYPE("closure_type_parameter", TYPE_COMPOSITE, NONE, NONE, 0)
+
+// ============================================================================
+// CALLS AND ACCESS
+// ============================================================================
+
+DEF_TYPE("call_expr", COMPUTATION_CALL | SemanticRefinements::Call::FUNCTION, CUSTOM, NONE, 0)
+DEF_TYPE("generic_call_expr", COMPUTATION_CALL | SemanticRefinements::Call::FUNCTION, CUSTOM, NONE, 0)
+DEF_TYPE("call_block_expr", COMPUTATION_CALL | SemanticRefinements::Call::FUNCTION, CUSTOM, NONE, 0)
+DEF_TYPE("construct_expr", COMPUTATION_CALL | SemanticRefinements::Call::CONSTRUCTOR, CUSTOM, NONE, 0)
+DEF_TYPE("member_expr", COMPUTATION_ACCESS, CUSTOM, NONE, 0)
+DEF_TYPE("applied_member_expr", COMPUTATION_ACCESS, CUSTOM, NONE, 0)
+DEF_TYPE("applied_head", COMPUTATION_ACCESS, NONE, NONE, 0)
+DEF_TYPE("index_expr", COMPUTATION_ACCESS, NONE, NONE, 0)
+DEF_TYPE("field_initializer", COMPUTATION_ACCESS, CUSTOM, NONE, 0)
+DEF_TYPE("argument", COMPUTATION_ACCESS, CUSTOM, NONE, 0)
+DEF_TYPE("tuple_index", NAME_ATTRIBUTE, NODE_TEXT, NONE, 0)
+
+// ============================================================================
+// EXPRESSIONS AND OPERATORS
+// ============================================================================
+
+DEF_TYPE("binary_expr", OPERATOR_ARITHMETIC | SemanticRefinements::Arithmetic::BINARY, NONE, NONE, 0)
+DEF_TYPE("unary_expr", OPERATOR_ARITHMETIC | SemanticRefinements::Arithmetic::UNARY, NONE, NONE, 0)
+DEF_TYPE("assignment_expr", OPERATOR_ASSIGNMENT | SemanticRefinements::Assignment::SIMPLE, NONE, NONE, 0)
+DEF_TYPE("cast_expr", COMPUTATION_EXPRESSION, NONE, NONE, 0)
+DEF_TYPE("question_expr", COMPUTATION_EXPRESSION, NONE, NONE, 0)
+DEF_TYPE("quote_expr", COMPUTATION_EXPRESSION, NONE, NONE, 0)
+DEF_TYPE("quote_open", PARSER_SYNTAX, NODE_TEXT, NONE, ASTNodeFlags::IS_SYNTAX_ONLY)
+DEF_TYPE("spread", COMPUTATION_EXPRESSION, NONE, NONE, 0)
+DEF_TYPE("comprehension", TRANSFORM_ITERATION, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("closure", COMPUTATION_CLOSURE | SemanticRefinements::Function::LAMBDA, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("primary", COMPUTATION_EXPRESSION, NONE, NONE, 0)
+DEF_TYPE("implicit_variant", NAME_QUALIFIED, NODE_TEXT, NONE, 0)
+
+// ============================================================================
+// CONTROL FLOW, ERRORS AND CONCURRENCY
+// ============================================================================
+
+DEF_TYPE("block", ORGANIZATION_BLOCK | SemanticRefinements::Organization::SEQUENTIAL, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("statement", ORGANIZATION_BLOCK | SemanticRefinements::Organization::SEQUENTIAL, NONE, NONE, 0)
+DEF_TYPE("if_expr", FLOW_CONDITIONAL | SemanticRefinements::Conditional::BINARY, NONE, NONE, 0)
+DEF_TYPE("match_expr", FLOW_CONDITIONAL | SemanticRefinements::Conditional::MULTIWAY, NONE, NONE, 0)
+DEF_TYPE("match_arm", FLOW_CONDITIONAL | SemanticRefinements::Conditional::MULTIWAY, NONE, NONE, 0)
+DEF_TYPE("for_expr", FLOW_LOOP | SemanticRefinements::Loop::ITERATOR, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("while_expr", FLOW_LOOP | SemanticRefinements::Loop::CONDITIONAL, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("loop_expr", FLOW_LOOP | SemanticRefinements::Loop::INFINITE, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("repeat_expr", FLOW_LOOP | SemanticRefinements::Loop::COUNTER, NONE, NONE, 0)
+DEF_TYPE("break_expr", FLOW_JUMP | SemanticRefinements::Jump::BREAK, NONE, NONE, 0)
+DEF_TYPE("continue_expr", FLOW_JUMP | SemanticRefinements::Jump::CONTINUE, NONE, NONE, 0)
+DEF_TYPE("return_expr", FLOW_JUMP | SemanticRefinements::Jump::RETURN, NONE, NONE, 0)
+DEF_TYPE("defer_statement", FLOW_JUMP, NONE, NONE, 0)
+DEF_TYPE("assert_expr", ERROR_THROW, NONE, NONE, 0)
+DEF_TYPE("fail_expr", ERROR_THROW, NONE, NONE, 0)
+DEF_TYPE("try_expr", ERROR_TRY, NONE, NONE, 0)
+DEF_TYPE("try_result_expr", ERROR_TRY, NONE, NONE, 0)
+DEF_TYPE("catch_expr", ERROR_CATCH, NONE, NONE, 0)
+DEF_TYPE("catch_arm", ERROR_CATCH, NONE, NONE, 0)
+DEF_TYPE("scope_expr", FLOW_SYNC, NONE, NONE, ASTNodeFlags::IS_SCOPE)
+DEF_TYPE("fork_expr", FLOW_SYNC, NONE, NONE, 0)
+DEF_TYPE("race_expr", FLOW_SYNC, NONE, NONE, 0)
+DEF_TYPE("all_expr", FLOW_SYNC, NONE, NONE, 0)
+DEF_TYPE("with_timeout_expr", FLOW_SYNC, NONE, NONE, 0)
+
+// ============================================================================
+// NAMES AND LITERALS
+// ============================================================================
+
+DEF_TYPE("identifier", NAME_IDENTIFIER, NODE_TEXT, NONE, ASTNodeFlags::NAME_REFERENCE)
+DEF_TYPE("raw_identifier", NAME_IDENTIFIER, NODE_TEXT, NONE, ASTNodeFlags::NAME_REFERENCE)
+DEF_TYPE("self", NAME_IDENTIFIER, NODE_TEXT, NONE, ASTNodeFlags::NAME_REFERENCE)
+DEF_TYPE("path", NAME_QUALIFIED, NODE_TEXT, NONE, 0)
+DEF_TYPE("path_segment", NAME_IDENTIFIER, NODE_TEXT, NONE, 0)
+DEF_TYPE("interpolation_name", NAME_IDENTIFIER, NODE_TEXT, NONE, ASTNodeFlags::NAME_REFERENCE)
+DEF_TYPE("interpolation_expression", COMPUTATION_EXPRESSION, NONE, NONE, 0)
+DEF_TYPE("number", LITERAL_NUMBER, NODE_TEXT, NONE, 0)
+DEF_TYPE("string", LITERAL_STRING | SemanticRefinements::String::TEMPLATE, NODE_TEXT, NONE, 0)
+DEF_TYPE("block_string", LITERAL_STRING | SemanticRefinements::String::LITERAL, NODE_TEXT, NONE, 0)
+DEF_TYPE("raw_string", LITERAL_STRING | SemanticRefinements::String::RAW, NODE_TEXT, NONE, 0)
+DEF_TYPE("bytes_string", LITERAL_STRING | SemanticRefinements::String::LITERAL, NODE_TEXT, NONE, 0)
+DEF_TYPE("c_string", LITERAL_STRING | SemanticRefinements::String::LITERAL, NODE_TEXT, NONE, 0)
+DEF_TYPE("char", LITERAL_STRING | SemanticRefinements::String::LITERAL, NODE_TEXT, NONE, 0)
+DEF_TYPE("string_content", LITERAL_STRING | SemanticRefinements::String::LITERAL, NODE_TEXT, NONE, ASTNodeFlags::IS_CONSTITUENT)
+DEF_TYPE("escape_sequence", LITERAL_STRING | SemanticRefinements::String::LITERAL, NODE_TEXT, NONE, ASTNodeFlags::IS_CONSTITUENT)
+DEF_TYPE("string_dollar", PARSER_PUNCTUATION, NODE_TEXT, NONE, ASTNodeFlags::IS_CONSTITUENT)
+DEF_TYPE("string_dollar_raw", PARSER_PUNCTUATION, NODE_TEXT, NONE, ASTNodeFlags::IS_CONSTITUENT)
+DEF_TYPE("boolean", LITERAL_ATOMIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("unit", LITERAL_ATOMIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("list_expr", LITERAL_STRUCTURED | SemanticRefinements::Structured::SEQUENCE, NONE, NONE, 0)
+DEF_TYPE("tuple_expr", LITERAL_STRUCTURED | SemanticRefinements::Structured::SEQUENCE, NONE, NONE, 0)
+DEF_TYPE("map_literal", LITERAL_STRUCTURED | SemanticRefinements::Structured::MAPPING, NONE, NONE, 0)
+DEF_TYPE("map_entry", LITERAL_STRUCTURED | SemanticRefinements::Structured::MAPPING, NONE, NONE, 0)
+
+// ============================================================================
+// COMMENTS AND PARSER NODES
+// ============================================================================
+
+DEF_TYPE("line_comment", METADATA_COMMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("doc_comment", METADATA_COMMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("ERROR", PARSER_SYNTAX, NODE_TEXT, NONE, 0)
+
+// ============================================================================
+// KEYWORDS (anonymous tokens)
+// ============================================================================
+
+DEF_TYPE("Package", METADATA_DIRECTIVE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("Workspace", METADATA_DIRECTIVE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("namespace", DEFINITION_MODULE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("fn", DEFINITION_FUNCTION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("test", DEFINITION_FUNCTION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("struct", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("enum", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("trait", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("impl", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("service", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("layer", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("bundle", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("type", DEFINITION_CLASS, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("const", DEFINITION_VARIABLE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("let", DEFINITION_VARIABLE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("pub", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("priv", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("extern", EXTERNAL_FOREIGN, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("shareable", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("linear", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("prop", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("mut", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("move", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("default", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("needs", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("fails", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("requires", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("ensures", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("where", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("from", METADATA_ANNOTATION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("provide", FLOW_SYNC, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("scope", FLOW_SYNC, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("fork", FLOW_SYNC, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("race", FLOW_SYNC, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("race_ok", FLOW_SYNC, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("all", FLOW_SYNC, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("with_timeout", FLOW_SYNC, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("if", FLOW_CONDITIONAL, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("else", FLOW_CONDITIONAL, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("match", FLOW_CONDITIONAL, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("for", FLOW_LOOP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("while", FLOW_LOOP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("loop", FLOW_LOOP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("in", FLOW_LOOP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("return", FLOW_JUMP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("break", FLOW_JUMP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("continue", FLOW_JUMP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("defer", FLOW_JUMP, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("errdefer", ERROR_FINALLY, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("try", ERROR_TRY, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("catch", ERROR_CATCH, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("fail", ERROR_THROW, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("assert", ERROR_THROW, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("as", COMPUTATION_EXPRESSION, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("is", OPERATOR_COMPARISON, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("quote", PARSER_SYNTAX, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("dyn", TYPE_COMPOSITE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("view", TYPE_COMPOSITE, NODE_TEXT, NONE, ASTNodeFlags::IS_KEYWORD)
+DEF_TYPE("bool", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("str", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("i8", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("i16", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("i32", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("i64", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("u8", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("u16", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("u32", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("u64", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("f16", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("f32", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("f64", TYPE_PRIMITIVE, NODE_TEXT, NONE, 0)
+DEF_TYPE("true", LITERAL_ATOMIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("false", LITERAL_ATOMIC, NODE_TEXT, NONE, 0)
+
+// ============================================================================
+// DELIMITERS AND PUNCTUATION (anonymous tokens)
+// ============================================================================
+
+DEF_TYPE("{", PARSER_DELIMITER, NODE_TEXT, NONE, 0)
+DEF_TYPE("}", PARSER_DELIMITER, NODE_TEXT, NONE, 0)
+DEF_TYPE("(", PARSER_DELIMITER, NODE_TEXT, NONE, 0)
+DEF_TYPE(")", PARSER_DELIMITER, NODE_TEXT, NONE, 0)
+DEF_TYPE("[", PARSER_DELIMITER, NODE_TEXT, NONE, 0)
+DEF_TYPE("]", PARSER_DELIMITER, NODE_TEXT, NONE, 0)
+DEF_TYPE("\"", PARSER_DELIMITER, NODE_TEXT, NONE, 0)
+DEF_TYPE(";", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE(",", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE(":", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("::", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE(".", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("..", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("...", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("..=", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("->", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("=>", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("@", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("$", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("?", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("??", PARSER_PUNCTUATION, NODE_TEXT, NONE, 0)
+DEF_TYPE("=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("+=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("-=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("*=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("/=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("%=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("&=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("|=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("^=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("<<=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE(">>=", OPERATOR_ASSIGNMENT, NODE_TEXT, NONE, 0)
+DEF_TYPE("+", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("-", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("*", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("/", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("%", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("&", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("|", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("^", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("~", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("<<", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE(">>", OPERATOR_ARITHMETIC, NODE_TEXT, NONE, 0)
+DEF_TYPE("==", OPERATOR_COMPARISON, NODE_TEXT, NONE, 0)
+DEF_TYPE("!=", OPERATOR_COMPARISON, NODE_TEXT, NONE, 0)
+DEF_TYPE("<", OPERATOR_COMPARISON, NODE_TEXT, NONE, 0)
+DEF_TYPE("<=", OPERATOR_COMPARISON, NODE_TEXT, NONE, 0)
+DEF_TYPE(">", OPERATOR_COMPARISON, NODE_TEXT, NONE, 0)
+DEF_TYPE(">=", OPERATOR_COMPARISON, NODE_TEXT, NONE, 0)
+DEF_TYPE("&&", OPERATOR_LOGICAL, NODE_TEXT, NONE, 0)
+DEF_TYPE("||", OPERATOR_LOGICAL, NODE_TEXT, NONE, 0)
+DEF_TYPE("!", OPERATOR_LOGICAL, NODE_TEXT, NONE, 0)

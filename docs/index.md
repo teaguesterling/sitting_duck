@@ -1,6 +1,6 @@
 # Sitting Duck
 
-**Query source code with SQL.** CSS selectors, pattern matching, scope-aware call graphs — across 29 languages.
+**Query source code with SQL.** CSS selectors, pattern matching, scope-aware call graphs — across 30 languages.
 
 ```sql
 -- Functions that call execute() but have no error handling
@@ -30,7 +30,7 @@ SELECT name FROM ast_select('src/**/*.py',
 SELECT name FROM ast_select('src/**/*.py', '.func#validate::callers');
 ```
 
-~80 semantic aliases (`.func`, `.class`, `.call`, `.loop`, `.if`, `.namespace`, ...) work identically across all 29 languages. [Full selector reference →](reference/css-selectors.md)
+~80 semantic aliases (`.func`, `.class`, `.call`, `.loop`, `.if`, `.namespace`, ...) work identically across all 30 languages. [Full selector reference →](reference/css-selectors.md)
 
 ### Pattern matching by example
 
@@ -127,7 +127,7 @@ SELECT * FROM ast_select_from('ast', '.class:named');
 | Category | Languages |
 |----------|-----------|
 | **Web** | JavaScript, TypeScript, TSX, HTML, CSS |
-| **Systems** | C, C++, Go, Rust, Zig |
+| **Systems** | C, C++, Go, Rust, Zig, Blood |
 | **Scripting** | Python, Ruby, PHP, Lua, R, Bash |
 | **Enterprise** | Java, C#, Kotlin, Swift, Dart |
 | **Data** | SQL, DuckDB, GraphQL, JSON |

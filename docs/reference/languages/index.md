@@ -10,7 +10,7 @@ organized by programming language. Each page shows:
 
 !!! warning "4 pages here document languages that are not built in"
 
-    `read_ast` / `parse_ast` accept **29** languages. The
+    `read_ast` / `parse_ast` accept **30** languages. The
     authoritative list is `cmake/BuiltinLanguages.cmake`, which this page
     is generated from, so neither the count nor the list below can drift
     from the build. `SELECT language FROM ast_supported_languages()`
@@ -34,6 +34,7 @@ organized by programming language. Each page shows:
 
 ### Systems
 
+- [Blood](blood.md)
 - [C](c.md)
 - [C++](cpp.md)
 - [Go](go.md)

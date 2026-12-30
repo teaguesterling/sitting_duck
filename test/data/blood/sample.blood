@@ -1,0 +1,43 @@
+namespace shop.cart
+
+/// A line in a cart.
+pub struct Line { sku: str, qty: u64 }
+
+pub enum Status { Open, Paid { at: u64 } }
+
+/// Something that can be priced.
+pub trait Priced {
+    fn price(x: Self) -> u64;
+}
+
+impl Priced for Line {
+    fn price(x: Self) -> u64 { x.qty * 100 }
+}
+
+priv fn secret() -> u64 { 7 }
+
+// A public function with an effect list, a failure list and contracts.
+pub fn total(lines: Vec<Line>) -> u64
+    needs { std.sys.Clock }
+    fails { CartError }
+    requires lines.len() > 0
+    ensures true
+{
+    let sum = 0
+    for line in lines {
+        if line.qty == 0 { fail CartError.Empty }
+        sum += Priced.price(line)
+    }
+    log("total ready")
+    sum
+}
+
+pub fn run_all() {
+    scope {
+        fork { total(Vec.new()) }
+    }
+}
+
+test "total is zero for no lines" {
+    assert total(Vec.new()) == 0
+}
