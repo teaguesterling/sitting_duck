@@ -319,10 +319,17 @@ SELECT replace(source, chr(10), '|') FROM ast_unparse_code('/* c */' || chr(10) 
 # kotlin: `interpolated_identifier` is a visible+named ALIAS symbol; alias ids
 # also sit past TOKEN_COUNT. The interpolated name was emitted as the literal
 # string "interpolated_identifier".
+# The string is one lexical unit: unparse must not add spaces inside it. This
+# line once pinned `a $ b`, which was the whitespace-in-strings defect.
 query T
-SELECT source LIKE '%a $ b%' FROM ast_unparse_code('val s = "a$b"', 'kotlin');
+SELECT contains(source, 'a$b') FROM ast_unparse_code('val s = "a$b"', 'kotlin');
 ----
 true
+
+query T
+SELECT contains(source, 'a $ b') FROM ast_unparse_code('val s = "a$b"', 'kotlin');
+----
+false
 
 # sql: comments are the one non-keyword class fixed for sql in this change.
 query T
