@@ -99,6 +99,7 @@ selector
 .except
 .export
 .fn
+.fn .arith
 .fn .call[line=3]
 .fn >> .call
 .fn#__init__
@@ -306,6 +307,7 @@ selector
 .loop .call
 .loop[type=for]
 .loop[type=for_in_statement]
+.member
 .mod
 .module
 .namespace
@@ -389,6 +391,7 @@ a
 a b c
 "a, b:has(c)"
 binary_operator
+binary_operator > .arith
 block > function_definition
 block > function_definition:has(return_statement):not(:has(if_statement))
 block_quote pipe_table:Nth(2)

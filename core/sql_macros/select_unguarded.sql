@@ -1942,6 +1942,35 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                    -- a function's declarator): the enclosing construct is matched
                    -- instead, so a class selects each construct once (#139).
                    AND NOT is_constituent(a.flags)))
+          -- Parent dedup (#131): `a + b` is one operation, but both the binary
+          -- expression and its `+` token carry the class. An operator token is
+          -- dropped when its parent matches the same selector, so the expression
+          -- stands for the operation. A token is a leaf whose type is its own text
+          -- (or JavaScript's `optional_chain`, a named node that holds `?.`;
+          -- TypeScript gives it a child, so it is not a leaf there).
+          -- Python `a < b < c` is ONE comparison_operator with two `<` tokens: when
+          -- the parent holds more than one matching token, the tokens stay and the
+          -- parent is dropped, so each comparison is counted once.
+          AND NOT (sp.class_filter IS NOT NULL
+                   AND ((((a.descendant_count = 0 AND a.type = a.peek) OR a.type = 'optional_chain')
+                        AND EXISTS (
+                            SELECT 1 FROM ast par
+                            WHERE par.file_path = a.file_path
+                              AND par.node_id = a.parent_id
+                              AND (sp.type_filter IS NULL OR par.type = sp.type_filter) AND (sp.name_filter IS NULL OR par.name = sp.name_filter) AND is_semantic_type(par.semantic_type, UPPER(sp.class_filter)) AND NOT is_syntax_only(par.flags) AND NOT is_constituent(par.flags)
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM ast t
+                                  WHERE t.file_path = a.file_path
+                                    AND t.parent_id = a.parent_id
+                                    AND t.node_id <> a.node_id
+                                    AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                    AND (sp.type_filter IS NULL OR t.type = sp.type_filter) AND (sp.name_filter IS NULL OR t.name = sp.name_filter) AND is_semantic_type(t.semantic_type, UPPER(sp.class_filter)) AND NOT is_syntax_only(t.flags) AND NOT is_constituent(t.flags))))
+                        OR (a.descendant_count > 0
+                            AND (SELECT count(*) FROM ast t
+                                 WHERE t.file_path = a.file_path
+                                   AND t.parent_id = a.node_id
+                                   AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                   AND (sp.type_filter IS NULL OR t.type = sp.type_filter) AND (sp.name_filter IS NULL OR t.name = sp.name_filter) AND is_semantic_type(t.semantic_type, UPPER(sp.class_filter)) AND NOT is_syntax_only(t.flags) AND NOT is_constituent(t.flags)) > 1)))
 
         UNION ALL
 
@@ -1961,6 +1990,31 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                      OR (is_semantic_type(a2.semantic_type, UPPER(f.class_filter))
                          AND NOT is_syntax_only(a2.flags)
                          AND NOT is_constituent(a2.flags))))
+          -- Parent dedup (#131), per item: the same rule as the simple arm, applied
+          -- to the item that the token (or the parent) matched.
+          AND NOT (EXISTS (
+                       SELECT 1 FROM list_filters f
+                       WHERE f.class_filter IS NOT NULL
+                         AND (f.type_filter IS NULL OR a.type = f.type_filter) AND (f.name_filter IS NULL OR a.name = f.name_filter) AND is_semantic_type(a.semantic_type, UPPER(f.class_filter)) AND NOT is_syntax_only(a.flags) AND NOT is_constituent(a.flags)
+                         AND ((((a.descendant_count = 0 AND a.type = a.peek) OR a.type = 'optional_chain')
+                              AND EXISTS (
+                                  SELECT 1 FROM ast par
+                                  WHERE par.file_path = a.file_path
+                                    AND par.node_id = a.parent_id
+                                    AND (f.type_filter IS NULL OR par.type = f.type_filter) AND (f.name_filter IS NULL OR par.name = f.name_filter) AND is_semantic_type(par.semantic_type, UPPER(f.class_filter)) AND NOT is_syntax_only(par.flags) AND NOT is_constituent(par.flags)
+                                    AND NOT EXISTS (
+                                        SELECT 1 FROM ast t
+                                        WHERE t.file_path = a.file_path
+                                          AND t.parent_id = a.parent_id
+                                          AND t.node_id <> a.node_id
+                                          AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                          AND (f.type_filter IS NULL OR t.type = f.type_filter) AND (f.name_filter IS NULL OR t.name = f.name_filter) AND is_semantic_type(t.semantic_type, UPPER(f.class_filter)) AND NOT is_syntax_only(t.flags) AND NOT is_constituent(t.flags))))
+                              OR (a.descendant_count > 0
+                                  AND (SELECT count(*) FROM ast t
+                                       WHERE t.file_path = a.file_path
+                                         AND t.parent_id = a.node_id
+                                         AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                         AND (f.type_filter IS NULL OR t.type = f.type_filter) AND (f.name_filter IS NULL OR t.name = f.name_filter) AND is_semantic_type(t.semantic_type, UPPER(f.class_filter)) AND NOT is_syntax_only(t.flags) AND NOT is_constituent(t.flags)) > 1))))
 
         UNION ALL
 
@@ -1985,6 +2039,29 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                    OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
                        AND NOT is_syntax_only(a.flags)))
               AND (sp.right_id IS NULL OR a.name = sp.right_id)
+              -- Parent dedup (#131), as in the simple arm, on the right-hand compound.
+              -- The parent need not satisfy the combinator: the token is the same
+              -- operation as the parent, which is in the result if it does.
+              AND NOT (sp.right_class IS NOT NULL
+                       AND ((((a.descendant_count = 0 AND a.type = a.peek) OR a.type = 'optional_chain')
+                            AND EXISTS (
+                                SELECT 1 FROM ast par
+                                WHERE par.file_path = a.file_path
+                                  AND par.node_id = a.parent_id
+                                  AND (sp.right_type IS NULL OR par.type = sp.right_type) AND (sp.right_id IS NULL OR par.name = sp.right_id) AND is_semantic_type(par.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(par.flags)
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM ast t
+                                      WHERE t.file_path = a.file_path
+                                        AND t.parent_id = a.parent_id
+                                        AND t.node_id <> a.node_id
+                                        AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                        AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags))))
+                            OR (a.descendant_count > 0
+                                AND (SELECT count(*) FROM ast t
+                                     WHERE t.file_path = a.file_path
+                                       AND t.parent_id = a.node_id
+                                       AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                       AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags)) > 1)))
         ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
 
         UNION ALL
@@ -2013,6 +2090,29 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                    OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
                        AND NOT is_syntax_only(a.flags)))
               AND (sp.right_id IS NULL OR a.name = sp.right_id)
+              -- Parent dedup (#131), as in the simple arm, on the right-hand compound.
+              -- The parent need not satisfy the combinator: the token is the same
+              -- operation as the parent, which is in the result if it does.
+              AND NOT (sp.right_class IS NOT NULL
+                       AND ((((a.descendant_count = 0 AND a.type = a.peek) OR a.type = 'optional_chain')
+                            AND EXISTS (
+                                SELECT 1 FROM ast par
+                                WHERE par.file_path = a.file_path
+                                  AND par.node_id = a.parent_id
+                                  AND (sp.right_type IS NULL OR par.type = sp.right_type) AND (sp.right_id IS NULL OR par.name = sp.right_id) AND is_semantic_type(par.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(par.flags)
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM ast t
+                                      WHERE t.file_path = a.file_path
+                                        AND t.parent_id = a.parent_id
+                                        AND t.node_id <> a.node_id
+                                        AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                        AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags))))
+                            OR (a.descendant_count > 0
+                                AND (SELECT count(*) FROM ast t
+                                     WHERE t.file_path = a.file_path
+                                       AND t.parent_id = a.node_id
+                                       AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                       AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags)) > 1)))
         ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
 
         UNION ALL
@@ -2038,6 +2138,29 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                    OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
                        AND NOT is_syntax_only(a.flags)))
               AND (sp.right_id IS NULL OR a.name = sp.right_id)
+              -- Parent dedup (#131), as in the simple arm, on the right-hand compound.
+              -- The parent need not satisfy the combinator: the token is the same
+              -- operation as the parent, which is in the result if it does.
+              AND NOT (sp.right_class IS NOT NULL
+                       AND ((((a.descendant_count = 0 AND a.type = a.peek) OR a.type = 'optional_chain')
+                            AND EXISTS (
+                                SELECT 1 FROM ast par
+                                WHERE par.file_path = a.file_path
+                                  AND par.node_id = a.parent_id
+                                  AND (sp.right_type IS NULL OR par.type = sp.right_type) AND (sp.right_id IS NULL OR par.name = sp.right_id) AND is_semantic_type(par.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(par.flags)
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM ast t
+                                      WHERE t.file_path = a.file_path
+                                        AND t.parent_id = a.parent_id
+                                        AND t.node_id <> a.node_id
+                                        AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                        AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags))))
+                            OR (a.descendant_count > 0
+                                AND (SELECT count(*) FROM ast t
+                                     WHERE t.file_path = a.file_path
+                                       AND t.parent_id = a.node_id
+                                       AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                       AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags)) > 1)))
         ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
 
         UNION ALL
@@ -2076,6 +2199,29 @@ CREATE OR REPLACE MACRO ast_select_from_unguarded(
                    OR (is_semantic_type(a.semantic_type, UPPER(sp.right_class))
                        AND NOT is_syntax_only(a.flags)))
               AND (sp.right_id IS NULL OR a.name = sp.right_id)
+              -- Parent dedup (#131), as in the simple arm, on the right-hand compound.
+              -- The parent need not satisfy the combinator: the token is the same
+              -- operation as the parent, which is in the result if it does.
+              AND NOT (sp.right_class IS NOT NULL
+                       AND ((((a.descendant_count = 0 AND a.type = a.peek) OR a.type = 'optional_chain')
+                            AND EXISTS (
+                                SELECT 1 FROM ast par
+                                WHERE par.file_path = a.file_path
+                                  AND par.node_id = a.parent_id
+                                  AND (sp.right_type IS NULL OR par.type = sp.right_type) AND (sp.right_id IS NULL OR par.name = sp.right_id) AND is_semantic_type(par.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(par.flags)
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM ast t
+                                      WHERE t.file_path = a.file_path
+                                        AND t.parent_id = a.parent_id
+                                        AND t.node_id <> a.node_id
+                                        AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                        AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags))))
+                            OR (a.descendant_count > 0
+                                AND (SELECT count(*) FROM ast t
+                                     WHERE t.file_path = a.file_path
+                                       AND t.parent_id = a.node_id
+                                       AND ((t.descendant_count = 0 AND t.type = t.peek) OR t.type = 'optional_chain')
+                                       AND (sp.right_type IS NULL OR t.type = sp.right_type) AND (sp.right_id IS NULL OR t.name = sp.right_id) AND is_semantic_type(t.semantic_type, UPPER(sp.right_class)) AND NOT is_syntax_only(t.flags)) > 1)))
         ) WHERE __comb_ok OR (SELECT has_nth_in_doc FROM sel_props)
     ),
 

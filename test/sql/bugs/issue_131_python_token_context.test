@@ -85,7 +85,11 @@ SELECT count(*) FROM ast_select('test/data/python/*.py', '.arith') WHERE type = 
 ----
 0
 
+# The one membership test in the corpus is `x in y` under a comparison_operator.
+# That parent matches `.cmp` itself, so `.cmp` returns the comparison and not its
+# `in` token (parent dedup, #131; test/sql/bugs/issue_131_parent_dedup.test). It
+# was 1 when the selector returned both. The operation is still counted once:
 query I
 SELECT count(*) FROM ast_select('test/data/python/*.py', '.cmp') WHERE type = 'in';
 ----
-1
+0
