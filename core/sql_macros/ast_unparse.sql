@@ -143,7 +143,12 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
@@ -168,6 +173,9 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
 CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
   WITH ast AS (
     SELECT * FROM read_ast(path, source := 'full', peek := 'none')
+  ),
+  srcs AS (
+    SELECT filename AS fp, content AS cblob FROM read_blob(path)
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM ast_unparse_rules('', preset)
@@ -283,7 +291,7 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
     FROM leaf_sp
   )
   SELECT
-    file_path,
+    seq.file_path,
     string_agg(
       CASE
         WHEN ptok IS NULL            THEN ''
@@ -293,7 +301,13 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE COALESCE(decode(s.cblob[pend + 1 : start_byte]),
+                           CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END) END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
@@ -308,8 +322,8 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
       END || tok,
       '' ORDER BY rn
     ) AS source
-  FROM seq
-  GROUP BY file_path
+  FROM seq LEFT JOIN srcs s ON s.fp = seq.file_path
+  GROUP BY seq.file_path
 );
 
 -- ----------------------------------------------------------------------------
@@ -318,6 +332,9 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
 CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TABLE (
   WITH ast AS (
     SELECT * FROM parse_ast(source_code, lang, source := 'full', peek := 'none')
+  ),
+  srcs AS (
+    SELECT encode(source_code) AS cblob
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM ast_unparse_rules(lang, preset)
@@ -433,7 +450,7 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
     FROM leaf_sp
   )
   SELECT
-    file_path,
+    seq.file_path,
     string_agg(
       CASE
         WHEN ptok IS NULL            THEN ''
@@ -443,7 +460,13 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE COALESCE(decode(s.cblob[pend + 1 : start_byte]),
+                           CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END) END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
@@ -458,8 +481,8 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
       END || tok,
       '' ORDER BY rn
     ) AS source
-  FROM seq
-  GROUP BY file_path
+  FROM seq CROSS JOIN srcs s
+  GROUP BY seq.file_path
 );
 
 -- ----------------------------------------------------------------------------
@@ -595,7 +618,12 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''

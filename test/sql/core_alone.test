@@ -591,12 +591,13 @@ statement ok
 CREATE TABLE py_rules AS SELECT * FROM ast_unparse_rules('python');
 
 # RE-PINNED (was f56867bdb1fefc8835a13034bef15a33). The old digest included
-# spaces added inside python f-strings. Four lines changed, before -> after:
+# spaces added inside python f-strings. Five lines changed, before -> after:
 #   f"SELECT * FROM users WHERE name LIKE '% {query}%'"  ->  '%{query}%'
 #   f"Failed to import  {user}:  {e}"                    ->  f"Failed to import {user}: {e}"
 #   f"Retry  {attempt + 1}/ {max_retries} after  {wait}s:  {e}"
 #                                  ->  f"Retry {attempt + 1}/{max_retries} after {wait}s: {e}"
 #   (and f"Found  {len(users)} users" -> f"Found {len(users)} users")
+#   (and f"data/ {user['id']}.json" -> f"data/{user['id']}.json")
 query III
 SELECT 'ast_unparse_from' AS macro, count(*) AS n, md5(string_agg(source,'|' ORDER BY file_path)) AS d FROM ast_unparse_from('core_ast') UNION ALL
 SELECT 'ast_unparse_custom', count(*), md5(string_agg(source,'|' ORDER BY file_path)) FROM ast_unparse_custom('core_ast','py_rules')

@@ -12905,7 +12905,12 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
@@ -12930,6 +12935,9 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
 CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
   WITH ast AS (
     SELECT * FROM read_ast(path, source := 'full', peek := 'none')
+  ),
+  srcs AS (
+    SELECT filename AS fp, content AS cblob FROM read_blob(path)
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM ast_unparse_rules('', preset)
@@ -13013,6 +13021,9 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
       COALESCE((SELECT sum(b.indent_level)::BIGINT FROM blk b
                 WHERE b.file_path = l.file_path
+
+)SQLMACRO"
+        R"SQLMACRO(
                   AND b.node_id <= l.node_id
                   AND l.node_id <= b.node_id + b.descendant_count), 0::BIGINT) AS indent
     FROM ast_w l
@@ -13025,9 +13036,6 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
       COALESCE(ir_lang.indent_str, ir_star.indent_str, '    ') AS indent_str
     FROM leaves l
     LEFT JOIN tight_rules tb_lang ON tb_lang.language = l.language AND tb_lang.target = l.typ
-
-)SQLMACRO"
-        R"SQLMACRO(
     LEFT JOIN tight_rules tb_star ON tb_star.language = '*' AND tb_star.target = l.typ
     LEFT JOIN indent_rules ir_lang ON ir_lang.language = l.language
     LEFT JOIN indent_rules ir_star ON ir_star.language = '*'
@@ -13048,7 +13056,7 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
     FROM leaf_sp
   )
   SELECT
-    file_path,
+    seq.file_path,
     string_agg(
       CASE
         WHEN ptok IS NULL            THEN ''
@@ -13058,7 +13066,13 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE COALESCE(decode(s.cblob[pend + 1 : start_byte]),
+                           CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END) END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
@@ -13073,8 +13087,8 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
       END || tok,
       '' ORDER BY rn
     ) AS source
-  FROM seq
-  GROUP BY file_path
+  FROM seq LEFT JOIN srcs s ON s.fp = seq.file_path
+  GROUP BY seq.file_path
 );
 
 -- ----------------------------------------------------------------------------
@@ -13083,6 +13097,9 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
 CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TABLE (
   WITH ast AS (
     SELECT * FROM parse_ast(source_code, lang, source := 'full', peek := 'none')
+  ),
+  srcs AS (
+    SELECT encode(source_code) AS cblob
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM ast_unparse_rules(lang, preset)
@@ -13198,7 +13215,7 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
     FROM leaf_sp
   )
   SELECT
-    file_path,
+    seq.file_path,
     string_agg(
       CASE
         WHEN ptok IS NULL            THEN ''
@@ -13208,7 +13225,13 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE COALESCE(decode(s.cblob[pend + 1 : start_byte]),
+                           CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END) END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
@@ -13223,8 +13246,8 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
       END || tok,
       '' ORDER BY rn
     ) AS source
-  FROM seq
-  GROUP BY file_path
+  FROM seq CROSS JOIN srcs s
+  GROUP BY seq.file_path
 );
 
 -- ----------------------------------------------------------------------------
@@ -13237,6 +13260,9 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
     UNION ALL BY NAME (SELECT NULL::BIGINT AS start_byte, NULL::BIGINT AS end_byte, NULL::SEMANTIC_TYPE AS semantic_type WHERE false)
   ),
   rules AS (
+
+)SQLMACRO"
+        R"SQLMACRO(
     SELECT language, rule, target, int_arg, str_arg FROM query_table(rules_table)
   ),
   tight_rules AS (
@@ -13284,9 +13310,6 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
   -- A leaf then finds its root with one ASOF join, not a correlated subquery per leaf.
   lit_top AS (
     SELECT file_path, node_id, node_id + descendant_count AS e FROM (
-
-)SQLMACRO"
-        R"SQLMACRO(
       SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM lit)
     WHERE pmax IS NULL OR node_id > pmax
@@ -13363,7 +13386,12 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
         WHEN start_byte IS NOT NULL AND pend IS NOT NULL
              AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
           THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
-                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+                    WHEN start_byte <= pend THEN ''
+                    -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
+                    -- source when it is at hand. Without source text, keep the byte count as spaces, except
+                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
+                    ELSE CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                                ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
@@ -13480,6 +13508,9 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
 -- BLOB-returning variant.
 --
 -- NOT SERVED: the `duckdb` language adapter, for two reasons that both
+
+)SQLMACRO"
+        R"SQLMACRO(
 -- outlive #197. (#197's constant-zero children_count / sibling_index / depth
 -- were fixed by PR #205, so the tree structure is now correct and the
 -- single-root guard no longer fires — the premise changed, the conclusion did
@@ -13516,9 +13547,6 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
 --                                --  see PATH MATCHING below)
 --                  cblob BLOB    -- that file's pristine bytes
 --                A relation rather than a path because DuckDB table functions
-
-)SQLMACRO"
-        R"SQLMACRO(
 --                (read_blob) accept only literal arguments — no per-row
 --                lateral paths. The same constraint `ast_patch` documents.
 --
@@ -13697,6 +13725,9 @@ CREATE OR REPLACE MACRO ast_unparse_exact_splice(ast_table, blob_table,
                                'columns but fills them with NULL). Re-parse with ' ||
                                'read_ast(..., source := ''full'').')
                 WHEN s.n_rows > 0 AND s.n_roots <> 1
+
+)SQLMACRO"
+        R"SQLMACRO(
                     THEN error('ast_unparse_exact: expected exactly one root row (depth = 0), ' ||
                                'found ' || s.n_roots::VARCHAR || '. Byte-exact unparse ' ||
                                'reproduces one whole parse; pass unfiltered ' ||
@@ -13724,9 +13755,6 @@ CREATE OR REPLACE MACRO ast_unparse_exact_splice(ast_table, blob_table,
                                'byte-exact text was asked for would be a silent wrong answer.')
                 WHEN s.n_rows > 0 AND (SELECT max(root_end) FROM __sdx_root)
                                       <> (SELECT max(nbytes) FROM __sdx_bytes)
-
-)SQLMACRO"
-        R"SQLMACRO(
                     THEN error('ast_unparse_exact: ''' || s.fp_lo || ''' is now ' ||
                                (SELECT max(nbytes) FROM __sdx_bytes)::VARCHAR || ' bytes but the ' ||
                                'parse covers ' || (SELECT max(root_end) FROM __sdx_root)::VARCHAR ||
