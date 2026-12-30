@@ -103,6 +103,7 @@ WHERE parser_type <> 'tree-sitter (dynamic)'
 ORDER BY language;
 ----
 bash
+blood
 c
 cpp
 csharp
@@ -217,7 +218,7 @@ query I
 SELECT count(DISTINCT language) FROM ast_type_map()
 WHERE language IN (SELECT language FROM __builtin_expected);
 ----
-28
+29
 
 query I
 SELECT count(*) FROM ast_type_map('duckdb');
