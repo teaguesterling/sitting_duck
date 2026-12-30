@@ -80,7 +80,7 @@ CREATE TABLE __builtin_expected(language VARCHAR);
 
 statement ok
 INSERT INTO __builtin_expected VALUES
-    ('bash'), ('c'), ('cpp'), ('csharp'), ('css'), ('dart'), ('duckdb'), ('go'),
+    ('bash'), ('blood'), ('c'), ('cpp'), ('csharp'), ('css'), ('dart'), ('duckdb'), ('go'),
     ('graphql'), ('hcl'), ('html'), ('java'), ('javascript'), ('json'),
     ('kotlin'), ('lua'), ('markdown'), ('php'), ('python'), ('r'), ('ruby'),
     ('rust'), ('sql'), ('swift'), ('toml'), ('tsx'), ('typescript'), ('yaml'), ('zig');
@@ -92,7 +92,7 @@ INSERT INTO __builtin_expected VALUES
 query I
 SELECT count(*) FROM __builtin_expected;
 ----
-29
+30
 
 # THE assertion that replaces the hardcoded total. Exact set, both directions:
 # a dropped or renamed built-in fails it, an unexpected built-in fails it, and a

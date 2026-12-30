@@ -76,6 +76,7 @@ HAVING count(*) FILTER (WHERE is_semantic_type(semantic_type_code(semantic_type)
 ORDER BY language;
 ----
 bash	3	1
+blood	4	4
 c	4	3
 cpp	5	3
 csharp	2	2

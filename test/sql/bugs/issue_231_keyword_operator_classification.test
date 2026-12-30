@@ -135,6 +135,7 @@ WHERE node_type = 'in'
 ORDER BY language;
 ----
 bash	in	FLOW_LOOP
+blood	in	FLOW_LOOP
 hcl	in	FLOW_LOOP
 javascript	in	OPERATOR_COMPARISON
 kotlin	in	OPERATOR_COMPARISON
