@@ -50,7 +50,7 @@ generate_parser("tree-sitter-<language>/<language>" "tree-sitter-<language>/<lan
 **Do not add your adapter or parser to `EXTENSION_SOURCES` by hand.** Since PR #92,
 `EXTENSION_SOURCES` interpolates `${SD_LANGUAGE_ADAPTER_SOURCES}` and
 `${SD_LANGUAGE_PARSER_SOURCES}`, both computed by `sitting_duck_configure_languages()`
-from your `sitting_duck_language(...)` declaration in `cmake/BuiltinLanguages.cmake`
+from your `sitting_duck_language(...)` declaration in `languages/<language>/module.cmake`
 (see §3.1). Declaring the language there is what adds both to the build; listing them
 again in `EXTENSION_SOURCES` would compile them twice and would defeat the
 compile-out path.
@@ -119,12 +119,12 @@ The patch will be automatically applied during build via `scripts/apply_grammar_
 > the declared baselines in `spec/abi/module-abi.yaml`. Run it before you push a
 > new language, and see [Reviewing a Language Module](language-module-review.md).
 
-1. **Forward declaration in `src/include/native_context_extraction.hpp`** (line ~67):
+1. **Forward declaration in `core/include/native_context_extraction.hpp`**:
 ```cpp
 class <Language>Adapter;  // EXACT class name match required
 ```
 
-2. **Template trait specialization in `src/include/native_context_extraction.hpp`** (line ~100+):
+2. **Template trait specialization in `core/include/native_context_extraction.hpp`**:
 ```cpp
 template<>
 struct NativeExtractionTraits<<Language>Adapter> {  // EXACT class name match required
@@ -133,12 +133,12 @@ struct NativeExtractionTraits<<Language>Adapter> {  // EXACT class name match re
 };
 ```
 
-3. **Include extractor header in `src/include/native_context_extraction.hpp`** (line ~204):
+3. **Include extractor header in `core/include/native_context_extraction.hpp`**:
 ```cpp
 #include "<language>_native_extractors.hpp"
 ```
 
-4. **Create native extractor file `src/include/<language>_native_extractors.hpp`**:
+4. **Create native extractor file `core/include/<language>_native_extractors.hpp`**:
 ```cpp
 #pragma once
 
@@ -204,7 +204,7 @@ private:
 
 ### 2.2 Create Semantic Type Definitions
 
-Create `src/language_configs/<language>_types.def` with semantic mappings:
+Create `languages/<language>/<language>_types.def` with semantic mappings:
 
 ```cpp
 // <Language> language node type definitions
@@ -262,9 +262,9 @@ DEF_TYPE(")", PARSER_SYNTAX, NONE, NONE, 0)
       and names, the node flag byte, and the name/native extraction-strategy enums.
       `scripts/generate_taxonomy.py` writes them into marked
       `<<< BEGIN GENERATED TAXONOMY >>>` blocks in five sources
-      (`src/include/semantic_types.hpp`, `src/semantic_types.cpp`,
-      `src/include/node_config.hpp`, `src/language_config_json.cpp`,
-      `src/ast_type_map_function.cpp`).
+      (`core/include/semantic_types.hpp`, `core/semantic_types.cpp`,
+      `core/include/node_config.hpp`, `core/language_config_json.cpp`,
+      `core/ast_type_map_function.cpp`).
 
     So if your language needs a semantic type, flag or strategy that does not yet
     exist, **edit `spec/taxonomy/taxonomy.yaml`, then run
@@ -298,7 +298,7 @@ DEF_TYPE(")", PARSER_SYNTAX, NONE, NONE, 0)
     every `FIND_*`/`FIRST_CHILD` strategy returns `""` anyway.
 
     An adapter whose `.def` uses `DEF_TYPE_ANON` includes the file **twice**, once
-    with each macro live — see `src/language_adapters/ruby_adapter.cpp`, and
+    with each macro live — see `languages/ruby/ruby_adapter.cpp`, and
     override `GetAnonNodeConfigs()`. An adapter with no `DEF_TYPE_ANON` entries
     needs neither: the base class returns an empty map.
 
@@ -312,7 +312,7 @@ DEF_TYPE(")", PARSER_SYNTAX, NONE, NONE, 0)
     of the grammar and changes when the grammar does.
 
 **Semantic Type Hierarchy** (generated from `spec/taxonomy/taxonomy.yaml`; read the
-current list in `src/include/semantic_types.hpp`):
+current list in `core/include/semantic_types.hpp`):
 
 | Category | Examples | Purpose |
 |----------|----------|---------|
@@ -323,7 +323,7 @@ current list in `src/include/semantic_types.hpp`):
 
 ### 2.2 Add Adapter Class Declaration
 
-In `src/include/language_adapter.hpp`:
+In `core/include/language_adapter.hpp`:
 
 ```cpp
 //==============================================================================
@@ -351,7 +351,7 @@ private:
 
 ### 2.3 Implement Language Adapter
 
-Create `src/language_adapters/<language>_adapter.cpp`:
+Create `languages/<language>/<language>_adapter.cpp`:
 
 ```cpp
 #include "language_adapter.hpp"
@@ -373,7 +373,7 @@ extern "C" {
     {#raw_type, NodeConfig(SemanticTypes::semantic_type, ExtractionStrategy::name_strat, NativeExtractionStrategy::native_strat, flags)},
 
 const unordered_map<string, NodeConfig> <Language>Adapter::node_configs = {
-    #include "language_configs/<language>_types.def"
+    #include "../<language>/<language>_types.def"
 };
 
 #undef DEF_TYPE
@@ -516,7 +516,7 @@ string <Language>Adapter::ExtractNodeName(TSNode node, const string &content) co
 
 ### 3.1 Register Language Adapter
 
-!!! warning "Do not hand-edit `src/language_adapter_registry_init.cpp`"
+!!! warning "Do not hand-edit `core/language_adapter_registry_init.cpp`"
 
     Since PR #92 (compile-time language selection), registration is **generated**.
     `language_adapter_registry_init.cpp` contains no per-language code: it is pure
@@ -526,22 +526,25 @@ string <Language>Adapter::ExtractNodeName(TSNode node, const string &content) co
     compiled in — the adapter translation unit is only built if the language is
     declared below.
 
-Declare the language in **`cmake/BuiltinLanguages.cmake`**, which carries everything
+Declare the language in **`languages/<language>/module.cmake`**, which carries everything
 the build needs to include or exclude it as a unit — adapter translation unit,
 vendored parser sources, and the adapter class name used by the generated
-registration table:
+registration table. The `ADAPTER` path is relative to the `module.cmake` file.
+Then append `<language>` to `SITTING_DUCK_LANGUAGE_MODULES` in
+**`cmake/BuiltinLanguages.cmake`** and to `registration_order` in
+**`spec/layout/layout.yaml`**. Model: `languages/blood/module.cmake`.
 
 ```cmake
 sitting_duck_language(<language> <Language>Adapter TS
-    ADAPTER src/language_adapters/<language>_adapter.cpp
+    ADAPTER <language>_adapter.cpp
     PARSERS tree-sitter-<language>/src/parser.c
             tree-sitter-<language>/src/scanner.c)   # omit if the grammar has no scanner
 ```
 
 Notes:
 
-- **Declaration order is registration order.** Append to the end of the existing
-  declarations unless you have a reason to do otherwise; a subset build re-sorts
+- **The order of `SITTING_DUCK_LANGUAGE_MODULES` is registration order.** Append to the end
+  of that list unless you have a reason to do otherwise; a subset build re-sorts
   user-supplied language lists into this canonical order so registration order is
   invariant.
 - The third argument is the **kind**: `TS` for a vendored Tree-sitter grammar,
@@ -564,7 +567,7 @@ SELECT language FROM ast_supported_languages() WHERE language = '<language>';
 
 ### 3.2 Add File Extension Mapping
 
-Update `src/ast_file_utils.cpp`:
+Update `core/ast_file_utils.cpp`:
 
 ```cpp
 static const std::unordered_map<string, string> EXTENSION_TO_LANGUAGE = {
@@ -579,9 +582,70 @@ static const std::unordered_map<string, vector<string>> LANGUAGE_TO_EXTENSIONS =
 };
 ```
 
+## Files a new language must touch
+
+Checklist built from the Blood addition (PR #512, squash `1c27b7f`). Every path
+exists on `main`. `<lang>` is the language name, `<Lang>` its adapter class prefix.
+Run `git show --stat 1c27b7f` for a worked example.
+
+| Group | File | Change |
+|---|---|---|
+| Grammar | `.gitmodules`, `grammars/tree-sitter-<lang>` | add the submodule at a pinned commit |
+| Grammar | `CMakeLists.txt` | one `generate_parser(...)` call |
+| Grammar | `generated_parsers/tree-sitter-<lang>/src/` | vendored `parser.c`, `scanner.c` (if any) and `tree_sitter/*.h` |
+| Grammar | `generated_parsers/MANIFEST` | one `<lang>:tree-sitter-<lang>` line |
+| Grammar | `scripts/generate_all_parsers.sh` | one entry in `GRAMMARS` |
+| Language module | `languages/<lang>/<lang>_adapter.cpp` | the adapter |
+| Language module | `languages/<lang>/<lang>_types.def` | node type map |
+| Language module | `languages/<lang>/<lang>_unparse.def` | unparse rules; may be a comment only. Rules change the row counts pinned by `test/sql/ast_unparse*.test`, so a first version leaves them out |
+| Language module | `languages/<lang>/module.cmake` | `sitting_duck_language(...)` |
+| Core registration | `cmake/BuiltinLanguages.cmake` | append to `SITTING_DUCK_LANGUAGE_MODULES` |
+| Core registration | `spec/layout/layout.yaml` | append to `registration_order` |
+| Core registration | `core/include/language_adapter.hpp` | the adapter class declaration |
+| Core registration | `core/ast_file_utils.cpp` | `EXTENSION_TO_LANGUAGE` and `LANGUAGE_TO_EXTENSIONS` |
+| Core registration | `core/unparse_rules.cpp` | an `InitLanguageRules` block that includes `<lang>_unparse.def`, **and** the name in the `GetCanonicalLanguages()` list (kept in alphabetical order) |
+| Core registration | `spec/abi/module-abi.yaml` | `dispatch_literal_floor` entry (see §4) |
+| Docs | `docs/reference/languages/<lang>.md`, `docs/reference/languages/index.md` | reference page, index row |
+| Docs | `docs/scripts/generate_language_reference.py` | add the language to the index table in `generate_index` (the dict with the `'blood': ('Blood', 'Systems')` row) |
+| Docs | `mkdocs.yml` | nav entry |
+| Docs | `docs/index.md`, `docs/languages/overview.md`, one category page (`docs/languages/systems.md` for Blood), `README.md`, `THIRD_PARTY_LICENSES.md` | counts, lists and the grammar licence |
+| Tests | `test/data/<lang>/sample.<ext>` | sample source |
+| Tests | `test/sql/languages/<lang>_language_support.test` | language test |
+| Tests | the four pinned list test files below | see next section |
+
+The native extractor files (`core/include/<lang>_native_extractors.hpp` and the
+three edits in `core/include/native_context_extraction.hpp`, §2.1) are needed only
+if the types file uses a native extraction strategy other than `NONE`. Blood has none.
+Run `python3 scripts/verify_module_abi.py` before you push.
+
+## Pinned per-language lists
+
+Four test files pin the full set of built-in languages. A new language fails each one
+until its row or count is updated. Change the expected value only after you read
+the failing output and confirm the only difference is your language.
+
+| Test | What changes |
+|---|---|
+| `test/sql/conformance/capability_declarations.test` | four places: add a row to the `__builtin_expected` list; the list count (+1); the count of languages in `ast_type_map()` (+1); and the per-name-strategy counts, where each strategy your types file uses rises by 1 |
+| `test/sql/conformance/builtin_set_under_runtime_grammars.test` | the `__builtin_expected` list; the result rows of the supported-languages query; the distinct-language count (+1); the count of languages that declare a CALL type (+1, if yours does) |
+| `test/sql/conformance/call_naming_conformance.test` | one `<lang>  <calls>  <named>` row, in sorted order |
+| `test/sql/bugs/issue_231_keyword_operator_classification.test` | two queries: add a row if your grammar has an `in` or an `is`/`instanceof`/`is_not`/`not_in` node type, in sorted order |
+
+`builtin_set_under_runtime_grammars.test` is gated with `require-env
+SITTING_DUCK_TEST_GRAMMAR_DIR`: a plain `make test` skips it, so a stale list in it
+goes unseen until the full suite runs. The other tests also carry the `<lang>` rows
+and are written to hold with the variable set or unset, so update all four files before
+the first full run. Run the full suite with the variable set (build the grammar
+library first with `make test-grammar-lib`), and save the output to a file so you can
+name each failure:
+
+```bash
+SITTING_DUCK_TEST_GRAMMAR_DIR=build/test_grammars make test > /path/to/full-suite.log 2>&1
+```
+
 ## Phase 4: Testing
 
-**Dispatch floor:** a new language needs a `dispatch_literal_floor` entry in `spec/abi/module-abi.yaml`. Run `python3 scripts/verify_native_dispatch.py --emit-floor` for the count; without the entry the dispatch gate fails.
+**Dispatch floor** (listed again in the checklist below): a new language needs a `dispatch_literal_floor` entry in `spec/abi/module-abi.yaml`. Run `python3 scripts/verify_native_dispatch.py --emit-floor` for the count; without the entry the dispatch gate fails.
 
 ### 4.1 Create Test Data
 
@@ -608,12 +672,12 @@ class MyClass {
 
 ### 4.2 Create Test Suite
 
-Create `test/sql/<language>_language_support.test`:
+Create `test/sql/languages/<language>_language_support.test`:
 
 ```sql
-# name: test/sql/<language>_language_support.test
+# name: test/sql/languages/<language>_language_support.test
 # description: Test <Language> language support functionality
-# group: [sitting_duck]
+# group: [languages]
 
 require sitting_duck
 
@@ -758,7 +822,7 @@ cat grammars/tree-sitter-<language>/grammar.js
 # Check if grammar has external scanner
 ls grammars/tree-sitter-<language>/src/scanner.*
 
-# Update CMakeLists.txt accordingly
+# Update the generate_parser(...) call in CMakeLists.txt, and PARSERS in languages/<language>/module.cmake
 ```
 
 ### Runtime Issues
@@ -783,10 +847,10 @@ npx tree-sitter parse path/to/file.<ext> --language grammars/tree-sitter-<langua
 **Semantic type errors:**
 ```cpp
 // Verify semantic type constants exist
-grep -r "DEFINITION_FUNCTION" src/include/semantic_types.hpp
+grep -r "DEFINITION_FUNCTION" core/include/semantic_types.hpp
 
 // Check for typos in .def file
-cat src/language_configs/<language>_types.def
+cat languages/<language>/<language>_types.def
 ```
 
 ### Performance Issues
@@ -888,21 +952,15 @@ git submodule update --init --recursive
 
 **CMakeLists.txt changes**:
 ```cmake
-# Add to parser generation section (line ~107):
+# Add to the generate_parser(...) calls:
 generate_parser("tree-sitter-kotlin" "tree-sitter-kotlin/src/parser.c" "tree-sitter-kotlin/src/scanner.c")
-
-# Add to EXTENSION_SOURCES (line ~220):
-set(EXTENSION_SOURCES 
-    # ... existing sources ...
-    src/language_adapters/kotlin_adapter.cpp
-    grammars/tree-sitter-kotlin/src/parser.c
-    grammars/tree-sitter-kotlin/src/scanner.c
-)
 ```
+
+Do not add the adapter or parser to `EXTENSION_SOURCES`; `languages/kotlin/module.cmake` does that (Step 5).
 
 ### Step 2: Create Language Configuration
 
-**src/language_configs/kotlin_types.def**:
+**languages/kotlin/kotlin_types.def**:
 ```cpp
 // Kotlin language node type definitions
 DEF_TYPE(class_declaration, DEFINITION_CLASS, FIND_IDENTIFIER, NONE, 0)
@@ -934,7 +992,7 @@ DEF_TYPE(multiline_comment, METADATA_COMMENT, NONE, NODE_TEXT, 0)
 
 ### Step 3: Add Adapter Declaration
 
-**src/include/language_adapter.hpp** (add around line ~250):
+**core/include/language_adapter.hpp** (add beside the other adapter classes):
 ```cpp
 //==============================================================================
 // Kotlin Adapter
@@ -961,7 +1019,7 @@ private:
 
 ### Step 4: Implement Full Adapter
 
-**src/language_adapters/kotlin_adapter.cpp** (complete file):
+**languages/kotlin/kotlin_adapter.cpp** (complete file):
 ```cpp
 #include "language_adapter.hpp"
 #include "unified_ast_backend_impl.hpp"
@@ -981,7 +1039,7 @@ extern "C" {
     {#raw_type, NodeConfig(SemanticTypes::semantic_type, ExtractionStrategy::name_strat, NativeExtractionStrategy::native_strat, flags)},
 
 const unordered_map<string, NodeConfig> KotlinAdapter::node_configs = {
-    #include "language_configs/kotlin_types.def"
+    #include "../kotlin/kotlin_types.def"
 };
 
 #undef DEF_TYPE
@@ -1080,16 +1138,17 @@ ParsingFunction KotlinAdapter::GetParsingFunction() const {
 
 ### Step 5: Register and Map Extensions
 
-**cmake/BuiltinLanguages.cmake** — this is where registration comes from; see §3.1.
-Do not hand-edit `src/language_adapter_registry_init.cpp`, which is generated
+**languages/kotlin/module.cmake**, plus `kotlin` in `SITTING_DUCK_LANGUAGE_MODULES` in
+`cmake/BuiltinLanguages.cmake` — this is where registration comes from; see §3.1.
+Do not hand-edit `core/language_adapter_registry_init.cpp`, which is generated
 X-macro expansion:
 ```cmake
 sitting_duck_language(kotlin KotlinAdapter TS
-    ADAPTER src/language_adapters/kotlin_adapter.cpp
+    ADAPTER kotlin_adapter.cpp
     PARSERS tree-sitter-kotlin/src/parser.c tree-sitter-kotlin/src/scanner.c)
 ```
 
-**src/ast_file_utils.cpp**:
+**core/ast_file_utils.cpp**:
 ```cpp
 static const std::unordered_map<string, string> EXTENSION_TO_LANGUAGE = {
     // ... existing mappings ...
@@ -1125,11 +1184,11 @@ fun main() {
 }
 ```
 
-**test/sql/kotlin_language_support.test**:
+**test/sql/languages/kotlin_language_support.test**:
 ```sql
-# name: test/sql/kotlin_language_support.test
+# name: test/sql/languages/kotlin_language_support.test
 # description: Test Kotlin language support functionality
-# group: [sitting_duck]
+# group: [languages]
 
 require sitting_duck
 
