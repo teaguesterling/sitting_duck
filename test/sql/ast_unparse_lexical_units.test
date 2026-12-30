@@ -420,3 +420,44 @@ query I
 SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_code('y = f"{x:{w}.{p}f}"', 'python')), 'f"[^"]*"'), '\s');
 ----
 false
+
+# No source text (ast_unparse_from, ast_unparse_custom): bytes that no leaf carries inside a string
+# (a format spec, a `{{` escape) must not come back as spaces. The source literals have no whitespace.
+statement ok
+CREATE TABLE nosrc_cs AS SELECT * FROM parse_ast('string s = $"{c:yyyy}"; string t = $"{c,10:N2}";', 'csharp', source := 'full');
+
+statement ok
+CREATE TABLE nosrc_py AS SELECT * FROM parse_ast('y = f"{{lit}}"; z = f"{x!r}"; w = f"{x:.2f}"', 'python', source := 'full');
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_from('nosrc_cs')), '\$"[^"]*"'), '\s');
+----
+false
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_from('nosrc_cs')), 't = \$"[^"]*"'), '\s');
+----
+false
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_from('nosrc_py')), 'y = f"[^"]*"'), 'f"\S+"');
+----
+true
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_from('nosrc_py')), 'z = f"[^"]*"'), 'f"\S+"');
+----
+true
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_from('nosrc_py')), 'w = f"[^"]*"'), 'f"\S+"');
+----
+true
+
+statement ok
+CREATE TABLE nosrc_cs_rules AS SELECT * FROM ast_unparse_rules('csharp');
+
+query I
+SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_custom('nosrc_cs', 'nosrc_cs_rules')), '\$"[^"]*"'), '\s');
+----
+false
