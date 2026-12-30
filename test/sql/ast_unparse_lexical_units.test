@@ -1,0 +1,399 @@
+# name: test/sql/ast_unparse_lexical_units.test
+# description: ast_unparse never adds whitespace inside a string, template, interpolated string or shell word
+# group: [sql]
+
+# The property: the rules-based unparser may change the whitespace BETWEEN separate tokens, but it
+# never adds whitespace inside one lexical unit (a string literal, a template or interpolated string,
+# a shell word with its expansions and process substitutions). Each query below names one unit taken
+# from the input and checks that it appears in the unparsed text, byte for byte.
+
+require sitting_duck
+
+statement ok
+LOAD sitting_duck;
+
+# The two probes that found the defect, verbatim. Bash: `@<(bearer)` is one word and the quoted URL
+# is one word; unparsed with added spaces they become other words.
+query T
+SELECT source FROM ast_unparse_code(E'curl -s -H @<(bearer) "$MGMT/models/$1/unload_candidate" | jq \'.data\'', 'bash');
+----
+curl -s -H @<(bearer) "$MGMT/models/$1/unload_candidate" | jq '.data'
+
+# TypeScript: the template string stays one token. Only the spacing outside it may differ.
+query T
+SELECT source FROM ast_unparse_code('fetch(`${MGMT}/models/${m}/unload_candidate`,{headers:H})', 'typescript');
+----
+fetch(`${MGMT}/models/${m}/unload_candidate`, {headers: H})
+
+# Two separate bash words stay two words: the unparser must not join them.
+query T
+SELECT source FROM ast_unparse_code('printf "%s" "$x"', 'bash');
+----
+printf "%s" "$x"
+
+# The new rule kind is visible in the rule table, for the languages that declare units.
+query I
+SELECT count(*) > 0 FROM ast_unparse_rules('bash') WHERE rule = 'LEXICAL_UNIT' AND target = 'process_substitution';
+----
+true
+
+# Without byte positions (a SQL-built tree) the unit rule stays out of the way.
+statement ok
+CREATE TABLE no_positions AS
+  SELECT * EXCLUDE (start_byte, end_byte) FROM parse_ast('x = "a b"', 'python', source := 'full');
+
+query T
+SELECT source FROM ast_unparse_from('no_positions');
+----
+x = "a b"
+
+# bash
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'curl -s -H @<(bearer) "$MGMT/models/$1/unload_candidate" | jq ''.data''', 'bash')), E'@<(bearer)');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'curl -s -H @<(bearer) "$MGMT/models/$1/unload_candidate" | jq ''.data''', 'bash')), E'"$MGMT/models/$1/unload_candidate"');
+----
+true
+
+# bash
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'echo "a ${X:-b c} $(ls -l) `date`" ''raw str'' $''ans\\ti'' a"b"c ${#v}', 'bash')), E'"a ${X:-b c} $(ls -l) `date`"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'echo "a ${X:-b c} $(ls -l) `date`" ''raw str'' $''ans\\ti'' a"b"c ${#v}', 'bash')), E'a"b"c');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'echo "a ${X:-b c} $(ls -l) `date`" ''raw str'' $''ans\\ti'' a"b"c ${#v}', 'bash')), E'"a ${X:-b c} $(ls -l) `date`"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'echo "a ${X:-b c} $(ls -l) `date`" ''raw str'' $''ans\\ti'' a"b"c ${#v}', 'bash')), E'a"b"c');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'echo "a ${X:-b c} $(ls -l) `date`" ''raw str'' $''ans\\ti'' a"b"c ${#v}', 'bash')), E'${#v}');
+----
+true
+
+# bash
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <(sort a) >(wc -l) "x"$Y', 'bash')), E'<(sort a)');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <(sort a) >(wc -l) "x"$Y', 'bash')), E'>(wc -l)');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <(sort a) >(wc -l) "x"$Y', 'bash')), E'"x"$Y');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <(sort a) >(wc -l) "x"$Y', 'bash')), E'<(sort a)');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <(sort a) >(wc -l) "x"$Y', 'bash')), E'>(wc -l)');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <(sort a) >(wc -l) "x"$Y', 'bash')), E'"x"$Y');
+----
+true
+
+# typescript
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'const s = `a ${x instanceof Y} b ${a+b}`; const t = "q w" + ''e r'';', 'typescript')), E'`a ${x instanceof Y} b ${a+b}`');
+----
+true
+
+# tsx
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'const e = <div className="a b">{`x ${y}`}</div>;', 'tsx')), E'`x ${y}`');
+----
+true
+
+# javascript
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'const u = `${a}/${b}`; const t = "x y"; const r = /a b/g;', 'javascript')), E'/a b/g');
+----
+true
+
+# go
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E's := fmt.Sprintf("%s/%d", a, b); r := `raw  str`; c := ''x''', 'go')), E'`raw  str`');
+----
+true
+
+# c
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'char *s = "a  b"; char c = '' ''; const char *t = "x" "y";', 'c')), E''' ''');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'char *s = "a  b"; char c = '' ''; const char *t = "x" "y";', 'c')), E'"x" "y"');
+----
+true
+
+# cpp
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'std::string s = "a b"; auto r = R"(raw  str)"; char c = ''\n'';', 'cpp')), E'R"(raw  str)"');
+----
+true
+
+# csharp
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'var s = $"{a} and {b,5:N2} {c}"; var t = @"a  b"; var u = "x y";', 'csharp')), E'"x y"');
+----
+true
+
+# swift
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'let s = "a \\(b + c) d"; let t = """\n  text\n  """', 'swift')), E'"a \\(b + c) d"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'let s = "a \\(b + c) d"; let t = """\n  text\n  """', 'swift')), E'"""\n  text\n  """');
+----
+true
+
+# ruby
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E's = "a #{b + c} d"; t = ''x y''; u = %w[a b]; v = :"s t"', 'ruby')), E'"a #{b + c} d"');
+----
+true
+
+# lua
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'local s = "a b" .. ''c d'' .. [[long  str]]', 'lua')), E'[[long  str]]');
+----
+true
+
+# r
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E's <- "a  b"; t <- ''c d''; u <- r"(raw  str)"', 'r')), E'r"(raw  str)"');
+----
+true
+
+# hcl
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'name = "a-${var.b}-${upper(var.c)}"\nt = "x  y"', 'hcl')), E'"x  y"');
+----
+true
+
+# bash
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <<EOF\nline  $A\nEOF\necho ${arr[@]} "${a[0]}" $((1 + 2)) ~/x{a,b}', 'bash')), E'$((1 + 2))');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <<EOF\nline  $A\nEOF\necho ${arr[@]} "${a[0]}" $((1 + 2)) ~/x{a,b}', 'bash')), E'~/x{a,b}');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <<EOF\nline  $A\nEOF\necho ${arr[@]} "${a[0]}" $((1 + 2)) ~/x{a,b}', 'bash')), E'${arr[@]}');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <<EOF\nline  $A\nEOF\necho ${arr[@]} "${a[0]}" $((1 + 2)) ~/x{a,b}', 'bash')), E'"${a[0]}"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <<EOF\nline  $A\nEOF\necho ${arr[@]} "${a[0]}" $((1 + 2)) ~/x{a,b}', 'bash')), E'$((1 + 2))');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'cat <<EOF\nline  $A\nEOF\necho ${arr[@]} "${a[0]}" $((1 + 2)) ~/x{a,b}', 'bash')), E'~/x{a,b}');
+----
+true
+
+# bash
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'[[ "$a" == *"b c"* ]] && echo ''x  y'' || printf "%s\\\n" "$(cat f | tr -d '' '')"', 'bash')), E'"$(cat f | tr -d '' '')"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'[[ "$a" == *"b c"* ]] && echo ''x  y'' || printf "%s\\\n" "$(cat f | tr -d '' '')"', 'bash')), E'"$a"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'[[ "$a" == *"b c"* ]] && echo ''x  y'' || printf "%s\\\n" "$(cat f | tr -d '' '')"', 'bash')), E'*"b c"*');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'[[ "$a" == *"b c"* ]] && echo ''x  y'' || printf "%s\\\n" "$(cat f | tr -d '' '')"', 'bash')), E'"$(cat f | tr -d '' '')"');
+----
+true
+
+# bash
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'for f in "$@"; do cp "$f" "/tmp/$f.bak"; done', 'bash')), E'"$@"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'for f in "$@"; do cp "$f" "/tmp/$f.bak"; done', 'bash')), E'"$f"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'for f in "$@"; do cp "$f" "/tmp/$f.bak"; done', 'bash')), E'"/tmp/$f.bak"');
+----
+true
+
+# typescript
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'const a = `line1\n  ${x}\n line3`; const b = tag`x ${y} z`; type T = `a-${string}`;', 'typescript')), E'`line1\n  ${x}\n line3`');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'const a = `line1\n  ${x}\n line3`; const b = tag`x ${y} z`; type T = `a-${string}`;', 'typescript')), E'`x ${y} z`');
+----
+true
+
+# javascript
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'const a = ''it''''s''; const b = "q\\\\"w e"; const c = `a${`b ${c}`}d`; x = /a  b/g;', 'javascript')), E'`a${`b ${c}`}d`');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'const a = ''it''''s''; const b = "q\\\\"w e"; const c = `a${`b ${c}`}d`; x = /a  b/g;', 'javascript')), E'/a  b/g');
+----
+true
+
+# python
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y" "z  w"; b = ''it\\\\''s''; c = f''{x!r}  {y:>{w}}''; d = b"by  tes"; e = """m\n  l"""', 'python')), E'"x  y" "z  w"');
+----
+true
+
+# python
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'print("a %s  b" % x, ''c  d'', f"{x}  {y}")', 'python')), E'f"{x}  {y}"');
+----
+true
+
+# go
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a := "x  y"; b := ''c''; c := `r  w`; fmt.Printf("%s  %d\\\n", a, b)', 'go')), E'"x  y"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a := "x  y"; b := ''c''; c := `r  w`; fmt.Printf("%s  %d\\\n", a, b)', 'go')), E'`r  w`');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a := "x  y"; b := ''c''; c := `r  w`; fmt.Printf("%s  %d\\\n", a, b)', 'go')), E'"%s  %d\\\n"');
+----
+true
+
+# cpp
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'auto a = "x  y"; auto b = R"d(raw  )d"; auto c = u8"u  v"; char16_t d = u''x''; auto e = "a"s;', 'cpp')), E'R"d(raw  )d"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'auto a = "x  y"; auto b = R"d(raw  )d"; auto c = u8"u  v"; char16_t d = u''x''; auto e = "a"s;', 'cpp')), E'u8"u  v"');
+----
+true
+
+# csharp
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'var a = $"{x}  {y,5:N2}"; var b = @"v  b"; var c = "x  y"; var d = $@"{x}  q"; char e = ''e'';', 'csharp')), E'"x  y"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'var a = $"{x}  {y,5:N2}"; var b = @"v  b"; var c = "x  y"; var d = $@"{x}  q"; char e = ''e'';', 'csharp')), E'$@"{x}  q"');
+----
+true
+
+# swift
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'let a = "x  y"; let b = "\\(x)  \\(y)"; let c = #"raw  \\#(x)"#; let d: Character = "c"', 'swift')), E'"x  y"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'let a = "x  y"; let b = "\\(x)  \\(y)"; let c = #"raw  \\#(x)"#; let d: Character = "c"', 'swift')), E'"\\(x)  \\(y)"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'let a = "x  y"; let b = "\\(x)  \\(y)"; let c = #"raw  \\#(x)"#; let d: Character = "c"', 'swift')), E'#"raw  \\#(x)"#');
+----
+true
+
+# ruby
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y"; b = "#{x}  #{y}"; c = ''z  w''; d = %q(a  b); e = <<~EOS\n  h  #{x}\nEOS', 'ruby')), E'"#{x}  #{y}"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y"; b = "#{x}  #{y}"; c = ''z  w''; d = %q(a  b); e = <<~EOS\n  h  #{x}\nEOS', 'ruby')), E'%q(a  b)');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y"; b = "#{x}  #{y}"; c = ''z  w''; d = %q(a  b); e = <<~EOS\n  h  #{x}\nEOS', 'ruby')), E'\n  h  #{x}\nEOS');
+----
+true
+
+# dart
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'var a = ''x  y''; var b = "${x}  $y"; var c = r''raw  s''; var d = ''''''m  l'''''';', 'dart')), E'"${x}  $y"');
+----
+true
+
+# r
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a <- "x  y"; b <- ''z  w''; c <- `back  tick`; d <- r"-(raw  s)-"', 'r')), E'r"-(raw  s)-"');
+----
+true
+
+# hcl
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y"\nb = "${x}  ${y}"\nc = <<EOT\nh  d $${x}\nEOT', 'hcl')), E'"x  y"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y"\nb = "${x}  ${y}"\nc = <<EOT\nh  d $${x}\nEOT', 'hcl')), E'"${x}  ${y}"');
+----
+true
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_code(E'a = "x  y"\nb = "${x}  ${y}"\nc = <<EOT\nh  d $${x}\nEOT', 'hcl')), E'<<EOT\nh  d $${x}\nEOT');
+----
+true
+

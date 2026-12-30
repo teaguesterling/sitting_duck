@@ -16,6 +16,8 @@
 CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
   WITH ast AS (
     SELECT * FROM query_table(ast_table)
+    -- Rows from a table without byte positions get NULL ones; the lexical-unit rule then does not fire.
+    UNION ALL BY NAME (SELECT NULL::BIGINT AS start_byte, NULL::BIGINT AS end_byte, NULL::SEMANTIC_TYPE AS semantic_type WHERE false)
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM ast_unparse_rules('', preset)
@@ -48,9 +50,32 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
                 AND a.type = r.target
                 AND r.rule = 'INDENT_BLOCK'
   ),
+  unit AS (
+    -- LEXICAL_UNIT rules: the target node type is one lexical unit (a shell word part, a string form
+    -- whose semantic type is not LITERAL_STRING).
+    SELECT a.file_path, a.node_id, a.descendant_count
+    FROM ast a
+    JOIN rules r ON (a.language = r.language OR r.language = '*')
+                AND a.type = r.target
+                AND r.rule = 'LEXICAL_UNIT'
+  ),
+  lit AS (
+    -- A string, template or interpolated string is one lexical unit.
+    SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
+  ),
   leaves AS (
     SELECT
-      l.file_path, l.language, l.node_id, l.start_line, l.end_line,
+      l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
+      -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
+      GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
+      (SELECT min(u.node_id) FROM lit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
+      (SELECT min(u.node_id) FROM unit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -78,6 +103,9 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
       LAG(tok)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptok,
       LAG(typ)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptyp,
       LAG(is_syntax)    OVER (PARTITION BY file_path ORDER BY node_id) AS prev_is_syntax,
+      LAG(end_byte)     OVER (PARTITION BY file_path ORDER BY node_id) AS pend,
+      LAG(lit_root)     OVER (PARTITION BY file_path ORDER BY node_id) AS plit,
+      LAG(unit_root)    OVER (PARTITION BY file_path ORDER BY node_id) AS punit,
       LAG(end_line)     OVER (PARTITION BY file_path ORDER BY node_id) AS pel,
       LAG(indent)       OVER (PARTITION BY file_path ORDER BY node_id) AS prev_indent,
       LAG(tight_after)  OVER (PARTITION BY file_path ORDER BY node_id) AS prev_tight_after,
@@ -91,12 +119,18 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
         WHEN ptok IS NULL            THEN ''
         WHEN is_synthetic AND (ptok IN ('{', ';') OR tok IN ('}') OR (ptok = ':' AND indent > prev_indent))
           THEN chr(10) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
+        -- Inside one lexical unit, and against a LEXICAL_UNIT neighbour, keep the source gap as it was.
+        WHEN start_byte IS NOT NULL AND pend IS NOT NULL
+             AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
+          THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
+                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+        WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
         WHEN ptok IN ('"', '''', '`') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok IN ('"', '''', '`') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
-        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') THEN ''
+        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') AND NOT (start_byte > pend) THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok = '${' THEN ''
         WHEN ptok = '}' AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN tok IN ('(', '[') AND (ptyp IN ('identifier', 'type_identifier', 'field_identifier', 'primitive_type') OR ptok IN (')', ']')) THEN ''
@@ -113,7 +147,7 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
   WITH ast AS (
-    SELECT * FROM read_ast(path)
+    SELECT * FROM read_ast(path, source := 'full', peek := 'none')
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM ast_unparse_rules('', preset)
@@ -146,9 +180,32 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
                 AND a.type = r.target
                 AND r.rule = 'INDENT_BLOCK'
   ),
+  unit AS (
+    -- LEXICAL_UNIT rules: the target node type is one lexical unit (a shell word part, a string form
+    -- whose semantic type is not LITERAL_STRING).
+    SELECT a.file_path, a.node_id, a.descendant_count
+    FROM ast a
+    JOIN rules r ON (a.language = r.language OR r.language = '*')
+                AND a.type = r.target
+                AND r.rule = 'LEXICAL_UNIT'
+  ),
+  lit AS (
+    -- A string, template or interpolated string is one lexical unit.
+    SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
+  ),
   leaves AS (
     SELECT
-      l.file_path, l.language, l.node_id, l.start_line, l.end_line,
+      l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
+      -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
+      GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
+      (SELECT min(u.node_id) FROM lit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
+      (SELECT min(u.node_id) FROM unit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -176,6 +233,9 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
       LAG(tok)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptok,
       LAG(typ)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptyp,
       LAG(is_syntax)    OVER (PARTITION BY file_path ORDER BY node_id) AS prev_is_syntax,
+      LAG(end_byte)     OVER (PARTITION BY file_path ORDER BY node_id) AS pend,
+      LAG(lit_root)     OVER (PARTITION BY file_path ORDER BY node_id) AS plit,
+      LAG(unit_root)    OVER (PARTITION BY file_path ORDER BY node_id) AS punit,
       LAG(end_line)     OVER (PARTITION BY file_path ORDER BY node_id) AS pel,
       LAG(indent)       OVER (PARTITION BY file_path ORDER BY node_id) AS prev_indent,
       LAG(tight_after)  OVER (PARTITION BY file_path ORDER BY node_id) AS prev_tight_after,
@@ -189,12 +249,18 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
         WHEN ptok IS NULL            THEN ''
         WHEN is_synthetic AND (ptok IN ('{', ';') OR tok IN ('}') OR (ptok = ':' AND indent > prev_indent))
           THEN chr(10) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
+        -- Inside one lexical unit, and against a LEXICAL_UNIT neighbour, keep the source gap as it was.
+        WHEN start_byte IS NOT NULL AND pend IS NOT NULL
+             AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
+          THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
+                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+        WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
         WHEN ptok IN ('"', '''', '`') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok IN ('"', '''', '`') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
-        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') THEN ''
+        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') AND NOT (start_byte > pend) THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok = '${' THEN ''
         WHEN ptok = '}' AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN tok IN ('(', '[') AND (ptyp IN ('identifier', 'type_identifier', 'field_identifier', 'primitive_type') OR ptok IN (')', ']')) THEN ''
@@ -211,7 +277,7 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TABLE (
   WITH ast AS (
-    SELECT * FROM parse_ast(source_code, lang)
+    SELECT * FROM parse_ast(source_code, lang, source := 'full', peek := 'none')
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM ast_unparse_rules(lang, preset)
@@ -244,9 +310,32 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
                 AND a.type = r.target
                 AND r.rule = 'INDENT_BLOCK'
   ),
+  unit AS (
+    -- LEXICAL_UNIT rules: the target node type is one lexical unit (a shell word part, a string form
+    -- whose semantic type is not LITERAL_STRING).
+    SELECT a.file_path, a.node_id, a.descendant_count
+    FROM ast a
+    JOIN rules r ON (a.language = r.language OR r.language = '*')
+                AND a.type = r.target
+                AND r.rule = 'LEXICAL_UNIT'
+  ),
+  lit AS (
+    -- A string, template or interpolated string is one lexical unit.
+    SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
+  ),
   leaves AS (
     SELECT
-      l.file_path, l.language, l.node_id, l.start_line, l.end_line,
+      l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
+      -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
+      GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
+      (SELECT min(u.node_id) FROM lit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
+      (SELECT min(u.node_id) FROM unit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -274,6 +363,9 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
       LAG(tok)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptok,
       LAG(typ)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptyp,
       LAG(is_syntax)    OVER (PARTITION BY file_path ORDER BY node_id) AS prev_is_syntax,
+      LAG(end_byte)     OVER (PARTITION BY file_path ORDER BY node_id) AS pend,
+      LAG(lit_root)     OVER (PARTITION BY file_path ORDER BY node_id) AS plit,
+      LAG(unit_root)    OVER (PARTITION BY file_path ORDER BY node_id) AS punit,
       LAG(end_line)     OVER (PARTITION BY file_path ORDER BY node_id) AS pel,
       LAG(indent)       OVER (PARTITION BY file_path ORDER BY node_id) AS prev_indent,
       LAG(tight_after)  OVER (PARTITION BY file_path ORDER BY node_id) AS prev_tight_after,
@@ -287,12 +379,18 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
         WHEN ptok IS NULL            THEN ''
         WHEN is_synthetic AND (ptok IN ('{', ';') OR tok IN ('}') OR (ptok = ':' AND indent > prev_indent))
           THEN chr(10) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
+        -- Inside one lexical unit, and against a LEXICAL_UNIT neighbour, keep the source gap as it was.
+        WHEN start_byte IS NOT NULL AND pend IS NOT NULL
+             AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
+          THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
+                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+        WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
         WHEN ptok IN ('"', '''', '`') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok IN ('"', '''', '`') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
-        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') THEN ''
+        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') AND NOT (start_byte > pend) THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok = '${' THEN ''
         WHEN ptok = '}' AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN tok IN ('(', '[') AND (ptyp IN ('identifier', 'type_identifier', 'field_identifier', 'primitive_type') OR ptok IN (')', ']')) THEN ''
@@ -310,6 +408,8 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
 CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
   WITH ast AS (
     SELECT * FROM query_table(ast_table)
+    -- Rows from a table without byte positions get NULL ones; the lexical-unit rule then does not fire.
+    UNION ALL BY NAME (SELECT NULL::BIGINT AS start_byte, NULL::BIGINT AS end_byte, NULL::SEMANTIC_TYPE AS semantic_type WHERE false)
   ),
   rules AS (
     SELECT language, rule, target, int_arg, str_arg FROM query_table(rules_table)
@@ -342,9 +442,32 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
                 AND a.type = r.target
                 AND r.rule = 'INDENT_BLOCK'
   ),
+  unit AS (
+    -- LEXICAL_UNIT rules: the target node type is one lexical unit (a shell word part, a string form
+    -- whose semantic type is not LITERAL_STRING).
+    SELECT a.file_path, a.node_id, a.descendant_count
+    FROM ast a
+    JOIN rules r ON (a.language = r.language OR r.language = '*')
+                AND a.type = r.target
+                AND r.rule = 'LEXICAL_UNIT'
+  ),
+  lit AS (
+    -- A string, template or interpolated string is one lexical unit.
+    SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
+  ),
   leaves AS (
     SELECT
-      l.file_path, l.language, l.node_id, l.start_line, l.end_line,
+      l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
+      -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
+      GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
+      (SELECT min(u.node_id) FROM lit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
+      (SELECT min(u.node_id) FROM unit u
+        WHERE u.file_path = l.file_path
+          AND u.node_id <= l.node_id
+          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -372,6 +495,9 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
       LAG(tok)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptok,
       LAG(typ)          OVER (PARTITION BY file_path ORDER BY node_id) AS ptyp,
       LAG(is_syntax)    OVER (PARTITION BY file_path ORDER BY node_id) AS prev_is_syntax,
+      LAG(end_byte)     OVER (PARTITION BY file_path ORDER BY node_id) AS pend,
+      LAG(lit_root)     OVER (PARTITION BY file_path ORDER BY node_id) AS plit,
+      LAG(unit_root)    OVER (PARTITION BY file_path ORDER BY node_id) AS punit,
       LAG(end_line)     OVER (PARTITION BY file_path ORDER BY node_id) AS pel,
       LAG(indent)       OVER (PARTITION BY file_path ORDER BY node_id) AS prev_indent,
       LAG(tight_after)  OVER (PARTITION BY file_path ORDER BY node_id) AS prev_tight_after,
@@ -385,12 +511,18 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
         WHEN ptok IS NULL            THEN ''
         WHEN is_synthetic AND (ptok IN ('{', ';') OR tok IN ('}') OR (ptok = ':' AND indent > prev_indent))
           THEN chr(10) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
+        -- Inside one lexical unit, and against a LEXICAL_UNIT neighbour, keep the source gap as it was.
+        WHEN start_byte IS NOT NULL AND pend IS NOT NULL
+             AND ((lit_root IS NOT NULL AND lit_root = plit) OR (unit_root IS NOT NULL AND unit_root = punit))
+          THEN CASE WHEN start_line > pel THEN repeat(chr(10), (start_line - pel)::BIGINT)
+                    ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END
+        WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
         WHEN prev_tight_after OR tight_before THEN ''
         WHEN ptok IN ('"', '''', '`') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok IN ('"', '''', '`') THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
-        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') THEN ''
+        WHEN ptok IN ('"', '''', '`') AND tok IN ('"', '''', '`') AND NOT (start_byte > pend) THEN ''
         WHEN ptyp IN ('string_content', 'string_fragment', 'escape_sequence') AND tok = '${' THEN ''
         WHEN ptok = '}' AND typ IN ('string_content', 'string_fragment', 'escape_sequence') THEN ''
         WHEN tok IN ('(', '[') AND (ptyp IN ('identifier', 'type_identifier', 'field_identifier', 'primitive_type') OR ptok IN (')', ']')) THEN ''

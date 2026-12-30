@@ -23,7 +23,9 @@ enum class UnparseRuleKind : uint8_t {
 	LINES_AFTER = 8,          // N blank lines after node:  (LINES_AFTER, "import_statement", 1)
 	BREAK_BEFORE = 9,         // Hard newline before node
 	BREAK_AFTER = 10,         // Hard newline after node
-	CUSTOM = 11               // Custom pluggable rule
+	CUSTOM = 11,              // Custom pluggable rule
+	LEXICAL_UNIT = 12         // Node type is one lexical unit; no space is added inside it or against a
+	                          // source-adjacent neighbour: (LEXICAL_UNIT, "process_substitution")
 };
 
 inline const char *UnparseRuleKindToString(UnparseRuleKind kind) {
@@ -52,6 +54,8 @@ inline const char *UnparseRuleKindToString(UnparseRuleKind kind) {
 		return "BREAK_AFTER";
 	case UnparseRuleKind::CUSTOM:
 		return "CUSTOM";
+	case UnparseRuleKind::LEXICAL_UNIT:
+		return "LEXICAL_UNIT";
 	default:
 		return "UNKNOWN";
 	}
@@ -80,6 +84,8 @@ inline UnparseRuleKind StringToUnparseRuleKind(const std::string &str) {
 		return UnparseRuleKind::BREAK_BEFORE;
 	if (str == "BREAK_AFTER")
 		return UnparseRuleKind::BREAK_AFTER;
+	if (str == "LEXICAL_UNIT")
+		return UnparseRuleKind::LEXICAL_UNIT;
 	return UnparseRuleKind::CUSTOM;
 }
 
@@ -117,6 +123,8 @@ struct UnparseRule {
 #define DEF_UNPARSE_BREAK_BEFORE(tag) DEF_UNPARSE_RULE(UnparseRuleKind::BREAK_BEFORE, tag, 0, "")
 
 #define DEF_UNPARSE_BREAK_AFTER(tag) DEF_UNPARSE_RULE(UnparseRuleKind::BREAK_AFTER, tag, 0, "")
+/// Node type `tag` is one lexical unit (a shell word part, a string form not typed LITERAL_STRING).
+#define DEF_UNPARSE_LEXICAL_UNIT(tag) DEF_UNPARSE_RULE(UnparseRuleKind::LEXICAL_UNIT, tag, 0, "")
 
 const std::vector<UnparseRule> &GetUniversalUnparseRules();
 std::vector<UnparseRule> GetLanguageUnparseRules(const std::string &language);
