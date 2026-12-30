@@ -46,7 +46,7 @@ CREATE TABLE __builtin_expected(language VARCHAR);
 
 statement ok
 INSERT INTO __builtin_expected VALUES
-    ('bash'), ('c'), ('cpp'), ('csharp'), ('css'), ('dart'), ('duckdb'), ('go'),
+    ('bash'), ('blood'), ('c'), ('cpp'), ('csharp'), ('css'), ('dart'), ('duckdb'), ('go'),
     ('graphql'), ('hcl'), ('html'), ('java'), ('javascript'), ('json'),
     ('kotlin'), ('lua'), ('markdown'), ('php'), ('python'), ('r'), ('ruby'),
     ('rust'), ('sql'), ('swift'), ('toml'), ('tsx'), ('typescript'), ('yaml'),
@@ -136,6 +136,7 @@ WHERE parser_type <> 'tree-sitter (dynamic)'
 ORDER BY language;
 ----
 bash
+blood
 c
 cpp
 csharp
@@ -173,7 +174,7 @@ query I
 SELECT count(DISTINCT language) FROM ast_type_map()
 WHERE language IN (SELECT language FROM __builtin_expected);
 ----
-28
+29
 
 # capability_declarations.test: duckdb is still the ONLY built-in with none.
 query I
@@ -210,7 +211,7 @@ SELECT count(*) FROM (
     HAVING count(*) FILTER (WHERE is_semantic_type(semantic_type_code(semantic_type), 'CALL')) > 0
 );
 ----
-23
+24
 
 # call_naming_conformance.test: the set of call node types the gate excludes.
 #
