@@ -63,19 +63,39 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
     -- A string, template or interpolated string is one lexical unit.
     SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
   ),
+  -- Outermost lit/unit nodes only (ranges nest, so a node is outermost when it starts after every earlier range ended).
+  -- A leaf then finds its root with one ASOF join, not a correlated subquery per leaf.
+  lit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM lit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  unit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM unit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  -- Carry the latest outermost lit/unit root forward in node order; a leaf is inside it while node_id <= its end.
+  ast_w AS (
+    SELECT *,
+      last_value(lt_id IGNORE NULLS) OVER w AS clt_id, last_value(lt_e IGNORE NULLS) OVER w AS clt_e,
+      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e
+    FROM (
+      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e
+      FROM ast a
+      LEFT JOIN lit_top lt ON a.file_path = lt.file_path AND a.node_id = lt.node_id
+      LEFT JOIN unit_top ut ON a.file_path = ut.file_path AND a.node_id = ut.node_id)
+    WINDOW w AS (PARTITION BY file_path ORDER BY node_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+  ),
   leaves AS (
     SELECT
       l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
       -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
-      (SELECT min(u.node_id) FROM lit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
-      (SELECT min(u.node_id) FROM unit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
+      CASE WHEN l.node_id <= l.clt_e THEN l.clt_id END AS lit_root,
+      CASE WHEN l.node_id <= l.cut_e THEN l.cut_id END AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -83,7 +103,7 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
                 WHERE b.file_path = l.file_path
                   AND b.node_id <= l.node_id
                   AND l.node_id <= b.node_id + b.descendant_count), 0::BIGINT) AS indent
-    FROM ast l
+    FROM ast_w l
     WHERE l.children_count = 0
   ),
   leaf_sp AS (
@@ -193,19 +213,39 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
     -- A string, template or interpolated string is one lexical unit.
     SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
   ),
+  -- Outermost lit/unit nodes only (ranges nest, so a node is outermost when it starts after every earlier range ended).
+  -- A leaf then finds its root with one ASOF join, not a correlated subquery per leaf.
+  lit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM lit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  unit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM unit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  -- Carry the latest outermost lit/unit root forward in node order; a leaf is inside it while node_id <= its end.
+  ast_w AS (
+    SELECT *,
+      last_value(lt_id IGNORE NULLS) OVER w AS clt_id, last_value(lt_e IGNORE NULLS) OVER w AS clt_e,
+      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e
+    FROM (
+      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e
+      FROM ast a
+      LEFT JOIN lit_top lt ON a.file_path = lt.file_path AND a.node_id = lt.node_id
+      LEFT JOIN unit_top ut ON a.file_path = ut.file_path AND a.node_id = ut.node_id)
+    WINDOW w AS (PARTITION BY file_path ORDER BY node_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+  ),
   leaves AS (
     SELECT
       l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
       -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
-      (SELECT min(u.node_id) FROM lit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
-      (SELECT min(u.node_id) FROM unit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
+      CASE WHEN l.node_id <= l.clt_e THEN l.clt_id END AS lit_root,
+      CASE WHEN l.node_id <= l.cut_e THEN l.cut_id END AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -213,7 +253,7 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
                 WHERE b.file_path = l.file_path
                   AND b.node_id <= l.node_id
                   AND l.node_id <= b.node_id + b.descendant_count), 0::BIGINT) AS indent
-    FROM ast l
+    FROM ast_w l
     WHERE l.children_count = 0
   ),
   leaf_sp AS (
@@ -323,19 +363,39 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
     -- A string, template or interpolated string is one lexical unit.
     SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
   ),
+  -- Outermost lit/unit nodes only (ranges nest, so a node is outermost when it starts after every earlier range ended).
+  -- A leaf then finds its root with one ASOF join, not a correlated subquery per leaf.
+  lit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM lit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  unit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM unit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  -- Carry the latest outermost lit/unit root forward in node order; a leaf is inside it while node_id <= its end.
+  ast_w AS (
+    SELECT *,
+      last_value(lt_id IGNORE NULLS) OVER w AS clt_id, last_value(lt_e IGNORE NULLS) OVER w AS clt_e,
+      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e
+    FROM (
+      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e
+      FROM ast a
+      LEFT JOIN lit_top lt ON a.file_path = lt.file_path AND a.node_id = lt.node_id
+      LEFT JOIN unit_top ut ON a.file_path = ut.file_path AND a.node_id = ut.node_id)
+    WINDOW w AS (PARTITION BY file_path ORDER BY node_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+  ),
   leaves AS (
     SELECT
       l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
       -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
-      (SELECT min(u.node_id) FROM lit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
-      (SELECT min(u.node_id) FROM unit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
+      CASE WHEN l.node_id <= l.clt_e THEN l.clt_id END AS lit_root,
+      CASE WHEN l.node_id <= l.cut_e THEN l.cut_id END AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -343,7 +403,7 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
                 WHERE b.file_path = l.file_path
                   AND b.node_id <= l.node_id
                   AND l.node_id <= b.node_id + b.descendant_count), 0::BIGINT) AS indent
-    FROM ast l
+    FROM ast_w l
     WHERE l.children_count = 0
   ),
   leaf_sp AS (
@@ -455,19 +515,39 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
     -- A string, template or interpolated string is one lexical unit.
     SELECT file_path, node_id, descendant_count FROM ast WHERE is_string_literal(semantic_type)
   ),
+  -- Outermost lit/unit nodes only (ranges nest, so a node is outermost when it starts after every earlier range ended).
+  -- A leaf then finds its root with one ASOF join, not a correlated subquery per leaf.
+  lit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM lit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  unit_top AS (
+    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+      SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM unit)
+    WHERE pmax IS NULL OR node_id > pmax
+  ),
+  -- Carry the latest outermost lit/unit root forward in node order; a leaf is inside it while node_id <= its end.
+  ast_w AS (
+    SELECT *,
+      last_value(lt_id IGNORE NULLS) OVER w AS clt_id, last_value(lt_e IGNORE NULLS) OVER w AS clt_e,
+      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e
+    FROM (
+      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e
+      FROM ast a
+      LEFT JOIN lit_top lt ON a.file_path = lt.file_path AND a.node_id = lt.node_id
+      LEFT JOIN unit_top ut ON a.file_path = ut.file_path AND a.node_id = ut.node_id)
+    WINDOW w AS (PARTITION BY file_path ORDER BY node_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+  ),
   leaves AS (
     SELECT
       l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
       -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
-      (SELECT min(u.node_id) FROM lit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS lit_root,
-      (SELECT min(u.node_id) FROM unit u
-        WHERE u.file_path = l.file_path
-          AND u.node_id <= l.node_id
-          AND l.node_id <= u.node_id + u.descendant_count) AS unit_root,
+      CASE WHEN l.node_id <= l.clt_e THEN l.clt_id END AS lit_root,
+      CASE WHEN l.node_id <= l.cut_e THEN l.cut_id END AS unit_root,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -475,7 +555,7 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
                 WHERE b.file_path = l.file_path
                   AND b.node_id <= l.node_id
                   AND l.node_id <= b.node_id + b.descendant_count), 0::BIGINT) AS indent
-    FROM ast l
+    FROM ast_w l
     WHERE l.children_count = 0
   ),
   leaf_sp AS (
