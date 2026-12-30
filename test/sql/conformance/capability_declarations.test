@@ -318,16 +318,18 @@ true
 # other node types with it -- the two repointed rows are not cpp's only ones.
 # That is the control proving the edit was two entries and not a sweep, and it
 # held: every other row below is unchanged, measured.
+# `custom`, `node_text` and `none` each rose by one WITH blood: it is one more
+# language, and it declares all three. No other row moved.
 query II
 SELECT name_strategy, count(DISTINCT language) FROM ast_type_map()
 WHERE language IN (SELECT language FROM __builtin_expected)
 GROUP BY 1 ORDER BY 1;
 ----
-custom	22
+custom	23
 find_assignment_target	14
 find_call_target	19
 find_identifier	22
 find_in_declarator	3
 find_property	4
-node_text	28
-none	28
+node_text	29
+none	29
