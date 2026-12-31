@@ -444,6 +444,7 @@ SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_from('nosrc
 ----
 true
 
+# The next two (`{x!r}`, `{x:.2f}`) pass on main too. They pin output that must not change.
 query I
 SELECT regexp_matches(regexp_extract((SELECT source FROM ast_unparse_from('nosrc_py')), 'z = f"[^"]*"'), 'f"\S+"');
 ----
@@ -470,3 +471,18 @@ query I
 SELECT contains((SELECT source FROM ast_unparse_from('nosrc_py_expr')), '{attempt + 1}');
 ----
 true
+
+# A field that starts with a dict or set literal: the space between the field's `{` and the literal's `{`
+# is real. Dropping it would write `{{`, which Python reads as an escaped brace.
+statement ok
+CREATE TABLE nosrc_py_dict AS SELECT * FROM parse_ast('x = f"{ {1, 2} }"; y = f"{ {''a'': 1, ''b'': 2} }"', 'python', source := 'full');
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_from('nosrc_py_dict')), '{{');
+----
+false
+
+query I
+SELECT contains((SELECT source FROM ast_unparse_from('nosrc_py_dict')), '}}');
+----
+false
