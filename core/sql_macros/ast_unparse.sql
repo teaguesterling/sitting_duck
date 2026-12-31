@@ -151,7 +151,9 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
                     -- inside a string next to `{ } {{ }} : , !`, where the gap is spec text or an escape (`{{`): write nothing.
                     ELSE CASE WHEN ((lit_root IS NOT NULL AND lit_root = plit)
                                     OR (unit_root IS NOT NULL AND unit_root = punit AND unit_type LIKE '%string%'))
-                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!')) THEN ''
+                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!'))
+                                   -- A real space between a field's `{` and an inner `{` (a dict or set literal), or between two `}`, stays.
+                                   AND NOT ((ptok = '{' AND tok = '{') OR (ptok = '}' AND tok = '}')) THEN ''
                                 ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
@@ -630,7 +632,9 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
                     -- inside a string next to `{ } {{ }} : , !`, where the gap is spec text or an escape (`{{`): write nothing.
                     ELSE CASE WHEN ((lit_root IS NOT NULL AND lit_root = plit)
                                     OR (unit_root IS NOT NULL AND unit_root = punit AND unit_type LIKE '%string%'))
-                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!')) THEN ''
+                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!'))
+                                   -- A real space between a field's `{` and an inner `{` (a dict or set literal), or between two `}`, stays.
+                                   AND NOT ((ptok = '{' AND tok = '{') OR (ptok = '}' AND tok = '}')) THEN ''
                                 ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)

@@ -13211,7 +13211,9 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
                     -- inside a string next to `{ } {{ }} : , !`, where the gap is spec text or an escape (`{{`): write nothing.
                     ELSE CASE WHEN ((lit_root IS NOT NULL AND lit_root = plit)
                                     OR (unit_root IS NOT NULL AND unit_root = punit AND unit_type LIKE '%string%'))
-                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!')) THEN ''
+                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!'))
+                                   -- A real space between a field's `{` and an inner `{` (a dict or set literal), or between two `}`, stays.
+                                   AND NOT ((ptok = '{' AND tok = '{') OR (ptok = '}' AND tok = '}')) THEN ''
                                 ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
@@ -13313,11 +13315,11 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
   ),
   leaves AS (
     SELECT
-      l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
-      -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
 
 )SQLMACRO"
         R"SQLMACRO(
+      l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
+      -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
       CASE WHEN l.node_id <= l.clt_e THEN l.clt_id END AS lit_root,
       CASE WHEN l.node_id <= l.cut_e THEN l.cut_id END AS unit_root,
@@ -13552,11 +13554,11 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
   GROUP BY seq.file_path
 );
 
--- ----------------------------------------------------------------------------
--- ast_unparse_custom: Reconstruct source text using caller-supplied formatting rules
 
 )SQLMACRO"
         R"SQLMACRO(
+-- ----------------------------------------------------------------------------
+-- ast_unparse_custom: Reconstruct source text using caller-supplied formatting rules
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
   WITH ast AS (
@@ -13696,7 +13698,9 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
                     -- inside a string next to `{ } {{ }} : , !`, where the gap is spec text or an escape (`{{`): write nothing.
                     ELSE CASE WHEN ((lit_root IS NOT NULL AND lit_root = plit)
                                     OR (unit_root IS NOT NULL AND unit_root = punit AND unit_type LIKE '%string%'))
-                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!')) THEN ''
+                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!'))
+                                   -- A real space between a field's `{` and an inner `{` (a dict or set literal), or between two `}`, stays.
+                                   AND NOT ((ptok = '{' AND tok = '{') OR (ptok = '}' AND tok = '}')) THEN ''
                                 ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
@@ -13792,15 +13796,15 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
 --   * no root row, or more than one                         -> error
 --   * the table is not a complete tree (a filtered subset)  -> error
 --   * the file is not readable via the `files` argument     -> error
+
+)SQLMACRO"
+        R"SQLMACRO(
 --   * the file's length no longer matches the parse         -> error (staleness)
 --   * any `end_byte` past end of file                       -> error (staleness)
 --   * leaf spans overlap                                    -> error
 --
 -- STALENESS, AND WHAT IT CANNOT CATCH. The guard is
 -- `root.end_byte = octet_length(file)`: tree-sitter's root node ends at EOF
-
-)SQLMACRO"
-        R"SQLMACRO(
 -- (measured for all 26 tree-sitter languages, including empty, whitespace-only
 -- and no-trailing-newline files), so any change to the file's LENGTH is
 -- detected and errors. A same-length edit is invisible, exactly as for
@@ -14014,14 +14018,14 @@ CREATE OR REPLACE MACRO ast_unparse_exact_splice(ast_table, blob_table,
                                'start_byte = end_byte = 0, so this parser surfaces no byte ' ||
                                'positions and there is nothing to slice. Byte offsets are a ' ||
                                'tree-sitter-backed property; the `duckdb` adapter wraps ' ||
+
+)SQLMACRO"
+        R"SQLMACRO(
                                'DuckDB''s own parser and has none (and its tree is an AST, ' ||
                                'not a CST — no keyword, punctuation or comment nodes — so ' ||
                                'even with offsets its leaves could not cover the text). ' ||
                                'Parse with a tree-sitter language.')
                 WHEN s.n_null_fp > 0
-
-)SQLMACRO"
-        R"SQLMACRO(
                     THEN error('ast_unparse_exact: ' || s.n_null_fp::VARCHAR || ' node rows ' ||
                                'have a NULL file_path, so their bytes cannot be located.')
                 WHEN s.n_empty_fp > 0
