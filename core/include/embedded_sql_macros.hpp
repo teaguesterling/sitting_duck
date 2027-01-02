@@ -13113,7 +13113,7 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
   unit AS (
     -- LEXICAL_UNIT rules: the target node type is one lexical unit (a shell word part, a string form
     -- whose semantic type is not LITERAL_STRING).
-    SELECT a.file_path, a.node_id, a.descendant_count
+    SELECT a.file_path, a.node_id, a.descendant_count, a.type AS unit_type
     FROM ast a
     JOIN rules r ON (a.language = r.language OR r.language = '*')
                 AND a.type = r.target
@@ -13132,7 +13132,7 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
     WHERE pmax IS NULL OR node_id > pmax
   ),
   unit_top AS (
-    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+    SELECT file_path, node_id, node_id + descendant_count AS e, unit_type FROM (
       SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM unit)
     WHERE pmax IS NULL OR node_id > pmax
@@ -13141,9 +13141,10 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
   ast_w AS (
     SELECT *,
       last_value(lt_id IGNORE NULLS) OVER w AS clt_id, last_value(lt_e IGNORE NULLS) OVER w AS clt_e,
-      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e
+      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e,
+      last_value(ut_type IGNORE NULLS) OVER w AS cut_type
     FROM (
-      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e
+      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e, ut.unit_type AS ut_type
       FROM ast a
       LEFT JOIN lit_top lt ON a.file_path = lt.file_path AND a.node_id = lt.node_id
       LEFT JOIN unit_top ut ON a.file_path = ut.file_path AND a.node_id = ut.node_id)
@@ -13156,6 +13157,7 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
       CASE WHEN l.node_id <= l.clt_e THEN l.clt_id END AS lit_root,
       CASE WHEN l.node_id <= l.cut_e THEN l.cut_id END AS unit_root,
+      CASE WHEN l.node_id <= l.cut_e THEN l.cut_type END AS unit_type,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -13206,8 +13208,12 @@ CREATE OR REPLACE MACRO ast_unparse_from(ast_table, preset := '') AS TABLE (
                     WHEN start_byte <= pend THEN ''
                     -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
                     -- source when it is at hand. Without source text, keep the byte count as spaces, except
-                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
-                    ELSE CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                    -- inside a string next to `{ } {{ }} : , !`, where the gap is spec text or an escape (`{{`): write nothing.
+                    ELSE CASE WHEN ((lit_root IS NOT NULL AND lit_root = plit)
+                                    OR (unit_root IS NOT NULL AND unit_root = punit AND unit_type LIKE '%string%'))
+                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!'))
+                                   -- A real space between a field's `{` and an inner `{` (a dict or set literal), or between two `}`, stays.
+                                   AND NOT ((ptok = '{' AND tok = '{') OR (ptok = '}' AND tok = '}')) THEN ''
                                 ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
@@ -13309,6 +13315,9 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
   ),
   leaves AS (
     SELECT
+
+)SQLMACRO"
+        R"SQLMACRO(
       l.file_path, l.language, l.node_id, l.start_line, l.end_line, l.end_byte,
       -- tree-sitter-bash gives some tokens a span that starts at the whitespace before them: trust the token text.
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
@@ -13319,9 +13328,6 @@ CREATE OR REPLACE MACRO ast_unparse(path, preset := '') AS TABLE (
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
       COALESCE((SELECT sum(b.indent_level)::BIGINT FROM blk b
                 WHERE b.file_path = l.file_path
-
-)SQLMACRO"
-        R"SQLMACRO(
                   AND b.node_id <= l.node_id
                   AND l.node_id <= b.node_id + b.descendant_count), 0::BIGINT) AS indent
     FROM ast_w l
@@ -13548,6 +13554,9 @@ CREATE OR REPLACE MACRO ast_unparse_code(source_code, lang, preset := '') AS TAB
   GROUP BY seq.file_path
 );
 
+
+)SQLMACRO"
+        R"SQLMACRO(
 -- ----------------------------------------------------------------------------
 -- ast_unparse_custom: Reconstruct source text using caller-supplied formatting rules
 -- ----------------------------------------------------------------------------
@@ -13558,9 +13567,6 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
     UNION ALL BY NAME (SELECT NULL::BIGINT AS start_byte, NULL::BIGINT AS end_byte, NULL::SEMANTIC_TYPE AS semantic_type WHERE false)
   ),
   rules AS (
-
-)SQLMACRO"
-        R"SQLMACRO(
     SELECT language, rule, target, int_arg, str_arg FROM query_table(rules_table)
   ),
   tight_rules AS (
@@ -13594,7 +13600,7 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
   unit AS (
     -- LEXICAL_UNIT rules: the target node type is one lexical unit (a shell word part, a string form
     -- whose semantic type is not LITERAL_STRING).
-    SELECT a.file_path, a.node_id, a.descendant_count
+    SELECT a.file_path, a.node_id, a.descendant_count, a.type AS unit_type
     FROM ast a
     JOIN rules r ON (a.language = r.language OR r.language = '*')
                 AND a.type = r.target
@@ -13613,7 +13619,7 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
     WHERE pmax IS NULL OR node_id > pmax
   ),
   unit_top AS (
-    SELECT file_path, node_id, node_id + descendant_count AS e FROM (
+    SELECT file_path, node_id, node_id + descendant_count AS e, unit_type FROM (
       SELECT *, max(node_id + descendant_count) OVER (PARTITION BY file_path ORDER BY node_id
                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS pmax FROM unit)
     WHERE pmax IS NULL OR node_id > pmax
@@ -13622,9 +13628,10 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
   ast_w AS (
     SELECT *,
       last_value(lt_id IGNORE NULLS) OVER w AS clt_id, last_value(lt_e IGNORE NULLS) OVER w AS clt_e,
-      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e
+      last_value(ut_id IGNORE NULLS) OVER w AS cut_id, last_value(ut_e IGNORE NULLS) OVER w AS cut_e,
+      last_value(ut_type IGNORE NULLS) OVER w AS cut_type
     FROM (
-      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e
+      SELECT a.*, lt.node_id AS lt_id, lt.e AS lt_e, ut.node_id AS ut_id, ut.e AS ut_e, ut.unit_type AS ut_type
       FROM ast a
       LEFT JOIN lit_top lt ON a.file_path = lt.file_path AND a.node_id = lt.node_id
       LEFT JOIN unit_top ut ON a.file_path = ut.file_path AND a.node_id = ut.node_id)
@@ -13637,6 +13644,7 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
       GREATEST(l.start_byte, l.end_byte - strlen(COALESCE(NULLIF(l.name, ''), l.type))) AS start_byte,
       CASE WHEN l.node_id <= l.clt_e THEN l.clt_id END AS lit_root,
       CASE WHEN l.node_id <= l.cut_e THEN l.cut_id END AS unit_root,
+      CASE WHEN l.node_id <= l.cut_e THEN l.cut_type END AS unit_type,
       l.type AS typ,
       is_syntax_only(l.flags::UTINYINT) AS is_syntax,
       COALESCE(NULLIF(l.name, ''), l.type) AS tok,
@@ -13687,8 +13695,12 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
                     WHEN start_byte <= pend THEN ''
                     -- Bytes of the gap that no leaf carries (a format spec such as `.2f`) are copied from the
                     -- source when it is at hand. Without source text, keep the byte count as spaces, except
-                    -- after `:` or `}` in a string, where the gap is spec text: write nothing, as before.
-                    ELSE CASE WHEN lit_root IS NOT NULL AND lit_root = plit AND ptok IN (':', '}') THEN ''
+                    -- inside a string next to `{ } {{ }} : , !`, where the gap is spec text or an escape (`{{`): write nothing.
+                    ELSE CASE WHEN ((lit_root IS NOT NULL AND lit_root = plit)
+                                    OR (unit_root IS NOT NULL AND unit_root = punit AND unit_type LIKE '%string%'))
+                                   AND (ptok IN ('{', '}', '{{', '}}', ':', ',', '!') OR tok IN ('{', '}', '{{', '}}', ':', ',', '!'))
+                                   -- A real space between a field's `{` and an inner `{` (a dict or set literal), or between two `}`, stays.
+                                   AND NOT ((ptok = '{' AND tok = '{') OR (ptok = '}' AND tok = '}')) THEN ''
                                 ELSE repeat(' ', GREATEST(0, start_byte - pend)::BIGINT) END END
         WHEN start_byte IS NOT NULL AND start_byte = pend AND (unit_root IS NOT NULL OR punit IS NOT NULL) THEN ''
         WHEN start_line > pel        THEN repeat(chr(10), (start_line - pel)::BIGINT) || repeat(indent_str, CASE WHEN tok IN ('}', ']', ')') THEN GREATEST(0, indent - 1)::BIGINT ELSE indent::BIGINT END)
@@ -13784,6 +13796,9 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
 --   * no root row, or more than one                         -> error
 --   * the table is not a complete tree (a filtered subset)  -> error
 --   * the file is not readable via the `files` argument     -> error
+
+)SQLMACRO"
+        R"SQLMACRO(
 --   * the file's length no longer matches the parse         -> error (staleness)
 --   * any `end_byte` past end of file                       -> error (staleness)
 --   * leaf spans overlap                                    -> error
@@ -13806,9 +13821,6 @@ CREATE OR REPLACE MACRO ast_unparse_custom(ast_table, rules_table) AS TABLE (
 -- BLOB-returning variant.
 --
 -- NOT SERVED: the `duckdb` language adapter, for two reasons that both
-
-)SQLMACRO"
-        R"SQLMACRO(
 -- outlive #197. (#197's constant-zero children_count / sibling_index / depth
 -- were fixed by PR #205, so the tree structure is now correct and the
 -- single-root guard no longer fires — the premise changed, the conclusion did
@@ -14006,6 +14018,9 @@ CREATE OR REPLACE MACRO ast_unparse_exact_splice(ast_table, blob_table,
                                'start_byte = end_byte = 0, so this parser surfaces no byte ' ||
                                'positions and there is nothing to slice. Byte offsets are a ' ||
                                'tree-sitter-backed property; the `duckdb` adapter wraps ' ||
+
+)SQLMACRO"
+        R"SQLMACRO(
                                'DuckDB''s own parser and has none (and its tree is an AST, ' ||
                                'not a CST — no keyword, punctuation or comment nodes — so ' ||
                                'even with offsets its leaves could not cover the text). ' ||
@@ -14023,9 +14038,6 @@ CREATE OR REPLACE MACRO ast_unparse_exact_splice(ast_table, blob_table,
                                'columns but fills them with NULL). Re-parse with ' ||
                                'read_ast(..., source := ''full'').')
                 WHEN s.n_rows > 0 AND s.n_roots <> 1
-
-)SQLMACRO"
-        R"SQLMACRO(
                     THEN error('ast_unparse_exact: expected exactly one root row (depth = 0), ' ||
                                'found ' || s.n_roots::VARCHAR || '. Byte-exact unparse ' ||
                                'reproduces one whole parse; pass unfiltered ' ||
